@@ -6,6 +6,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { ToastProvider } from "../components/ui/Toast";
 import * as SecureStore from "expo-secure-store";
 import { LogBox } from "react-native";
+import { OrganizationProvider } from "../context/OrganizationContext";
 
 // Suppress runtime auth/Convex warnings from cluttering development screen with yellow-boxes or red-boxes
 LogBox.ignoreLogs([
@@ -26,12 +27,15 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <ConvexAuthProvider client={convex} storage={secureStorage}>
-        <ThemeProvider>
-          <ToastProvider>
-            <Stack screenOptions={{ headerShown: false }} />
-          </ToastProvider>
-        </ThemeProvider>
+        <OrganizationProvider>
+          <ThemeProvider>
+            <ToastProvider>
+              <Stack screenOptions={{ headerShown: false }} />
+            </ToastProvider>
+          </ThemeProvider>
+        </OrganizationProvider>
       </ConvexAuthProvider>
     </GestureHandlerRootView>
   );
 }
+

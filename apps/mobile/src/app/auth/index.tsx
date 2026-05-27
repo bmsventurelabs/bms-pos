@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Image as RNImage, Pressable } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useConvexAuth, useQuery, useMutation } from "convex/react";
 import { useRouter } from "expo-router";
-import { ShieldCheck, Phone, ArrowLeft, RefreshCw, KeyRound, Sparkles } from "lucide-react-native";
+import { ShieldCheck, Phone, ArrowLeft, RefreshCw, KeyRound, Sparkles, Upload, X, Camera } from "lucide-react-native";
+import * as ImagePicker from "expo-image-picker";
 
 // UI System Components
 import { View } from "@/components/ui/View";
@@ -20,6 +21,8 @@ import { useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
 import { getFriendlyErrorMessage } from "@/lib/errors";
 import { api } from "../../../../../convex/_generated/api";
+import { useOrganization } from "@/context/OrganizationContext";
+
 
 export default function AuthScreen() {
   const { signIn } = useAuthActions();
@@ -32,9 +35,15 @@ export default function AuthScreen() {
   // Queries & Mutations for profile verification
   const user = useQuery(api.users.viewer);
   const updateName = useMutation(api.users.updateName);
+  const checkAndAcceptInvitations = useMutation(api.organisations.checkAndAcceptInvitations);
+  const createOrganisation = useMutation(api.organisations.create);
+  const generateUploadUrl = useMutation(api.organisations.generateUploadUrl);
+
+  // Global organisation context
+  const { memberships, isLoading: isOrgLoading } = useOrganization();
 
   // Navigation / Step state
-  const [step, setStep] = useState<"phone" | "otp" | "name">("phone");
+  const [step, setStep] = useState<"phone" | "otp" | "name" | "organisation">("phone");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [globalError, setGlobalError] = useState("");
 
@@ -55,20 +64,29 @@ export default function AuthScreen() {
   const [lastName, setLastName] = useState("");
   const [nameError, setNameError] = useState("");
 
+  // Step 4: Organisation setup states
+  const [orgName, setOrgName] = useState("");
+  const [orgLogoUrl, setOrgLogoUrl] = useState(""); // Stores Convex storage ID
+  const [localLogoUri, setLocalLogoUri] = useState<string | null>(null); // Local URI for preview
+  const [orgError, setOrgError] = useState("");
+
   // Manage cashier onboarding/navigation redirects automatically
   useEffect(() => {
-    if (isAuthLoading || user === undefined) return;
+    if (isAuthLoading || isOrgLoading || user === undefined) return;
 
     if (isAuthenticated && user) {
-      if (user.firstName || user.name) {
-        // Already signed up with name set -> Redirect to POS dashboard
-        router.replace("/");
-      } else {
+      if (!user.firstName && !user.name) {
         // Name is missing -> Show first/last name screen
         setStep("name");
+      } else if (memberships.length === 0) {
+        // Name is set, but user does not belong to any organisation -> Show organisation creation
+        setStep("organisation");
+      } else {
+        // Fully onboarded -> Redirect to POS dashboard
+        router.replace("/");
       }
     }
-  }, [isAuthLoading, isAuthenticated, user]);
+  }, [isAuthLoading, isOrgLoading, isAuthenticated, user, memberships]);
 
   // Clear timer on unmount
   useEffect(() => {
@@ -124,7 +142,15 @@ export default function AuthScreen() {
         firstName: firstName.trim(),
         lastName: lastName.trim(),
       });
-      showToast("Profile completed successfully", "success");
+      
+      // Auto-scan and join any pending organisation invitations
+      const result = await checkAndAcceptInvitations();
+      if (result && result.count > 0) {
+        showToast(`Welcome! Joined ${result.count} invited organisation(s).`, "success");
+      } else {
+        showToast("Profile completed successfully", "success");
+        setStep("organisation");
+      }
     } catch (error: any) {
       console.warn("Save Name Error:", error);
       const friendly = getFriendlyErrorMessage(error);
@@ -133,6 +159,88 @@ export default function AuthScreen() {
       setIsSubmitting(false);
     }
   };
+
+  // Handle Logo selection and upload to Convex Storage
+  const selectImage = async () => {
+    try {
+      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permissionResult.granted) {
+        showToast("Permission to access gallery is required", "error");
+        return;
+      }
+
+      const pickerResult = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+
+      if (pickerResult.canceled) return;
+
+      const selectedUri = pickerResult.assets[0].uri;
+      setIsSubmitting(true);
+      
+      // 1. Generate Convex upload URL
+      const uploadUrl = await generateUploadUrl();
+      
+      // 2. Fetch binary data and upload it to Convex
+      const response = await fetch(selectedUri);
+      const blob = await response.blob();
+      
+      const uploadResponse = await fetch(uploadUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": blob.type || "image/jpeg",
+        },
+        body: blob,
+      });
+
+      if (!uploadResponse.ok) {
+        throw new Error("Upload failed");
+      }
+
+      const { storageId } = await uploadResponse.json();
+      setOrgLogoUrl(storageId);
+      setLocalLogoUri(selectedUri); // Cache picked image locally to show immediate preview in dashed box
+      showToast("Logo uploaded successfully", "success");
+    } catch (e: any) {
+      console.warn("Upload logo error:", e);
+      showToast("Failed to upload logo", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const removeImage = () => {
+    setOrgLogoUrl("");
+    setLocalLogoUri(null);
+  };
+
+  // Handle Step 4: Creating a new organization
+  const handleCreateOrganisation = async () => {
+    setOrgError("");
+    if (!orgName.trim()) {
+      setOrgError("Please enter an organisation name.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      await createOrganisation({
+        name: orgName.trim(),
+        logoUrl: orgLogoUrl.trim() || undefined,
+      });
+      showToast("Organisation created successfully", "success");
+    } catch (error: any) {
+      console.warn("Create Organisation Error:", error);
+      const friendly = getFriendlyErrorMessage(error);
+      setOrgError(friendly);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
 
   // Handle Step 1: Requesting OTP SMS
   const handleRequestOtp = async () => {
@@ -340,11 +448,11 @@ export default function AuthScreen() {
                   />
                 </View>
               </View>
-            ) : (
+            ) : step === "name" ? (
               // STEP 3: ENTER FIRST & LAST NAME
               <View gap="lg">
                 <View gap="xs">
-                  <Text variant="h3" weight="bold">Complete Profile 📝</Text>
+                  <Text variant="h3" weight="bold">Complete Profile</Text>
                   <Text variant="bodySm" color="textSecondary">
                     Provide your name to register your cashier account.
                   </Text>
@@ -379,6 +487,111 @@ export default function AuthScreen() {
                   color="primary"
                   label="Finish Setup"
                   onPress={handleSaveName}
+                  loading={isSubmitting}
+                  style={{ height: 50, borderRadius: Radius.xl }}
+                />
+              </View>
+            ) : (
+              // STEP 4: CREATE ORGANISATION
+              <View gap="lg">
+                <View gap="xs">
+                  <Text variant="h3" weight="bold">Create Organisation</Text>
+                  <Text variant="bodySm" color="textSecondary">
+                    Set up your business workspace to begin transactions.
+                  </Text>
+                </View>
+
+                <View gap="md">
+                  <Input
+                    label="Organisation Name"
+                    placeholder="e.g. Acme Retail or Barber Salon"
+                    value={orgName}
+                    onChangeText={(val) => {
+                      setOrgName(val);
+                      if (orgError) setOrgError("");
+                    }}
+                    error={orgError || undefined}
+                  />
+
+                  {/* Dashed Logo Uploader Box */}
+                  <View gap="xs">
+                    <Text variant="bodySm" weight="semibold" color="textSecondary">
+                      Workspace Logo
+                    </Text>
+                    {localLogoUri ? (
+                      <View 
+                        relative 
+                        rounded="xl" 
+                        style={{ 
+                          width: "100%", 
+                          height: 140, 
+                          overflow: "hidden", 
+                          borderWidth: 1, 
+                          borderColor: theme.border 
+                        }}
+                      >
+                        <RNImage 
+                          source={{ uri: localLogoUri }} 
+                          style={{ width: "100%", height: "100%" }} 
+                          resizeMode="cover"
+                        />
+                        <Pressable 
+                          onPress={removeImage}
+                          style={{ 
+                            position: "absolute", 
+                            top: 8, 
+                            right: 8, 
+                            backgroundColor: "rgba(0, 0, 0, 0.6)", 
+                            borderRadius: Radius.full, 
+                            padding: 6 
+                          }}
+                        >
+                          <X size={16} color={theme.white} />
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <Pressable 
+                        onPress={selectImage}
+                        disabled={isSubmitting}
+                        style={{
+                          width: "100%",
+                          height: 140,
+                          borderRadius: Radius.xl,
+                          borderWidth: 1.5,
+                          borderColor: theme.primary,
+                          borderStyle: "dashed",
+                          backgroundColor: theme.background,
+                          justifyContent: "center",
+                          alignItems: "center",
+                          gap: Spacing.xs,
+                          padding: Spacing.md
+                        }}
+                      >
+                        {isSubmitting ? (
+                          <ActivityIndicator size="small" color={theme.primary} />
+                        ) : (
+                          <>
+                            <View bg="primaryLight" centered rounded="full" style={{ padding: 10 }}>
+                              <Camera size={24} color={theme.primary} />
+                            </View>
+                            <Text variant="body" weight="bold" color="primaryText">
+                              Upload Workspace Logo
+                            </Text>
+                            <Text variant="caption" color="textSecondary" style={{ textAlign: "center", fontSize: 11 }}>
+                              Tap to select gallery image
+                            </Text>
+                          </>
+                        )}
+                      </Pressable>
+                    )}
+                  </View>
+                </View>
+
+                <Button
+                  variant="solid"
+                  color="primary"
+                  label="Create & Continue"
+                  onPress={handleCreateOrganisation}
                   loading={isSubmitting}
                   style={{ height: 50, borderRadius: Radius.xl }}
                 />

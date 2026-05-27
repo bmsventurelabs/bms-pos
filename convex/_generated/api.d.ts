@@ -11,6 +11,7 @@
 import type * as auth from "../auth.js";
 import type * as auth_sms from "../auth/sms.js";
 import type * as http from "../http.js";
+import type * as organisations from "../organisations.js";
 import type * as users from "../users.js";
 
 import type {
@@ -23,6 +24,7 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   "auth/sms": typeof auth_sms;
   http: typeof http;
+  organisations: typeof organisations;
   users: typeof users;
 }>;
 
