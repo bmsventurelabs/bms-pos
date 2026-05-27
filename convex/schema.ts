@@ -20,7 +20,29 @@ export default defineSchema({
     name: v.string(),
     logoUrl: v.optional(v.string()),
     createdBy: v.id("users"),
+    businessType: v.optional(v.union(v.literal("car wash"), v.literal("salon"), v.literal("retail"), v.literal("restaurant"))),
+    currency: v.optional(v.string()),
+    loyaltyType: v.optional(v.union(v.literal("points"), v.literal("stamps"), v.literal("cashback"))),
+    loyaltyRewards: v.optional(
+      v.array(
+        v.object({
+          name: v.string(),
+          requirement: v.number(),
+          rewardValue: v.optional(v.number()),
+        })
+      )
+    ),
   }),
+  products: defineTable({
+    organisationId: v.id("organisations"),
+    name: v.string(),
+    description: v.optional(v.string()),
+    imageUrl: v.optional(v.string()),
+    price: v.number(),
+    cost: v.optional(v.number()),
+    qtyAvailable: v.optional(v.number()),
+  })
+    .index("by_organisation_id", ["organisationId"]),
   members: defineTable({
     organisationId: v.id("organisations"),
     userId: v.id("users"),

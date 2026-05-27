@@ -57,6 +57,28 @@ export const create = mutation({
   args: {
     name: v.string(),
     logoUrl: v.optional(v.string()), // Expects Convex storage ID
+    businessType: v.optional(v.union(v.literal("car wash"), v.literal("salon"), v.literal("retail"), v.literal("restaurant"))),
+    currency: v.optional(v.string()),
+    loyaltyType: v.optional(v.union(v.literal("points"), v.literal("stamps"), v.literal("cashback"))),
+    loyaltyRewards: v.optional(
+      v.array(
+        v.object({
+          name: v.string(),
+          requirement: v.number(),
+          rewardValue: v.optional(v.number()),
+        })
+      )
+    ),
+    firstProduct: v.optional(
+      v.object({
+        name: v.string(),
+        description: v.optional(v.string()),
+        imageUrl: v.optional(v.string()),
+        price: v.number(),
+        cost: v.optional(v.number()),
+        qtyAvailable: v.optional(v.number()),
+      })
+    ),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -69,6 +91,10 @@ export const create = mutation({
       name: args.name.trim(),
       logoUrl: args.logoUrl,
       createdBy: userId,
+      businessType: args.businessType,
+      currency: args.currency,
+      loyaltyType: args.loyaltyType,
+      loyaltyRewards: args.loyaltyRewards,
     });
 
     // Add creator as owner member
@@ -77,6 +103,19 @@ export const create = mutation({
       userId,
       role: "owner",
     });
+
+    // Create first product if provided
+    if (args.firstProduct) {
+      await ctx.db.insert("products", {
+        organisationId,
+        name: args.firstProduct.name.trim(),
+        description: args.firstProduct.description,
+        imageUrl: args.firstProduct.imageUrl,
+        price: args.firstProduct.price,
+        cost: args.firstProduct.cost,
+        qtyAvailable: args.firstProduct.qtyAvailable,
+      });
+    }
 
     return organisationId;
   },

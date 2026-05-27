@@ -167,6 +167,7 @@ export const OtpInput: React.FC<OtpInputProps> = ({
         onBlur={() => setIsFocused(false)}
         underlineColorAndroid="transparent"
         caretHidden
+        autoFocus
       />
 
       {error ? (

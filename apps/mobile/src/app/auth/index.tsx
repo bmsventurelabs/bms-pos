@@ -4,7 +4,26 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useConvexAuth, useQuery, useMutation } from "convex/react";
 import { useRouter } from "expo-router";
-import { ShieldCheck, Phone, ArrowLeft, RefreshCw, KeyRound, Sparkles, Upload, X, Camera } from "lucide-react-native";
+import {
+  ShieldCheck,
+  Phone,
+  ArrowLeft,
+  RefreshCw,
+  KeyRound,
+  Sparkles,
+  Upload,
+  X,
+  Camera,
+  Car,
+  Scissors,
+  ShoppingBag,
+  Utensils,
+  Coins,
+  Ticket,
+  Percent,
+  Plus,
+  Trash2,
+} from "lucide-react-native";
 import * as ImagePicker from "expo-image-picker";
 
 // UI System Components
@@ -15,6 +34,8 @@ import { Card } from "@/components/ui/Card";
 import { PhoneInput } from "@/components/ui/PhoneInput";
 import { OtpInput } from "@/components/ui/OtpInput";
 import { Input } from "@/components/ui/Input";
+import { CheckboxCard } from "@/components/ui/CheckboxCard";
+import { Textarea } from "@/components/ui/Textarea";
 import { Alert } from "@/components/ui/Alert";
 import { useToast } from "@/components/ui/Toast";
 import { useThemeColors } from "@/components/ui/theme-provider";
@@ -43,7 +64,9 @@ export default function AuthScreen() {
   const { memberships, isLoading: isOrgLoading } = useOrganization();
 
   // Navigation / Step state
-  const [step, setStep] = useState<"phone" | "otp" | "name" | "organisation">("phone");
+  const [step, setStep] = useState<
+    "phone" | "otp" | "name" | "orgName" | "orgLogo" | "businessType" | "currency" | "loyaltyType" | "loyaltyRewards" | "firstProduct"
+  >("phone");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [globalError, setGlobalError] = useState("");
 
@@ -64,11 +87,43 @@ export default function AuthScreen() {
   const [lastName, setLastName] = useState("");
   const [nameError, setNameError] = useState("");
 
-  // Step 4: Organisation setup states
+  // Step 4: Organisation Name setup states
   const [orgName, setOrgName] = useState("");
+  const [orgError, setOrgError] = useState("");
+
+  // Step 5: Organisation Logo setup states
   const [orgLogoUrl, setOrgLogoUrl] = useState(""); // Stores Convex storage ID
   const [localLogoUri, setLocalLogoUri] = useState<string | null>(null); // Local URI for preview
-  const [orgError, setOrgError] = useState("");
+
+  // Step 6: Business Type states
+  const [businessType, setBusinessType] = useState<"car wash" | "salon" | "retail" | "restaurant" | "">("");
+
+  // Step 7: Currency states
+  const [currency, setCurrency] = useState<string>("ZAR"); // Default to ZAR
+
+  // Step 8: Loyalty Type states
+  const [loyaltyType, setLoyaltyType] = useState<"points" | "stamps" | "cashback" | "">("");
+
+  // Step 9: Loyalty Rewards states
+  interface Reward {
+    name: string;
+    requirement: number;
+    rewardValue?: number;
+  }
+  const [loyaltyRewards, setLoyaltyRewards] = useState<Reward[]>([]);
+  const [newRewardName, setNewRewardName] = useState("");
+  const [newRewardReq, setNewRewardReq] = useState("");
+  const [rewardError, setRewardError] = useState("");
+
+  // Step 10: First Product states
+  const [productName, setProductName] = useState("");
+  const [productDesc, setProductDesc] = useState("");
+  const [productPrice, setProductPrice] = useState("");
+  const [productCost, setProductCost] = useState("");
+  const [productQty, setProductQty] = useState("");
+  const [productLogoUrl, setProductLogoUrl] = useState(""); // Convex storage ID
+  const [localProductUri, setLocalProductUri] = useState<string | null>(null); // For local preview
+  const [productError, setProductError] = useState("");
 
   // Manage cashier onboarding/navigation redirects automatically
   useEffect(() => {
@@ -79,14 +134,17 @@ export default function AuthScreen() {
         // Name is missing -> Show first/last name screen
         setStep("name");
       } else if (memberships.length === 0) {
-        // Name is set, but user does not belong to any organisation -> Show organisation creation
-        setStep("organisation");
+        // If they are currently configuring organisation, preserve their active onboarding step!
+        const onboardingSteps = ["orgName", "orgLogo", "businessType", "currency", "loyaltyType", "loyaltyRewards", "firstProduct"];
+        if (!onboardingSteps.includes(step)) {
+          setStep("orgName");
+        }
       } else {
         // Fully onboarded -> Redirect to POS dashboard
         router.replace("/");
       }
     }
-  }, [isAuthLoading, isOrgLoading, isAuthenticated, user, memberships]);
+  }, [isAuthLoading, isOrgLoading, isAuthenticated, user, memberships, step]);
 
   // Clear timer on unmount
   useEffect(() => {
@@ -142,14 +200,14 @@ export default function AuthScreen() {
         firstName: firstName.trim(),
         lastName: lastName.trim(),
       });
-      
+
       // Auto-scan and join any pending organisation invitations
       const result = await checkAndAcceptInvitations();
       if (result && result.count > 0) {
         showToast(`Welcome! Joined ${result.count} invited organisation(s).`, "success");
       } else {
         showToast("Profile completed successfully", "success");
-        setStep("organisation");
+        setStep("orgName");
       }
     } catch (error: any) {
       console.warn("Save Name Error:", error);
@@ -160,7 +218,17 @@ export default function AuthScreen() {
     }
   };
 
-  // Handle Logo selection and upload to Convex Storage
+  // Handle Step 4: Continue from Org Name to Org Logo page
+  const handleContinueToLogo = () => {
+    setOrgError("");
+    if (!orgName.trim()) {
+      setOrgError("Please enter an organisation name.");
+      return;
+    }
+    setStep("orgLogo");
+  };
+
+  // Handle Logo selection and upload to Convex Storage (warning-free)
   const selectImage = async () => {
     try {
       const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -170,7 +238,7 @@ export default function AuthScreen() {
       }
 
       const pickerResult = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        mediaTypes: ["images"], // Fixed deprecation warning
         allowsEditing: true,
         aspect: [1, 1],
         quality: 0.8,
@@ -180,14 +248,14 @@ export default function AuthScreen() {
 
       const selectedUri = pickerResult.assets[0].uri;
       setIsSubmitting(true);
-      
+
       // 1. Generate Convex upload URL
       const uploadUrl = await generateUploadUrl();
-      
+
       // 2. Fetch binary data and upload it to Convex
       const response = await fetch(selectedUri);
       const blob = await response.blob();
-      
+
       const uploadResponse = await fetch(uploadUrl, {
         method: "POST",
         headers: {
@@ -217,12 +285,98 @@ export default function AuthScreen() {
     setLocalLogoUri(null);
   };
 
-  // Handle Step 4: Creating a new organization
+  // Handle First Product Image selection and upload to Convex Storage
+  const selectProductImage = async () => {
+    try {
+      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permissionResult.granted) {
+        showToast("Permission to access gallery is required", "error");
+        return;
+      }
+
+      const pickerResult = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+
+      if (pickerResult.canceled) return;
+
+      const selectedUri = pickerResult.assets[0].uri;
+      setIsSubmitting(true);
+
+      // 1. Generate Convex upload URL
+      const uploadUrl = await generateUploadUrl();
+
+      // 2. Fetch binary data and upload it to Convex
+      const response = await fetch(selectedUri);
+      const blob = await response.blob();
+
+      const uploadResponse = await fetch(uploadUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": blob.type || "image/jpeg",
+        },
+        body: blob,
+      });
+
+      if (!uploadResponse.ok) {
+        throw new Error("Upload failed");
+      }
+
+      const { storageId } = await uploadResponse.json();
+      setProductLogoUrl(storageId);
+      setLocalProductUri(selectedUri);
+      showToast("Product image uploaded successfully", "success");
+    } catch (e: any) {
+      console.warn("Upload product image error:", e);
+      showToast("Failed to upload product image", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const removeProductImage = () => {
+    setProductLogoUrl("");
+    setLocalProductUri(null);
+  };
+
+  // Handle Step 10: Creating a new organization with all collected details
   const handleCreateOrganisation = async () => {
     setOrgError("");
+    setProductError("");
+
     if (!orgName.trim()) {
-      setOrgError("Please enter an organisation name.");
+      setOrgError("Please enter a business name.");
+      setStep("orgName");
       return;
+    }
+
+    // Optional first product validation if any product field is partially filled
+    let firstProductData = undefined;
+    if (productName.trim() || productPrice.trim() || productDesc.trim() || localProductUri) {
+      if (!productName.trim()) {
+        setProductError("Product name is required if adding a product.");
+        return;
+      }
+      const priceNum = parseFloat(productPrice);
+      if (isNaN(priceNum) || priceNum < 0) {
+        setProductError("Please enter a valid price.");
+        return;
+      }
+
+      const costNum = parseFloat(productCost);
+      const qtyNum = parseInt(productQty);
+
+      firstProductData = {
+        name: productName.trim(),
+        description: productDesc.trim() || undefined,
+        imageUrl: productLogoUrl.trim() || undefined,
+        price: priceNum,
+        cost: !isNaN(costNum) ? costNum : undefined,
+        qtyAvailable: !isNaN(qtyNum) ? qtyNum : undefined,
+      };
     }
 
     setIsSubmitting(true);
@@ -230,12 +384,18 @@ export default function AuthScreen() {
       await createOrganisation({
         name: orgName.trim(),
         logoUrl: orgLogoUrl.trim() || undefined,
+        businessType: businessType || undefined,
+        currency: currency || undefined,
+        loyaltyType: loyaltyType || undefined,
+        loyaltyRewards: loyaltyRewards.length > 0 ? loyaltyRewards : undefined,
+        firstProduct: firstProductData,
       });
       showToast("Organisation created successfully", "success");
     } catch (error: any) {
       console.warn("Create Organisation Error:", error);
       const friendly = getFriendlyErrorMessage(error);
       setOrgError(friendly);
+      setProductError(friendly);
     } finally {
       setIsSubmitting(false);
     }
@@ -246,7 +406,7 @@ export default function AuthScreen() {
   const handleRequestOtp = async () => {
     setPhoneError("");
     setGlobalError("");
-    
+
     // Quick validation
     if (!phoneRaw || phoneRaw.length < 9) {
       setPhoneError("Please enter a valid mobile number.");
@@ -259,7 +419,7 @@ export default function AuthScreen() {
     try {
       console.log(`Requesting OTP for phone number: ${formattedE164}`);
       await signIn("phone", { phone: formattedE164 });
-      
+
       showToast("Verification code sent successfully", "success");
       setStep("otp");
       setCooldown(60); // Set resend cooldown to 60 seconds
@@ -289,7 +449,7 @@ export default function AuthScreen() {
     try {
       console.log(`Verifying OTP: ${finalCode} for phone: ${formattedE164}`);
       await signIn("phone", { phone: formattedE164, code: finalCode });
-      
+
       showToast("Access verified successfully", "success");
       // Centralized useEffect hook automatically handles redirects or name onboarding step!
     } catch (error: any) {
@@ -328,32 +488,32 @@ export default function AuthScreen() {
         behavior={Platform.OS === "ios" ? "padding" : "height"}
         style={{ flex: 1 }}
       >
-        <ScrollView 
-          contentContainerStyle={{ 
-            padding: Spacing.xl, 
-            flexGrow: 1, 
-            justifyContent: "center",
-            gap: Spacing.lg 
+        <ScrollView
+          contentContainerStyle={{
+            padding: Spacing.xl,
+            flexGrow: 1,
+            justifyContent: step === "phone" ? "center" : "flex-start",
+            paddingTop: step === "phone" ? Spacing.xl : Spacing.lg,
+            gap: Spacing.lg
           }}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Brand Header */}
-          <View align="center" gap="sm" style={{ marginBottom: Spacing.md }}>
-            <View 
-              bg="primaryLight" 
-              centered 
-              rounded="2xl" 
-              style={{ width: 64, height: 64 }}
-            >
-              <ShieldCheck size={36} color={theme.primary} />
+          {/* Brand Header: Only on Phone Input, Aligned Left, No Name */}
+          {step === "phone" && (
+            <View row align="center" style={{ marginBottom: Spacing.sm, width: "100%", justifyContent: "flex-start" }}>
+              <View
+                bg="primaryLight"
+                centered
+                rounded="2xl"
+                style={{ width: 56, height: 56 }}
+              >
+                <ShieldCheck size={32} color={theme.primary} />
+              </View>
             </View>
-            <Text variant="h1" weight="bold" style={{ letterSpacing: -0.5 as any }}>
-              BMS-POS
-            </Text>
-          </View>
+          )}
 
-          {/* Form Card */}
-          <Card shadow="lg" rounded="2xl" glow style={{ width: "100%" }}>
+          {/* Form Container (Naked styling) */}
+          <View style={{ width: "100%" }}>
             {globalError ? (
               <View style={{ marginBottom: Spacing.md }}>
                 <Alert
@@ -382,6 +542,7 @@ export default function AuthScreen() {
                     if (globalError) setGlobalError("");
                   }}
                   error={phoneError}
+                  autoFocus={true}
                 />
 
                 <Button
@@ -468,6 +629,7 @@ export default function AuthScreen() {
                       if (nameError) setNameError("");
                     }}
                     error={nameError && !firstName ? nameError : undefined}
+                    autoFocus={true}
                   />
 
                   <Input
@@ -491,19 +653,19 @@ export default function AuthScreen() {
                   style={{ height: 50, borderRadius: Radius.xl }}
                 />
               </View>
-            ) : (
-              // STEP 4: CREATE ORGANISATION
+            ) : step === "orgName" ? (
+              // STEP 4: ENTER ORGANISATION NAME
               <View gap="lg">
                 <View gap="xs">
-                  <Text variant="h3" weight="bold">Create Organisation</Text>
+                  <Text variant="h3" weight="bold">Create Business</Text>
                   <Text variant="bodySm" color="textSecondary">
-                    Set up your business workspace to begin transactions.
+                    What is the name of your business?
                   </Text>
                 </View>
 
                 <View gap="md">
                   <Input
-                    label="Organisation Name"
+                    label="Business Name"
                     placeholder="e.g. Acme Retail or Barber Salon"
                     value={orgName}
                     onChangeText={(val) => {
@@ -511,46 +673,64 @@ export default function AuthScreen() {
                       if (orgError) setOrgError("");
                     }}
                     error={orgError || undefined}
+                    autoFocus={true}
                   />
+                </View>
 
+                <Button
+                  variant="solid"
+                  color="primary"
+                  label="Continue"
+                  onPress={handleContinueToLogo}
+                  style={{ height: 50, borderRadius: Radius.xl }}
+                />
+              </View>
+            ) : step === "orgLogo" ? (
+              // STEP 5: UPLOAD ORGANISATION LOGO
+              <View gap="lg">
+                <View gap="xs">
+                  <Text variant="h3" weight="bold">Business Logo</Text>
+                  <Text variant="bodySm" color="textSecondary">
+                    Upload a logo to customize your business.
+                  </Text>
+                </View>
+
+                <View gap="md">
                   {/* Dashed Logo Uploader Box */}
                   <View gap="xs">
-                    <Text variant="bodySm" weight="semibold" color="textSecondary">
-                      Workspace Logo
-                    </Text>
                     {localLogoUri ? (
-                      <View 
-                        relative 
-                        rounded="xl" 
-                        style={{ 
-                          width: "100%", 
-                          height: 140, 
-                          overflow: "hidden", 
-                          borderWidth: 1, 
-                          borderColor: theme.border 
+                      <View
+                        relative
+                        rounded="xl"
+                        style={{
+                          width: "100%",
+                          height: 140,
+                          overflow: "hidden",
+                          borderWidth: 1,
+                          borderColor: theme.border
                         }}
                       >
-                        <RNImage 
-                          source={{ uri: localLogoUri }} 
-                          style={{ width: "100%", height: "100%" }} 
+                        <RNImage
+                          source={{ uri: localLogoUri }}
+                          style={{ width: "100%", height: "100%" }}
                           resizeMode="cover"
                         />
-                        <Pressable 
+                        <Pressable
                           onPress={removeImage}
-                          style={{ 
-                            position: "absolute", 
-                            top: 8, 
-                            right: 8, 
-                            backgroundColor: "rgba(0, 0, 0, 0.6)", 
-                            borderRadius: Radius.full, 
-                            padding: 6 
+                          style={{
+                            position: "absolute",
+                            top: 8,
+                            right: 8,
+                            backgroundColor: "rgba(0, 0, 0, 0.6)",
+                            borderRadius: Radius.full,
+                            padding: 6
                           }}
                         >
                           <X size={16} color={theme.white} />
                         </Pressable>
                       </View>
                     ) : (
-                      <Pressable 
+                      <Pressable
                         onPress={selectImage}
                         disabled={isSubmitting}
                         style={{
@@ -575,7 +755,7 @@ export default function AuthScreen() {
                               <Camera size={24} color={theme.primary} />
                             </View>
                             <Text variant="body" weight="bold" color="primaryText">
-                              Upload Workspace Logo
+                              Upload Business Logo
                             </Text>
                             <Text variant="caption" color="textSecondary" style={{ textAlign: "center", fontSize: 11 }}>
                               Tap to select gallery image
@@ -587,17 +767,573 @@ export default function AuthScreen() {
                   </View>
                 </View>
 
-                <Button
-                  variant="solid"
-                  color="primary"
-                  label="Create & Continue"
-                  onPress={handleCreateOrganisation}
-                  loading={isSubmitting}
-                  style={{ height: 50, borderRadius: Radius.xl }}
-                />
+                {orgError ? (
+                  <Text variant="caption" color="errorText" weight="medium">
+                    {orgError}
+                  </Text>
+                ) : null}
+
+                <View row align="center" justify="space-between" style={{ marginTop: Spacing.xs }}>
+                  <Button
+                    variant="ghost"
+                    color="neutral"
+                    label="Back"
+                    iconLeft={<ArrowLeft size={15} color={theme.textSecondary} />}
+                    onPress={() => setStep("orgName")}
+                    style={{ paddingHorizontal: Spacing.sm }}
+                  />
+
+                  <Button
+                    variant="solid"
+                    color="primary"
+                    label={orgLogoUrl ? "Continue" : "Skip & Continue"}
+                    onPress={() => setStep("businessType")}
+                    style={{ paddingHorizontal: Spacing.xl, height: 48, borderRadius: Radius.xl }}
+                  />
+                </View>
+              </View>
+            ) : step === "businessType" ? (
+              // STEP 6: CHOOSE BUSINESS TYPE
+              <View gap="lg">
+                <View gap="xs">
+                  <Text variant="h3" weight="bold">Business Type</Text>
+                  <Text variant="bodySm" color="textSecondary">
+                    Select the category that best represents your operation.
+                  </Text>
+                </View>
+
+                <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", rowGap: Spacing.md }}>
+                  <CheckboxCard
+                    checked={businessType === "car wash"}
+                    onPress={() => setBusinessType("car wash")}
+                    title="Car Wash"
+                    description="Vehicle washing bays, queue manager, and detailing services."
+                    iconLeft={<Car size={20} color={businessType === "car wash" ? theme.primary : theme.textSecondary} />}
+                    containerStyle={{ width: "48%" }}
+                  />
+                  <CheckboxCard
+                    checked={businessType === "salon"}
+                    onPress={() => setBusinessType("salon")}
+                    title="Salon & Spa"
+                    description="Barbershop, beauty salon, nail salon, booking schedulers."
+                    iconLeft={<Scissors size={20} color={businessType === "salon" ? theme.primary : theme.textSecondary} />}
+                    containerStyle={{ width: "48%" }}
+                  />
+                  <CheckboxCard
+                    checked={businessType === "retail"}
+                    onPress={() => setBusinessType("retail")}
+                    title="Retail Store"
+                    description="Boutique, convenience store, fast items, and stock control."
+                    iconLeft={<ShoppingBag size={20} color={businessType === "retail" ? theme.primary : theme.textSecondary} />}
+                    containerStyle={{ width: "48%" }}
+                  />
+                  <CheckboxCard
+                    checked={businessType === "restaurant"}
+                    onPress={() => setBusinessType("restaurant")}
+                    title="Restaurant"
+                    description="Food trucks, cafes, dining halls, quick orders, and table tabs."
+                    iconLeft={<Utensils size={20} color={businessType === "restaurant" ? theme.primary : theme.textSecondary} />}
+                    containerStyle={{ width: "48%" }}
+                  />
+                </View>
+
+                <View row align="center" justify="space-between" style={{ marginTop: Spacing.xs }}>
+                  <Button
+                    variant="ghost"
+                    color="neutral"
+                    label="Back"
+                    iconLeft={<ArrowLeft size={15} color={theme.textSecondary} />}
+                    onPress={() => setStep("orgLogo")}
+                    style={{ paddingHorizontal: Spacing.sm }}
+                  />
+
+                  <Button
+                    variant="solid"
+                    color="primary"
+                    label={businessType ? "Continue" : "Skip & Continue"}
+                    onPress={() => setStep("currency")}
+                    style={{ paddingHorizontal: Spacing.xl, height: 48, borderRadius: Radius.xl }}
+                  />
+                </View>
+              </View>
+            ) : step === "currency" ? (
+              // STEP 7: CHOOSE CURRENCY
+              <View gap="lg">
+                <View gap="xs">
+                  <Text variant="h3" weight="bold">Select Currency</Text>
+                  <Text variant="bodySm" color="textSecondary">
+                    Choose the primary currency for your transactions and sales reports.
+                  </Text>
+                </View>
+
+                <View gap="xs">
+                  {[
+                    { code: "ZAR", symbol: "R", name: "South African Rand" },
+                    { code: "USD", symbol: "$", name: "United States Dollar" },
+                    { code: "EUR", symbol: "€", name: "Euro" },
+                    { code: "GBP", symbol: "£", name: "British Pound" },
+                    { code: "AUD", symbol: "$", name: "Australian Dollar" },
+                  ].map((curr) => (
+                    <Pressable
+                      key={curr.code}
+                      onPress={() => setCurrency(curr.code)}
+                      style={{
+                        flexDirection: "row",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        padding: Spacing.md,
+                        borderRadius: Radius.xl,
+                        borderWidth: 1.5,
+                        borderColor: currency === curr.code ? theme.primary : theme.border,
+                        backgroundColor: currency === curr.code ? theme.primaryLight : theme.surface,
+                        marginBottom: Spacing.xs,
+                      }}
+                    >
+                      <View row align="center" gap="md">
+                        <View bg={currency === curr.code ? "surface" : "panel"} centered rounded="md" style={{ width: 42, height: 42 }}>
+                          <Text variant="body" weight="bold" color={currency === curr.code ? "primary" : "text"}>
+                            {curr.symbol}
+                          </Text>
+                        </View>
+                        <View gap="xs">
+                          <Text variant="body" weight="bold">{curr.code}</Text>
+                          <Text variant="caption" color="textSecondary">{curr.name}</Text>
+                        </View>
+                      </View>
+                      <View
+                        style={{
+                          width: 20,
+                          height: 20,
+                          borderRadius: Radius.full,
+                          borderWidth: 2,
+                          borderColor: currency === curr.code ? theme.primary : theme.border,
+                          backgroundColor: currency === curr.code ? theme.primary : "transparent",
+                          justifyContent: "center",
+                          alignItems: "center"
+                        }}
+                      >
+                        {currency === curr.code && (
+                          <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.white }} />
+                        )}
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
+
+                <View row align="center" justify="space-between" style={{ marginTop: Spacing.xs }}>
+                  <Button
+                    variant="ghost"
+                    color="neutral"
+                    label="Back"
+                    iconLeft={<ArrowLeft size={15} color={theme.textSecondary} />}
+                    onPress={() => setStep("businessType")}
+                    style={{ paddingHorizontal: Spacing.sm }}
+                  />
+
+                  <Button
+                    variant="solid"
+                    color="primary"
+                    label="Continue"
+                    onPress={() => setStep("loyaltyType")}
+                    style={{ paddingHorizontal: Spacing.xl, height: 48, borderRadius: Radius.xl }}
+                  />
+                </View>
+              </View>
+            ) : step === "loyaltyType" ? (
+              // STEP 8: CUSTOMER LOYALTY
+              <View gap="lg">
+                <View gap="xs">
+                  <Text variant="h3" weight="bold">Customer Loyalty</Text>
+                  <Text variant="bodySm" color="textSecondary">
+                    Select how returning customers accrue and redeem rewards.
+                  </Text>
+                </View>
+
+                <View gap="md">
+                  {[
+                    { type: "points", label: "Points System", desc: "Award points per purchase value (e.g., 1 point per R10 spent). Ideal for retail and dining.", icon: <Coins size={22} color={loyaltyType === "points" ? theme.primary : theme.textSecondary} /> },
+                    { type: "stamps", label: "Stamp Card", desc: "Digital punch card (e.g., buy 9 washes, get 1 free). Best for cafes and car washes.", icon: <Ticket size={22} color={loyaltyType === "stamps" ? theme.primary : theme.textSecondary} /> },
+                    { type: "cashback", label: "Cashback Rewards", desc: "Customers accumulate monetary balance (e.g., 5% cashback) to spend on next visits.", icon: <Percent size={22} color={loyaltyType === "cashback" ? theme.primary : theme.textSecondary} /> },
+                  ].map((opt) => (
+                    <Pressable
+                      key={opt.type}
+                      onPress={() => setLoyaltyType(opt.type as any)}
+                      style={{
+                        padding: Spacing.md,
+                        borderRadius: Radius.xl,
+                        borderWidth: 1.5,
+                        borderColor: loyaltyType === opt.type ? theme.primary : theme.border,
+                        backgroundColor: loyaltyType === opt.type ? theme.primaryLight : theme.surface,
+                        gap: Spacing.xs,
+                      }}
+                    >
+                      <View row align="center" justify="space-between">
+                        <View row align="center" gap="md">
+                          <View bg={loyaltyType === opt.type ? "surface" : "panel"} centered rounded="xl" style={{ width: 44, height: 44 }}>
+                            {opt.icon}
+                          </View>
+                          <Text variant="body" weight="bold">{opt.label}</Text>
+                        </View>
+                        <View
+                          style={{
+                            width: 20,
+                            height: 20,
+                            borderRadius: Radius.full,
+                            borderWidth: 2,
+                            borderColor: loyaltyType === opt.type ? theme.primary : theme.border,
+                            backgroundColor: loyaltyType === opt.type ? theme.primary : "transparent",
+                            justifyContent: "center",
+                            alignItems: "center"
+                          }}
+                        >
+                          {loyaltyType === opt.type && (
+                            <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: theme.white }} />
+                          )}
+                        </View>
+                      </View>
+                      <Text variant="bodySm" color="textSecondary" style={{ marginTop: Spacing.xs, paddingLeft: 4 }}>
+                        {opt.desc}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+
+                <View row align="center" justify="space-between" style={{ marginTop: Spacing.xs }}>
+                  <Button
+                    variant="ghost"
+                    color="neutral"
+                    label="Back"
+                    iconLeft={<ArrowLeft size={15} color={theme.textSecondary} />}
+                    onPress={() => setStep("currency")}
+                    style={{ paddingHorizontal: Spacing.sm }}
+                  />
+
+                  <Button
+                    variant="solid"
+                    color="primary"
+                    label={loyaltyType ? "Continue" : "Skip Loyalty"}
+                    onPress={() => {
+                      if (loyaltyType) {
+                        setStep("loyaltyRewards");
+                      } else {
+                        setStep("firstProduct");
+                      }
+                    }}
+                    style={{ paddingHorizontal: Spacing.xl, height: 48, borderRadius: Radius.xl }}
+                  />
+                </View>
+              </View>
+            ) : step === "loyaltyRewards" ? (
+              // STEP 9: LOYALTY REWARDS (DYNAMIC MULTIPLE)
+              <View gap="lg">
+                <View gap="xs">
+                  <Text variant="h3" weight="bold">Setup Rewards</Text>
+                  <Text variant="bodySm" color="textSecondary">
+                    Create the rewards customers can redeem with their {loyaltyType}.
+                  </Text>
+                </View>
+
+                {/* Inline Rewards Addition Form */}
+                <Card rounded="xl" style={{ borderWidth: 1, borderColor: theme.border, padding: Spacing.md, gap: Spacing.md }}>
+                  <Text variant="bodySm" weight="bold">Create New Reward</Text>
+                  <Input
+                    label="Reward Name"
+                    placeholder="e.g. Free Styling, Free Wash, 10% Discount"
+                    value={newRewardName}
+                    onChangeText={(val) => {
+                      setNewRewardName(val);
+                      if (rewardError) setRewardError("");
+                    }}
+                  />
+                  <Input
+                    label={
+                      loyaltyType === "points"
+                        ? "Points Required"
+                        : loyaltyType === "stamps"
+                          ? "Stamps Required"
+                          : "Cashback Spend Threshold"
+                    }
+                    placeholder={
+                      loyaltyType === "points"
+                        ? "e.g. 100"
+                        : loyaltyType === "stamps"
+                          ? "e.g. 10"
+                          : "e.g. 500"
+                    }
+                    keyboardType="numeric"
+                    value={newRewardReq}
+                    onChangeText={(val) => {
+                      setNewRewardReq(val);
+                      if (rewardError) setRewardError("");
+                    }}
+                  />
+                  {rewardError ? (
+                    <Text variant="caption" color="errorText" weight="medium">
+                      {rewardError}
+                    </Text>
+                  ) : null}
+
+                  <Button
+                    variant="soft"
+                    color="primary"
+                    label="Add Reward"
+                    iconLeft={<Plus size={16} color={theme.primary} />}
+                    onPress={() => {
+                      setRewardError("");
+                      if (!newRewardName.trim()) {
+                        setRewardError("Please enter a reward name.");
+                        return;
+                      }
+                      const reqNum = parseFloat(newRewardReq);
+                      if (isNaN(reqNum) || reqNum <= 0) {
+                        setRewardError(`Please enter a valid ${loyaltyType} requirement.`);
+                        return;
+                      }
+
+                      setLoyaltyRewards((prev) => [
+                        ...prev,
+                        { name: newRewardName.trim(), requirement: reqNum },
+                      ]);
+                      setNewRewardName("");
+                      setNewRewardReq("");
+                      showToast("Reward added successfully!", "success");
+                    }}
+                  />
+                </Card>
+
+                {/* Rewards List */}
+                {loyaltyRewards.length > 0 ? (
+                  <View gap="xs">
+                    <Text variant="bodySm" weight="bold" color="textSecondary">Active Rewards List</Text>
+                    {loyaltyRewards.map((item, idx) => (
+                      <View
+                        key={idx}
+                        row
+                        align="center"
+                        justify="space-between"
+                        style={{
+                          padding: Spacing.md,
+                          borderRadius: Radius.lg,
+                          backgroundColor: theme.panel,
+                          borderWidth: 1,
+                          borderColor: theme.border
+                        }}
+                      >
+                        <View gap="xs">
+                          <Text variant="body" weight="semibold">{item.name}</Text>
+                          <Text variant="caption" color="textSecondary">
+                            Requires {item.requirement} {loyaltyType}
+                          </Text>
+                        </View>
+                        <Pressable
+                          onPress={() => {
+                            setLoyaltyRewards((prev) => prev.filter((_, i) => i !== idx));
+                            showToast("Reward removed", "info");
+                          }}
+                          style={{ padding: Spacing.xs }}
+                        >
+                          <Trash2 size={18} color={theme.error} />
+                        </Pressable>
+                      </View>
+                    ))}
+                  </View>
+                ) : (
+                  <View centered padding="lg" rounded="xl" style={{ backgroundColor: theme.panel, borderStyle: "dashed", borderWidth: 1, borderColor: theme.border }}>
+                    <Text variant="bodySm" color="textMuted" style={{ textAlign: "center" }}>
+                      No rewards added yet. Add at least one reward above, or skip this step to configure later.
+                    </Text>
+                  </View>
+                )}
+
+                <View row align="center" justify="space-between" style={{ marginTop: Spacing.xs }}>
+                  <Button
+                    variant="ghost"
+                    color="neutral"
+                    label="Back"
+                    iconLeft={<ArrowLeft size={15} color={theme.textSecondary} />}
+                    onPress={() => setStep("loyaltyType")}
+                    style={{ paddingHorizontal: Spacing.sm }}
+                  />
+
+                  <Button
+                    variant="solid"
+                    color="primary"
+                    label={loyaltyRewards.length > 0 ? "Continue" : "Skip Rewards"}
+                    onPress={() => setStep("firstProduct")}
+                    style={{ paddingHorizontal: Spacing.xl, height: 48, borderRadius: Radius.xl }}
+                  />
+                </View>
+              </View>
+            ) : (
+              // STEP 10: ADD FIRST PRODUCT OR SERVICE
+              <View gap="lg">
+                <View gap="xs">
+                  <Text variant="h3" weight="bold">First Product or Service</Text>
+                  <Text variant="bodySm" color="textSecondary">
+                    Let's add your first catalogue item to start scanning and selling!
+                  </Text>
+                </View>
+
+                <View gap="md">
+                  {/* Dashed Image Uploader Box */}
+                  <View gap="xs">
+                    <Text variant="bodySm" weight="medium" color="textSecondary">Product Image (Optional)</Text>
+                    {localProductUri ? (
+                      <View
+                        relative
+                        rounded="xl"
+                        style={{
+                          width: "100%",
+                          height: 140,
+                          overflow: "hidden",
+                          borderWidth: 1,
+                          borderColor: theme.border
+                        }}
+                      >
+                        <RNImage
+                          source={{ uri: localProductUri }}
+                          style={{ width: "100%", height: "100%" }}
+                          resizeMode="cover"
+                        />
+                        <Pressable
+                          onPress={removeProductImage}
+                          style={{
+                            position: "absolute",
+                            top: 8,
+                            right: 8,
+                            backgroundColor: "rgba(0, 0, 0, 0.6)",
+                            borderRadius: Radius.full,
+                            padding: 6
+                          }}
+                        >
+                          <X size={16} color={theme.white} />
+                        </Pressable>
+                      </View>
+                    ) : (
+                      <Pressable
+                        onPress={selectProductImage}
+                        disabled={isSubmitting}
+                        style={{
+                          width: "100%",
+                          height: 120,
+                          borderRadius: Radius.xl,
+                          borderWidth: 1.5,
+                          borderColor: theme.primary,
+                          borderStyle: "dashed",
+                          backgroundColor: theme.background,
+                          justifyContent: "center",
+                          alignItems: "center",
+                          gap: Spacing.xs,
+                          padding: Spacing.md
+                        }}
+                      >
+                        {isSubmitting ? (
+                          <ActivityIndicator size="small" color={theme.primary} />
+                        ) : (
+                          <>
+                            <View bg="primaryLight" centered rounded="full" style={{ padding: 8 }}>
+                              <Camera size={20} color={theme.primary} />
+                            </View>
+                            <Text variant="bodySm" weight="bold" color="primaryText">
+                              Upload Product Image
+                            </Text>
+                          </>
+                        )}
+                      </Pressable>
+                    )}
+                  </View>
+
+                  <Input
+                    label="Item Name"
+                    placeholder="e.g. Standard Wash or Signature Haircut"
+                    value={productName}
+                    onChangeText={(val) => {
+                      setProductName(val);
+                      if (productError) setProductError("");
+                    }}
+                  />
+
+                  <Textarea
+                    label="Description"
+                    placeholder="Provide details about the service or product items..."
+                    value={productDesc}
+                    onChangeText={(val) => {
+                      setProductDesc(val);
+                      if (productError) setProductError("");
+                    }}
+                  />
+
+                  <View style={{ flexDirection: "row", gap: Spacing.md, width: "100%" }}>
+                    <Input
+                      label="Retail Price"
+                      placeholder="e.g. 150.00"
+                      keyboardType="numeric"
+                      value={productPrice}
+                      onChangeText={(val) => {
+                        setProductPrice(val);
+                        if (productError) setProductError("");
+                      }}
+                      containerStyle={{ flex: 1 }}
+                    />
+                    <Input
+                      label="Cost Price"
+                      placeholder="e.g. 50.00"
+                      keyboardType="numeric"
+                      value={productCost}
+                      onChangeText={(val) => {
+                        setProductCost(val);
+                        if (productError) setProductError("");
+                      }}
+                      containerStyle={{ flex: 1 }}
+                    />
+                  </View>
+
+                  <Input
+                    label="Qty Available (Optional)"
+                    placeholder="e.g. 50 (leave empty for services)"
+                    keyboardType="numeric"
+                    value={productQty}
+                    onChangeText={(val) => {
+                      setProductQty(val);
+                      if (productError) setProductError("");
+                    }}
+                  />
+                </View>
+
+                {productError ? (
+                  <Text variant="caption" color="errorText" weight="medium">
+                    {productError}
+                  </Text>
+                ) : null}
+
+                <View row align="center" justify="space-between" style={{ marginTop: Spacing.xs }}>
+                  <Button
+                    variant="ghost"
+                    color="neutral"
+                    label="Back"
+                    iconLeft={<ArrowLeft size={15} color={theme.textSecondary} />}
+                    onPress={() => {
+                      if (loyaltyType) {
+                        setStep("loyaltyRewards");
+                      } else {
+                        setStep("loyaltyType");
+                      }
+                    }}
+                    style={{ paddingHorizontal: Spacing.sm }}
+                  />
+
+                  <Button
+                    variant="solid"
+                    color="primary"
+                    label={productName ? "Finish Setup" : "Skip & Finish"}
+                    onPress={handleCreateOrganisation}
+                    loading={isSubmitting}
+                    style={{ paddingHorizontal: Spacing.xl, height: 48, borderRadius: Radius.xl }}
+                  />
+                </View>
               </View>
             )}
-          </Card>
+          </View>
 
         </ScrollView>
       </KeyboardAvoidingView>

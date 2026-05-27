@@ -225,7 +225,7 @@ function IndexContent() {
           {/* Divider */}
           <View style={{ height: 1, width: "100%", backgroundColor: theme.border }} />
 
-          {/* Switch Active Organisation Workspace picker */}
+          {/* Switch Active Organisation Business picker */}
           {memberships.length > 1 && (
             <View gap="xs" style={{ width: "100%" }}>
               <Text 
@@ -234,7 +234,7 @@ function IndexContent() {
                 weight="bold" 
                 style={{ textTransform: "uppercase", letterSpacing: 0.5, marginBottom: Spacing.xs }}
               >
-                Switch Workspace
+                Switch Business
               </Text>
               <View gap="xs" style={{ width: "100%" }}>
                 {memberships.map((member) => {
