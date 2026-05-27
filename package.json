@@ -1,0 +1,21 @@
+{
+  "name": "bms-pos",
+  "private": true,
+  "packageManager": "pnpm@9.1.4",
+  "scripts": {
+    "build": "turbo build",
+    "dev": "turbo dev",
+    "dev:mobile": "pnpm --filter mobile start",
+    "dev:mobile:clear": "pnpm --filter mobile start -- --clear",
+    "lint": "turbo lint",
+    "clean": "turbo clean"
+  },
+  "devDependencies": {
+    "convex": "^1.11.0",
+    "turbo": "^2.0.4"
+  },
+  "dependencies": {
+    "@auth/core": "^0.37.0",
+    "@convex-dev/auth": "^0.0.92"
+  }
+}

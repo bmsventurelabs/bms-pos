@@ -1,0 +1,13 @@
+# Co-location / Logs
+.turbo
+node_modules
+dist
+.next
+.expo
+out
+build
+
+# OS files
+.DS_Store
+
+.env.local
