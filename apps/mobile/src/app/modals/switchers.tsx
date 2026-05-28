@@ -97,7 +97,7 @@ export default function SwitchersModal() {
   };
 
   return (
-    <View flex bg="background" style={{ paddingTop: Platform.OS === "ios" ? insets.top : Spacing.md }}>
+    <View flex bg="background" style={{ paddingTop: Spacing.md }}>
       {/* 1. Header Bar */}
       <View 
         row 

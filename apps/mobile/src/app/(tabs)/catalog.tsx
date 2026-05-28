@@ -422,7 +422,7 @@ export default function CatalogScreen() {
                 {editingItem ? "Edit Catalog Item" : "Create Catalog Record"}
               </Text>
               <Text variant="caption" color="textSecondary">
-                Configure item retail price and profit margin parameters
+                Configure price and margin details
               </Text>
             </View>
             <TouchableOpacity 

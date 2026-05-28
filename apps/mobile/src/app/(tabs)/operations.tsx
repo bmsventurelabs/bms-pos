@@ -5,7 +5,7 @@ import { useQuery, useMutation } from "convex/react";
 import { 
   Calendar as CalendarIcon, Users, Layers, Award, Coffee, RefreshCw, 
   Car, Plus, Play, CheckCircle2, PackageCheck, X, Sparkles, Clock, FileText,
-  ShoppingBag, ShoppingCart, MessageSquare, AlertCircle, MapPin, Truck, Check, HelpCircle
+  ShoppingBag, ShoppingCart, MessageSquare, AlertCircle, MapPin, Truck, Check, HelpCircle, Package
 } from "lucide-react-native";
 
 // UI System Components
@@ -209,7 +209,7 @@ export default function OperationsScreen() {
         };
       case "ecommerce":
         return {
-          label: "WooCommerce",
+          label: "Online",
           color: "#6366F1",
           bgColor: isDark ? "#312E81" : "#E0E7FF",
           textColor: isDark ? "#C7D2FE" : "#3730A3",
@@ -217,7 +217,7 @@ export default function OperationsScreen() {
         };
       case "marketplace":
         return {
-          label: "Takealot",
+          label: "Market",
           color: "#F59E0B",
           bgColor: isDark ? "#78350F" : "#FEF3C7",
           textColor: isDark ? "#FDE68A" : "#92400E",
@@ -1385,7 +1385,7 @@ export default function OperationsScreen() {
         <View paddingX="md" paddingY="sm" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, backgroundColor: theme.surface }}>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm, paddingVertical: 2 }}>
             {/* Stat Card: Pending */}
-            <Card border={false} style={{ width: 105, padding: Spacing.sm, borderRadius: Radius.lg, backgroundColor: isDark ? "#1E293B" : "#F1F5F9", flexDirection: "row", alignItems: "center", gap: Spacing.xs }}>
+            <Card border={false} style={{ width: 135, padding: Spacing.sm, borderRadius: Radius.lg, backgroundColor: isDark ? "#1E293B" : "#F1F5F9", flexDirection: "row", alignItems: "center", gap: Spacing.xs }}>
               <View centered rounded="full" style={{ width: 24, height: 24, backgroundColor: isDark ? "#384252" : "#E2E8F0" }}>
                 <Clock size={12} color={theme.textSecondary} />
               </View>
@@ -1396,7 +1396,7 @@ export default function OperationsScreen() {
             </Card>
 
             {/* Stat Card: Preparing */}
-            <Card border={false} style={{ width: 105, padding: Spacing.sm, borderRadius: Radius.lg, backgroundColor: isDark ? "#312E81" : "#EEF2FF", flexDirection: "row", alignItems: "center", gap: Spacing.xs }}>
+            <Card border={false} style={{ width: 135, padding: Spacing.sm, borderRadius: Radius.lg, backgroundColor: isDark ? "#312E81" : "#EEF2FF", flexDirection: "row", alignItems: "center", gap: Spacing.xs }}>
               <View centered rounded="full" style={{ width: 24, height: 24, backgroundColor: isDark ? "#3730A3" : "#E0E7FF" }}>
                 <Layers size={12} color="#6366F1" />
               </View>
@@ -1407,7 +1407,7 @@ export default function OperationsScreen() {
             </Card>
 
             {/* Stat Card: Ready */}
-            <Card border={false} style={{ width: 105, padding: Spacing.sm, borderRadius: Radius.lg, backgroundColor: isDark ? "#78350F" : "#FEF3C7", flexDirection: "row", alignItems: "center", gap: Spacing.xs }}>
+            <Card border={false} style={{ width: 135, padding: Spacing.sm, borderRadius: Radius.lg, backgroundColor: isDark ? "#78350F" : "#FEF3C7", flexDirection: "row", alignItems: "center", gap: Spacing.xs }}>
               <View centered rounded="full" style={{ width: 24, height: 24, backgroundColor: isDark ? "#92400E" : "#FDE68A" }}>
                 <Truck size={12} color="#F59E0B" />
               </View>
@@ -1418,7 +1418,7 @@ export default function OperationsScreen() {
             </Card>
 
             {/* Stat Card: Completed Today */}
-            <Card border={false} style={{ width: 105, padding: Spacing.sm, borderRadius: Radius.lg, backgroundColor: isDark ? "#064E3B" : "#ECFDF5", flexDirection: "row", alignItems: "center", gap: Spacing.xs }}>
+            <Card border={false} style={{ width: 135, padding: Spacing.sm, borderRadius: Radius.lg, backgroundColor: isDark ? "#064E3B" : "#ECFDF5", flexDirection: "row", alignItems: "center", gap: Spacing.xs }}>
               <View centered rounded="full" style={{ width: 24, height: 24, backgroundColor: isDark ? "#065F46" : "#D1FAE5" }}>
                 <CheckCircle2 size={12} color="#10B981" />
               </View>
@@ -1471,7 +1471,7 @@ export default function OperationsScreen() {
                 gap: Spacing.xs,
               }}
             >
-              <Text style={{ fontSize: 12 }}>💬</Text>
+              <MessageSquare size={14} color={retailFilter === "whatsapp" ? (isDark ? "#A7F3D0" : "#065F46") : theme.textSecondary} />
               <Text variant="caption" weight="bold" style={{ color: retailFilter === "whatsapp" ? (isDark ? "#A7F3D0" : "#065F46") : theme.textSecondary }}>
                 WhatsApp
               </Text>
@@ -1493,9 +1493,9 @@ export default function OperationsScreen() {
                 gap: Spacing.xs,
               }}
             >
-              <Text style={{ fontSize: 12 }}>🛒</Text>
+              <ShoppingCart size={14} color={retailFilter === "ecommerce" ? (isDark ? "#C7D2FE" : "#3730A3") : theme.textSecondary} />
               <Text variant="caption" weight="bold" style={{ color: retailFilter === "ecommerce" ? (isDark ? "#C7D2FE" : "#3730A3") : theme.textSecondary }}>
-                WooCommerce
+                Online
               </Text>
             </TouchableOpacity>
 
@@ -1515,9 +1515,9 @@ export default function OperationsScreen() {
                 gap: Spacing.xs,
               }}
             >
-              <Text style={{ fontSize: 12 }}>📦</Text>
+              <Package size={14} color={retailFilter === "marketplace" ? (isDark ? "#FDE68A" : "#92400E") : theme.textSecondary} />
               <Text variant="caption" weight="bold" style={{ color: retailFilter === "marketplace" ? (isDark ? "#FDE68A" : "#92400E") : theme.textSecondary }}>
-                Takealot
+                Market
               </Text>
             </TouchableOpacity>
           </ScrollView>
@@ -1581,7 +1581,9 @@ export default function OperationsScreen() {
         border="bottom"
         style={{ height: 60, borderBottomColor: theme.border }}
       >
-        <Text variant="body" weight="bold">Operations Board</Text>
+        <Text variant="body" weight="bold">
+          {businessType === "retail" ? "Orders" : "Operations Board"}
+        </Text>
         <TouchableOpacity onPress={handleRefresh} style={{ padding: Spacing.xs }}>
           <RefreshCw size={18} color={theme.text} />
         </TouchableOpacity>
@@ -1602,10 +1604,23 @@ export default function OperationsScreen() {
           <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
             <View>
               <Text variant="body" weight="bold">Add Vehicle to Queue</Text>
-              <Text variant="caption" color="textSecondary">Enter vehicle details and service required</Text>
+              <Text variant="caption" color="textSecondary">Enter vehicle & service details</Text>
             </View>
-            <TouchableOpacity onPress={() => setIsAddModalOpen(false)}>
-              <X size={20} color={theme.text} />
+            <TouchableOpacity 
+              activeOpacity={0.7}
+              onPress={() => setIsAddModalOpen(false)}
+              style={{ 
+                backgroundColor: theme.panel, 
+                width: 32, 
+                height: 32, 
+                borderRadius: Radius.full, 
+                alignItems: "center", 
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: theme.border
+              }}
+            >
+              <X size={16} color={theme.text} />
             </TouchableOpacity>
           </View>
 
@@ -1748,10 +1763,23 @@ export default function OperationsScreen() {
           <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
             <View>
               <Text variant="body" weight="bold">Assign & Start Wash</Text>
-              <Text variant="caption" color="textSecondary">Assign a washer and choose an active wash bay</Text>
+              <Text variant="caption" color="textSecondary">Assign staff & wash bay</Text>
             </View>
-            <TouchableOpacity onPress={() => setIsAssignModalOpen(false)}>
-              <X size={20} color={theme.text} />
+            <TouchableOpacity 
+              activeOpacity={0.7}
+              onPress={() => setIsAssignModalOpen(false)}
+              style={{ 
+                backgroundColor: theme.panel, 
+                width: 32, 
+                height: 32, 
+                borderRadius: Radius.full, 
+                alignItems: "center", 
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: theme.border
+              }}
+            >
+              <X size={16} color={theme.text} />
             </TouchableOpacity>
           </View>
 
@@ -1879,10 +1907,23 @@ export default function OperationsScreen() {
           <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
             <View>
               <Text variant="body" weight="bold">Wash Actions</Text>
-              <Text variant="caption" color="textSecondary">Transition wash queue state</Text>
+              <Text variant="caption" color="textSecondary">Manage wash progress</Text>
             </View>
-            <TouchableOpacity onPress={() => setIsActionModalOpen(false)}>
-              <X size={20} color={theme.text} />
+            <TouchableOpacity 
+              activeOpacity={0.7}
+              onPress={() => setIsActionModalOpen(false)}
+              style={{ 
+                backgroundColor: theme.panel, 
+                width: 32, 
+                height: 32, 
+                borderRadius: Radius.full, 
+                alignItems: "center", 
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: theme.border
+              }}
+            >
+              <X size={16} color={theme.text} />
             </TouchableOpacity>
           </View>
 
@@ -1986,13 +2027,26 @@ export default function OperationsScreen() {
           {/* Header */}
           <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
             <View>
-              <Text variant="body" weight="bold">Schedule Salon Appointment</Text>
+              <Text variant="body" weight="bold">Book Appointment</Text>
               <Text variant="caption" color="textSecondary">
-                Book slot for {selectedDate.toDateString()} at {selectedHour < 10 ? `0${selectedHour}:00` : `${selectedHour}:00`}
+                Schedule slot for {selectedDate.toDateString()} at {selectedHour < 10 ? `0${selectedHour}:00` : `${selectedHour}:00`}
               </Text>
             </View>
-            <TouchableOpacity onPress={() => setIsBookModalOpen(false)}>
-              <X size={20} color={theme.text} />
+            <TouchableOpacity 
+              activeOpacity={0.7}
+              onPress={() => setIsBookModalOpen(false)}
+              style={{ 
+                backgroundColor: theme.panel, 
+                width: 32, 
+                height: 32, 
+                borderRadius: Radius.full, 
+                alignItems: "center", 
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: theme.border
+              }}
+            >
+              <X size={16} color={theme.text} />
             </TouchableOpacity>
           </View>
 
@@ -2199,10 +2253,23 @@ export default function OperationsScreen() {
           <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
             <View>
               <Text variant="body" weight="bold">Appointment Actions</Text>
-              <Text variant="caption" color="textSecondary">Manage active stylist booking checkout</Text>
+              <Text variant="caption" color="textSecondary">Manage stylist booking</Text>
             </View>
-            <TouchableOpacity onPress={() => setIsBookingActionOpen(false)}>
-              <X size={20} color={theme.text} />
+            <TouchableOpacity 
+              activeOpacity={0.7}
+              onPress={() => setIsBookingActionOpen(false)}
+              style={{ 
+                backgroundColor: theme.panel, 
+                width: 32, 
+                height: 32, 
+                borderRadius: Radius.full, 
+                alignItems: "center", 
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: theme.border
+              }}
+            >
+              <X size={16} color={theme.text} />
             </TouchableOpacity>
           </View>
 
@@ -2339,11 +2406,24 @@ export default function OperationsScreen() {
                   }}>{selectedTable.status.toUpperCase()}</Text>
                 </Text>
               </View>
-              <TouchableOpacity onPress={() => {
-                setIsTableDrawerOpen(false);
-                setSelectedTable(null);
-              }}>
-                <X size={20} color={theme.text} />
+              <TouchableOpacity 
+                activeOpacity={0.7}
+                onPress={() => {
+                  setIsTableDrawerOpen(false);
+                  setSelectedTable(null);
+                }}
+                style={{ 
+                  backgroundColor: theme.panel, 
+                  width: 32, 
+                  height: 32, 
+                  borderRadius: Radius.full, 
+                  alignItems: "center", 
+                  justifyContent: "center",
+                  borderWidth: 1,
+                  borderColor: theme.border
+                }}
+              >
+                <X size={16} color={theme.text} />
               </TouchableOpacity>
             </View>
 
@@ -2547,11 +2627,24 @@ export default function OperationsScreen() {
             {/* Header */}
             <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
               <View>
-                <Text variant="body" weight="bold">Add Menu Items to {selectedTable.name}</Text>
-                <Text variant="caption" color="textSecondary">Select food or drink items to append to this dining tab</Text>
+                <Text variant="body" weight="bold">Add Items to {selectedTable.name}</Text>
+                <Text variant="caption" color="textSecondary">Select food or drink items</Text>
               </View>
-              <TouchableOpacity onPress={() => setIsAddItemsOpen(false)}>
-                <X size={20} color={theme.text} />
+              <TouchableOpacity 
+                activeOpacity={0.7}
+                onPress={() => setIsAddItemsOpen(false)}
+                style={{ 
+                  backgroundColor: theme.panel, 
+                  width: 32, 
+                  height: 32, 
+                  borderRadius: Radius.full, 
+                  alignItems: "center", 
+                  justifyContent: "center",
+                  borderWidth: 1,
+                  borderColor: theme.border
+                }}
+              >
+                <X size={16} color={theme.text} />
               </TouchableOpacity>
             </View>
 
@@ -2743,11 +2836,24 @@ export default function OperationsScreen() {
             {/* Header */}
             <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
               <View>
-                <Text variant="body" weight="bold">Release / Clear {selectedTable.name}</Text>
-                <Text variant="caption" color="textSecondary">Manually override floor table status</Text>
+                <Text variant="body" weight="bold">Clear {selectedTable.name}</Text>
+                <Text variant="caption" color="textSecondary">Manually override table status</Text>
               </View>
-              <TouchableOpacity onPress={() => setIsStatusSheetOpen(false)}>
-                <X size={20} color={theme.text} />
+              <TouchableOpacity 
+                activeOpacity={0.7}
+                onPress={() => setIsStatusSheetOpen(false)}
+                style={{ 
+                  backgroundColor: theme.panel, 
+                  width: 32, 
+                  height: 32, 
+                  borderRadius: Radius.full, 
+                  alignItems: "center", 
+                  justifyContent: "center",
+                  borderWidth: 1,
+                  borderColor: theme.border
+                }}
+              >
+                <X size={16} color={theme.text} />
               </TouchableOpacity>
             </View>
 
@@ -2869,10 +2975,23 @@ export default function OperationsScreen() {
           <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
             <View>
               <Text variant="body" weight="bold">Simulate Online Order</Text>
-              <Text variant="caption" color="textSecondary">Create a mock order to test the fulfillment board</Text>
+              <Text variant="caption" color="textSecondary">Create simulated channel order</Text>
             </View>
-            <TouchableOpacity onPress={() => setIsSimulateModalOpen(false)}>
-              <X size={20} color={theme.text} />
+            <TouchableOpacity 
+              activeOpacity={0.7}
+              onPress={() => setIsSimulateModalOpen(false)}
+              style={{ 
+                backgroundColor: theme.panel, 
+                width: 32, 
+                height: 32, 
+                borderRadius: Radius.full, 
+                alignItems: "center", 
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: theme.border
+              }}
+            >
+              <X size={16} color={theme.text} />
             </TouchableOpacity>
           </View>
 
@@ -2899,7 +3018,16 @@ export default function OperationsScreen() {
                       justifyContent: "center",
                     }}
                   >
-                    <Text style={{ fontSize: 18, marginBottom: 2 }}>{config.icon}</Text>
+                    {(() => {
+                      const IconComponent = src === "whatsapp" ? MessageSquare : src === "ecommerce" ? ShoppingCart : Package;
+                      return (
+                        <IconComponent 
+                          size={20} 
+                          color={isSelected ? config.textColor : theme.textSecondary} 
+                          style={{ marginBottom: 4 }} 
+                        />
+                      );
+                    })()}
                     <Text variant="caption" weight="bold" style={{ color: isSelected ? config.textColor : theme.textSecondary }}>
                       {config.label}
                     </Text>
@@ -2911,7 +3039,7 @@ export default function OperationsScreen() {
 
           {/* Customer Choice */}
           <View gap="xs">
-            <Text variant="bodySm" weight="bold">Attach CRM Customer (Optional)</Text>
+            <Text variant="bodySm" weight="bold">Customer (Optional)</Text>
             {customers && customers.length > 0 ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.xs, paddingVertical: 4 }}>
                 <TouchableOpacity
@@ -2963,7 +3091,7 @@ export default function OperationsScreen() {
 
             {simCustomerId === null && (
               <Input
-                label="Guest Customer Name"
+                label="Customer Name"
                 placeholder="e.g. Sipho Kumalo"
                 value={simGuestName}
                 onChangeText={setSimGuestName}
@@ -2973,7 +3101,7 @@ export default function OperationsScreen() {
 
           {/* Items Selector */}
           <View gap="xs">
-            <Text variant="bodySm" weight="bold">Select Products (Tap to increment)</Text>
+            <Text variant="bodySm" weight="bold">Select Products</Text>
             {productsList && productsList.length > 0 ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.xs, paddingVertical: 4 }}>
                 {productsList.map((prod: any) => {
@@ -3019,7 +3147,7 @@ export default function OperationsScreen() {
             {/* Selected Items Summary list */}
             {Object.keys(simItems).length > 0 && (
               <Card border bg="panel" style={{ padding: Spacing.md, marginTop: Spacing.xs, borderColor: theme.border, gap: Spacing.xs }}>
-                <Text variant="caption" weight="bold" color="textSecondary">Active Cart Draft:</Text>
+                <Text variant="caption" weight="bold" color="textSecondary">Selected Items:</Text>
                 {Object.entries(simItems).map(([id, qty]) => {
                   const prod = productsList?.find(p => p._id === id);
                   if (!prod) return null;
@@ -3064,8 +3192,8 @@ export default function OperationsScreen() {
           {/* Prepaid Checkbox */}
           <View row align="center" justify="space-between" paddingY="sm" style={{ borderBottomWidth: 1, borderBottomColor: theme.border }}>
             <View>
-              <Text variant="bodySm" weight="bold">Prepaid Order</Text>
-              <Text variant="caption" color="textSecondary">Mark as paid immediately (unpaid orders complete at checkout)</Text>
+              <Text variant="bodySm" weight="bold">Prepaid</Text>
+              <Text variant="caption" color="textSecondary">Mark order as paid immediately</Text>
             </View>
             <TouchableOpacity
               activeOpacity={0.8}
@@ -3158,8 +3286,21 @@ export default function OperationsScreen() {
                   </View>
                   <Text variant="caption" color="textSecondary">Created {getOrderAge(selectedOrder.localCreatedAt)}</Text>
                 </View>
-                <TouchableOpacity onPress={() => setIsOrderDetailModalOpen(false)}>
-                  <X size={20} color={theme.text} />
+                <TouchableOpacity 
+                  activeOpacity={0.7}
+                  onPress={() => setIsOrderDetailModalOpen(false)}
+                  style={{ 
+                    backgroundColor: theme.panel, 
+                    width: 32, 
+                    height: 32, 
+                    borderRadius: Radius.full, 
+                    alignItems: "center", 
+                    justifyContent: "center",
+                    borderWidth: 1,
+                    borderColor: theme.border
+                  }}
+                >
+                  <X size={16} color={theme.text} />
                 </TouchableOpacity>
               </View>
 

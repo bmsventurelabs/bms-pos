@@ -181,7 +181,7 @@ export default function BusinessSettingsModal() {
       style={{ flex: 1 }} 
       behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
-      <View flex bg="background" style={{ paddingTop: Platform.OS === "ios" ? insets.top : Spacing.md }}>
+      <View flex bg="background" style={{ paddingTop: Spacing.md }}>
         {/* Header bar */}
         <View 
           row 

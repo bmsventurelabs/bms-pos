@@ -1,9 +1,9 @@
 import React, { useState } from "react";
-import { StyleSheet, ScrollView, TouchableOpacity, Platform, ActivityIndicator, Modal, KeyboardAvoidingView, Pressable } from "react-native";
+import { StyleSheet, ScrollView, TouchableOpacity, Platform, ActivityIndicator, KeyboardAvoidingView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery, useMutation } from "convex/react";
-import { X, UserPlus, User, Search, Phone, Mail, Award, Coins, Ticket, Sparkles, CreditCard, ChevronRight, Save, Trash2, Plus, ArrowUpRight } from "lucide-react-native";
+import { X, UserPlus, User, Search, Phone, Mail, Coins, Ticket, Sparkles, CreditCard, Save, Plus, ArrowUpRight } from "lucide-react-native";
 
 // UI System Components & Theme
 import { View } from "@/components/ui/View";
@@ -33,7 +33,7 @@ interface Customer {
   creditBalance?: number;
 }
 
-export default function CustomersModal() {
+export default function CustomersScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const theme = useThemeColors();
@@ -259,25 +259,9 @@ export default function CustomersModal() {
         style={{ height: 60, borderBottomColor: theme.border }}
       >
         <View>
-          <Text variant="h3" weight="bold">Customers CRM</Text>
-          <Text variant="caption" color="textSecondary">Manage loyalty programs & book account credits</Text>
+          <Text variant="h3" weight="bold">Customers</Text>
+          <Text variant="caption" color="textSecondary">CRM & loyalty points</Text>
         </View>
-        <TouchableOpacity 
-          activeOpacity={0.7}
-          onPress={() => router.back()}
-          style={{ 
-            backgroundColor: theme.panel, 
-            width: 36, 
-            height: 36, 
-            borderRadius: Radius.full, 
-            alignItems: "center", 
-            justifyContent: "center",
-            borderWidth: 1,
-            borderColor: theme.border
-          }}
-        >
-          <X size={18} color={theme.text} />
-        </TouchableOpacity>
       </View>
 
       {/* Search Input bar */}
@@ -293,7 +277,7 @@ export default function CustomersModal() {
       {/* Main Customers List */}
       <ScrollView 
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ padding: Spacing.lg, paddingBottom: Spacing.xl + 60, gap: Spacing.md }}
+        contentContainerStyle={{ padding: Spacing.lg, paddingBottom: Spacing.xl + 80, gap: Spacing.md }}
       >
         {filteredCustomers && filteredCustomers.length === 0 ? (
           <View centered gap="sm" style={{ paddingVertical: Spacing.xl * 2 }}>
@@ -409,7 +393,7 @@ export default function CustomersModal() {
           <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
             <View>
               <Text variant="body" weight="bold">Register Customer</Text>
-              <Text variant="caption" color="textSecondary">Create a new customer CRM record</Text>
+              <Text variant="caption" color="textSecondary">Add new customer profile</Text>
             </View>
             <TouchableOpacity 
               activeOpacity={0.7}
@@ -562,7 +546,7 @@ export default function CustomersModal() {
                 >
                   <View row align="center" gap="sm">
                     <CreditCard size={18} color={theme.warningText} />
-                    <Text variant="bodySm" weight="bold" color="text">Book Account (Credit Wallet)</Text>
+                    <Text variant="bodySm" weight="bold" color="text">Book Account</Text>
                   </View>
  
                   <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
@@ -599,7 +583,7 @@ export default function CustomersModal() {
                 <View gap="md">
                   {/* 1. Record Debt payment */}
                   <View gap="xs">
-                    <Text variant="bodySm" weight="medium" color="textSecondary">Record Repayment Payment (Decreases Debt)</Text>
+                    <Text variant="bodySm" weight="medium" color="textSecondary">Record Repayment</Text>
                     <View row gap="sm">
                       <Input
                         placeholder="Amount e.g. 100"
@@ -622,7 +606,7 @@ export default function CustomersModal() {
  
                   {/* 2. Record simulated purchase on credit */}
                   <View gap="xs">
-                    <Text variant="bodySm" weight="medium" color="textSecondary">Add Manual Credit Purchase (Increases Debt)</Text>
+                    <Text variant="bodySm" weight="medium" color="textSecondary">Record Credit Purchase</Text>
                     <View row gap="sm">
                       <Input
                         placeholder="Amount e.g. 50"
@@ -646,7 +630,7 @@ export default function CustomersModal() {
  
                   {/* 3. Increase Credit limit cap */}
                   <View gap="xs">
-                    <Text variant="bodySm" weight="medium" color="textSecondary">Increase / Modify Limit Cap</Text>
+                    <Text variant="bodySm" weight="medium" color="textSecondary">Set Credit Limit</Text>
                     <View row gap="sm">
                       <Input
                         placeholder="Limit e.g. 500"
@@ -688,7 +672,7 @@ const styles = StyleSheet.create({
   },
   fab: {
     position: "absolute",
-    bottom: Spacing.xl,
+    bottom: Spacing.xl + 60, // Lift FAB slightly to clear bottom navigation height
     right: Spacing.xl,
     width: 56,
     height: 56,
@@ -700,24 +684,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 3 },
     elevation: 5,
     zIndex: 10,
-  },
-  modalOverlay: {
-    flex: 1,
-    justifyContent: "flex-end",
-    backgroundColor: "rgba(0, 0, 0, 0.4)",
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  keyboardView: {
-    width: "100%",
-  },
-  modalContent: {
-    width: "100%",
-    borderTopLeftRadius: Radius["2xl"],
-    borderTopRightRadius: Radius["2xl"],
-    padding: Spacing.lg,
-    maxHeight: "90%",
   },
   detailLoyaltyCard: {
     padding: Spacing.sm + 2,

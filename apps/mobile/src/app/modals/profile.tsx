@@ -3,7 +3,7 @@ import { StyleSheet, ScrollView, TouchableOpacity, KeyboardAvoidingView, Platfor
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery, useMutation } from "convex/react";
-import { X, User, Mail, Phone, Save } from "lucide-react-native";
+import { X, User, Mail, Save } from "lucide-react-native";
 
 // UI System Components
 import { View } from "@/components/ui/View";
@@ -11,6 +11,7 @@ import { Text } from "@/components/ui/Text";
 import { Avatar } from "@/components/ui/Avatar";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { PhoneInput, COUNTRIES } from "@/components/ui/PhoneInput";
 import { useToast } from "@/components/ui/Toast";
 import { useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
@@ -30,7 +31,9 @@ export default function ProfileModal() {
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
+  const [phoneFormatted, setPhoneFormatted] = useState("");
+  const [phoneRaw, setPhoneRaw] = useState("");
+  const [countryCode, setCountryCode] = useState("+27");
   const [isSaving, setIsSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -40,9 +43,49 @@ export default function ProfileModal() {
       setFirstName(user.firstName || "");
       setLastName(user.lastName || "");
       setEmail(user.email || "");
-      setPhone(user.phone || "");
+      
+      const dbPhone = user.phone || "";
+      if (dbPhone) {
+        // Find matching country code prefix
+        const foundCountry = COUNTRIES.find(c => dbPhone.startsWith(c.code));
+        if (foundCountry) {
+          setCountryCode(foundCountry.code);
+          const raw = dbPhone.slice(foundCountry.code.length);
+          setPhoneRaw(raw);
+          // format phone number
+          const digits = raw.replace(/\D/g, "");
+          let formatted = digits;
+          if (digits.length <= 3) {
+            formatted = digits;
+          } else if (digits.length <= 6) {
+            formatted = `${digits.slice(0, 3)} ${digits.slice(3)}`;
+          } else {
+            formatted = `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6, 10)}`;
+          }
+          setPhoneFormatted(formatted);
+        } else {
+          // Fallback
+          setPhoneRaw(dbPhone);
+          setPhoneFormatted(dbPhone);
+        }
+      } else {
+        setPhoneRaw("");
+        setPhoneFormatted("");
+        setCountryCode("+27");
+      }
     }
   }, [user]);
+
+  // Construct E.164 formatted number
+  const getE164Number = () => {
+    if (!phoneRaw) return "";
+    if (phoneRaw.startsWith("+")) {
+      return phoneRaw;
+    }
+    // Remove leading zero(s)
+    const cleaned = phoneRaw.replace(/^0+/, "");
+    return `${countryCode}${cleaned}`;
+  };
 
   const handleSaveProfile = async () => {
     // Basic validations
@@ -68,7 +111,7 @@ export default function ProfileModal() {
         firstName: firstName.trim(),
         lastName: lastName.trim(),
         email: email.trim() || undefined,
-        phone: phone.trim() || undefined,
+        phone: getE164Number() || undefined,
       });
       showToast("Profile updated successfully", "success");
       router.back();
@@ -86,7 +129,7 @@ export default function ProfileModal() {
       style={{ flex: 1 }} 
       behavior={Platform.OS === "ios" ? "padding" : "height"}
     >
-      <View flex bg="background" style={{ paddingTop: Platform.OS === "ios" ? insets.top : Spacing.md }}>
+      <View flex bg="background" style={{ paddingTop: Spacing.md }}>
         {/* Header bar */}
         <View 
           row 
@@ -99,7 +142,6 @@ export default function ProfileModal() {
         >
           <View>
             <Text variant="h3" weight="bold">My Profile</Text>
-            <Text variant="caption" color="textSecondary">Cashier identity parameters</Text>
           </View>
           <TouchableOpacity 
             activeOpacity={0.7}
@@ -128,9 +170,6 @@ export default function ProfileModal() {
             <Avatar name={fullName} size="lg" style={{ width: 88, height: 88, borderRadius: Radius.full }} />
             <Text variant="body" weight="bold" color="text">
               {fullName}
-            </Text>
-            <Text variant="caption" color="textMuted">
-              Cashier initials preview
             </Text>
           </View>
 
@@ -165,14 +204,16 @@ export default function ProfileModal() {
               iconLeft={<Mail size={16} color={theme.textMuted} />}
             />
 
-            <Input
+            <PhoneInput
               label="Phone Number"
-              placeholder="+27712345678"
-              value={phone}
-              onChangeText={setPhone}
-              keyboardType="phone-pad"
-              iconLeft={<Phone size={16} color={theme.textMuted} />}
-              helperText="E.164 South African format for OTP delivery"
+              value={phoneFormatted}
+              onChangeText={(formatted, raw, country) => {
+                setPhoneFormatted(formatted);
+                setPhoneRaw(raw);
+                setCountryCode(country.code);
+                if (errors.phone) setErrors(prev => ({ ...prev, phone: "" }));
+              }}
+              error={errors.phone}
             />
           </View>
 
@@ -192,3 +233,5 @@ export default function ProfileModal() {
     </KeyboardAvoidingView>
   );
 }
+
+const styles = StyleSheet.create({});

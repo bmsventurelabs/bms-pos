@@ -251,7 +251,7 @@ export default function PosHome() {
 
         <TouchableOpacity
           activeOpacity={0.7}
-          onPress={() => router.push("/modals/settings" as any)}
+          onPress={() => router.push("/settings" as any)}
           style={{ 
             backgroundColor: theme.panel, 
             width: 38, 
@@ -589,16 +589,29 @@ export default function PosHome() {
       >
         {selectedService && (
           <View flex style={{ paddingBottom: Spacing.lg }}>
-            <View row justify="space-between" align="center" style={{ marginBottom: Spacing.md }}>
+            <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
               <View gap="xs">
-                <Text variant="h3" weight="bold">{selectedService.name} Extras</Text>
+                <Text variant="body" weight="bold">{selectedService.name} Extras</Text>
                 <Text variant="caption" color="textSecondary">
-                  Select premium addons attached to this service
+                  Select service extras (Base: R {selectedService.price.toFixed(2)})
                 </Text>
               </View>
-              <Text variant="body" weight="bold" color="primaryText">
-                Base Price: R {selectedService.price.toFixed(2)}
-              </Text>
+              <TouchableOpacity 
+                activeOpacity={0.7}
+                onPress={() => setAddonSheetOpen(false)}
+                style={{ 
+                  backgroundColor: theme.panel, 
+                  width: 32, 
+                  height: 32, 
+                  borderRadius: Radius.full, 
+                  alignItems: "center", 
+                  justifyContent: "center",
+                  borderWidth: 1,
+                  borderColor: theme.border
+                }}
+              >
+                <X size={16} color={theme.text} />
+              </TouchableOpacity>
             </View>
 
             <ScrollView 
@@ -685,21 +698,45 @@ export default function PosHome() {
         snapPoints={["50%", "85%"]}
       >
         <View flex style={{ paddingBottom: Spacing.lg }}>
-          {/* Header */}
-          <View row justify="space-between" align="center" style={{ marginBottom: Spacing.md }}>
+          <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
             <View>
-              <Text variant="h3" weight="bold">Shopping Cart Review</Text>
-              <Text variant="caption" color="textSecondary">
-                Rings up customer sale and computes total Rand amount
-              </Text>
+              <Text variant="body" weight="bold">Cart Review</Text>
+              <Text variant="caption" color="textSecondary">Review items before checkout</Text>
             </View>
-            <TouchableOpacity 
-              activeOpacity={0.7} 
-              onPress={clearCart}
-              style={{ paddingHorizontal: Spacing.sm, paddingVertical: Spacing.xs, borderRadius: Radius.md, backgroundColor: theme.errorLight }}
-            >
-              <Text variant="caption" weight="bold" color="error">CLEAR</Text>
-            </TouchableOpacity>
+            <View row align="center" gap="sm">
+              {cart.length > 0 && (
+                <TouchableOpacity 
+                  activeOpacity={0.7} 
+                  onPress={clearCart}
+                  style={{ 
+                    paddingHorizontal: Spacing.md, 
+                    paddingVertical: Spacing.xs, 
+                    borderRadius: Radius.full, 
+                    backgroundColor: theme.errorLight,
+                    borderWidth: 1,
+                    borderColor: theme.border
+                  }}
+                >
+                  <Text variant="caption" weight="bold" color="errorText" style={{ fontSize: 10 }}>CLEAR</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity 
+                activeOpacity={0.7}
+                onPress={() => setCartSheetOpen(false)}
+                style={{ 
+                  backgroundColor: theme.panel, 
+                  width: 32, 
+                  height: 32, 
+                  borderRadius: Radius.full, 
+                  alignItems: "center", 
+                  justifyContent: "center",
+                  borderWidth: 1,
+                  borderColor: theme.border
+                }}
+              >
+                <X size={16} color={theme.text} />
+              </TouchableOpacity>
+            </View>
           </View>
 
           {/* Cart Item list */}

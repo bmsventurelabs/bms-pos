@@ -3,7 +3,7 @@ import { StyleSheet, ScrollView, TouchableOpacity, Platform, Alert } from "react
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery } from "convex/react";
-import { Building, User, Lock, Sliders, Settings, Users, Award, UserCheck, X, LogOut, Plus, Check } from "lucide-react-native";
+import { Building, User, Lock, Sliders, Settings, Award, UserCheck, ArrowLeft, LogOut, Plus, Check } from "lucide-react-native";
 
 // UI System Components & Theme
 import { View } from "@/components/ui/View";
@@ -14,10 +14,10 @@ import { useToast } from "@/components/ui/Toast";
 import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
-import { api } from "../../../../../convex/_generated/api";
+import { api } from "../../../../convex/_generated/api";
 import { useAuthActions } from "@convex-dev/auth/react";
 
-export default function SettingsModal() {
+export default function SettingsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const theme = useThemeColors();
@@ -47,7 +47,7 @@ export default function SettingsModal() {
   const confirmSignOut = () => {
     Alert.alert(
       "Confirm Sign Out",
-      "Are you sure you want to sign out of your POS session?",
+      "Are you sure you want to sign out?",
       [
         { text: "Cancel", style: "cancel" },
         { 
@@ -64,12 +64,11 @@ export default function SettingsModal() {
   const lastName = user?.lastName || "";
   const fullName = firstName && lastName ? `${firstName} ${lastName}` : (user?.name || "Cashier");
 
-  // Simplified settings items with minimal text
+  // Simplified settings items with absolutely no subLabels to reduce text footprint
   const menuItems = [
     {
       key: "profile",
       label: "My Profile",
-      subLabel: "Personal details",
       iconLeft: <User size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/profile" as any);
@@ -78,7 +77,6 @@ export default function SettingsModal() {
     {
       key: "credentials",
       label: "My Credentials",
-      subLabel: "Terminal login PIN",
       iconLeft: <Lock size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/credentials" as any);
@@ -87,7 +85,6 @@ export default function SettingsModal() {
     {
       key: "preferences",
       label: "My Preferences",
-      subLabel: "Theme & layout",
       iconLeft: <Sliders size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/preferences" as any);
@@ -96,25 +93,14 @@ export default function SettingsModal() {
     {
       key: "business-settings",
       label: "Business Settings",
-      subLabel: "Store configuration",
       iconLeft: <Settings size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/business-settings" as any);
       },
     },
     {
-      key: "customers",
-      label: "Customers",
-      subLabel: "CRM database",
-      iconLeft: <Users size={20} color={theme.textSecondary} />,
-      onPress: () => {
-        router.push("/modals/customers" as any);
-      },
-    },
-    {
       key: "loyalty",
       label: "Loyalty Programs",
-      subLabel: "Points & rewards",
       iconLeft: <Award size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/loyalty" as any);
@@ -123,7 +109,6 @@ export default function SettingsModal() {
     {
       key: "team",
       label: "Team Manager",
-      subLabel: "Roster overrides",
       iconLeft: <UserCheck size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/team" as any);
@@ -133,26 +118,22 @@ export default function SettingsModal() {
 
   return (
     <View flex bg="background" style={{ paddingTop: Platform.OS === "ios" ? insets.top : Spacing.md }}>
-      {/* 1. Header Bar */}
+      {/* 1. Simplified Header Bar with ArrowLeft */}
       <View 
         row 
         align="center" 
-        justify="space-between" 
+        gap="md"
         paddingX="lg" 
         paddingY="md"
-        style={{ height: 68, marginBottom: Spacing.xs }}
+        style={{ height: 60, borderBottomWidth: 1, borderBottomColor: theme.border, marginBottom: Spacing.md }}
       >
-        <View>
-          <Text variant="h3" weight="bold">Settings Menu</Text>
-          <Text variant="caption" color="textSecondary">Configure POS terminal settings</Text>
-        </View>
         <TouchableOpacity 
           activeOpacity={0.7}
           onPress={() => router.back()}
           style={{ 
             backgroundColor: theme.panel, 
-            width: 38, 
-            height: 38, 
+            width: 36, 
+            height: 36, 
             borderRadius: Radius.full, 
             alignItems: "center", 
             justifyContent: "center",
@@ -160,16 +141,19 @@ export default function SettingsModal() {
             borderColor: theme.border
           }}
         >
-          <X size={18} color={theme.text} />
+          <ArrowLeft size={18} color={theme.text} />
         </TouchableOpacity>
+        <View>
+          <Text variant="body" weight="bold">Settings</Text>
+        </View>
       </View>
 
-      {/* Scrollable Modal Content */}
+      {/* Scrollable Content */}
       <ScrollView 
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: Spacing.xl + 40, gap: Spacing.md }}
       >
-        {/* 2. Header Profile Section (Simplified) */}
+        {/* 2. Simplified Profile Row */}
         <View paddingX="lg" style={{ marginBottom: Spacing.xs }}>
           <View row align="center" gap="md">
             <Avatar name={fullName} size="md" />
@@ -184,14 +168,14 @@ export default function SettingsModal() {
                 }}
               >
                 <Text variant="bodySm" color="primaryText" weight="semibold">
-                  View Profile
+                  Edit Profile
                 </Text>
               </TouchableOpacity>
             </View>
           </View>
         </View>
 
-        {/* 3. Business Switcher Card (Outside option list, highly tactile) */}
+        {/* 3. Simplified Business Switcher Card */}
         <View paddingX="lg" style={{ marginBottom: Spacing.xs }}>
           <Card 
             border={false}
@@ -220,9 +204,6 @@ export default function SettingsModal() {
                   <Text variant="body" weight="bold" color="text">
                     {activeOrg?.name || "BMS POS"}
                   </Text>
-                  <Text variant="caption" color="textSecondary">
-                    Active Business
-                  </Text>
                 </View>
               </View>
               
@@ -230,21 +211,18 @@ export default function SettingsModal() {
                 centered 
                 rounded="full" 
                 style={{ 
-                  width: 22, 
-                  height: 22, 
+                  width: 20, 
+                  height: 20, 
                   backgroundColor: theme.success 
                 }}
               >
-                <Check size={12} color="white" strokeWidth={3} />
+                <Check size={11} color="white" strokeWidth={3} />
               </View>
             </View>
 
             {/* Other Organizations list */}
             {memberships && memberships.length > 1 && (
               <View style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingTop: Spacing.sm, marginTop: Spacing.sm }} gap="xs">
-                <Text variant="caption" color="textSecondary" weight="bold" style={{ marginBottom: 4 }}>
-                  Switch Context
-                </Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm }}>
                   {memberships
                     .filter(m => m.organisationId !== activeOrg?.organisationId)
@@ -254,13 +232,13 @@ export default function SettingsModal() {
                         activeOpacity={0.7}
                         onPress={() => {
                           setActiveOrgId(m.organisationId);
-                          showToast(`Switched context to ${m.name}`, "success");
+                          showToast(`Switched to ${m.name}`, "success");
                         }}
                         style={{
                           flexDirection: "row",
                           alignItems: "center",
                           paddingHorizontal: Spacing.md,
-                          paddingVertical: Spacing.xs,
+                          paddingVertical: 6,
                           borderRadius: Radius.full,
                           backgroundColor: theme.panel,
                           borderWidth: 1,
@@ -268,7 +246,7 @@ export default function SettingsModal() {
                           gap: Spacing.xs
                         }}
                       >
-                        <Building size={12} color={theme.textSecondary} />
+                        <Building size={11} color={theme.textSecondary} />
                         <Text variant="caption" weight="bold" color="text">
                           {m.name}
                         </Text>
@@ -296,7 +274,7 @@ export default function SettingsModal() {
                 gap: Spacing.xs
               }}
             >
-              <Plus size={16} color={theme.primary} />
+              <Plus size={15} color={theme.primary} />
               <Text variant="bodySm" weight="bold" color="primaryText">
                 Create New Business
               </Text>
@@ -345,15 +323,10 @@ export default function SettingsModal() {
                 >
                   {item.iconLeft}
                 </View>
-                <View flex gap="xs">
+                <View flex>
                   <Text variant="body" weight="semibold" color="text">
                     {item.label}
                   </Text>
-                  {item.subLabel && (
-                    <Text variant="caption" color="textSecondary">
-                      {item.subLabel}
-                    </Text>
-                  )}
                 </View>
               </TouchableOpacity>
             ))}
@@ -397,12 +370,9 @@ export default function SettingsModal() {
               >
                 <LogOut size={18} color={theme.error} />
               </View>
-              <View flex gap="xs">
+              <View flex>
                 <Text variant="body" weight="semibold" style={{ color: theme.error }}>
                   {isLoggingOut ? "Signing Out..." : "Sign Out"}
-                </Text>
-                <Text variant="caption" color="textSecondary">
-                  End active POS cashier session
                 </Text>
               </View>
             </TouchableOpacity>
@@ -412,3 +382,5 @@ export default function SettingsModal() {
     </View>
   );
 }
+
+const styles = StyleSheet.create({});

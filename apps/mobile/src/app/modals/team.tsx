@@ -209,7 +209,7 @@ export default function TeamModal() {
   }
 
   return (
-    <View flex bg="background" style={{ paddingTop: Platform.OS === "ios" ? insets.top : Spacing.md }}>
+    <View flex bg="background" style={{ paddingTop: Spacing.md }}>
       {/* Header bar */}
       <View 
         row 
@@ -359,7 +359,7 @@ export default function TeamModal() {
                 {editingMember ? "Modify Staff Details" : "Add Team Member"}
               </Text>
               <Text variant="caption" color="textSecondary">
-                {editingMember ? "Update operator commissions & roles" : "Provision a new terminal cashier account"}
+                {editingMember ? "Configure staff member details" : "Add new cashier account"}
               </Text>
             </View>
             <TouchableOpacity 

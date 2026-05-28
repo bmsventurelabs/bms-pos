@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useMutation } from "convex/react";
 import { 
   Receipt as ReceiptIcon, Calendar, UserCheck, ChevronDown, ChevronUp, 
-  Share2, Mail, Send, Check, Users, RefreshCw 
+  Share2, Mail, Send, Check, Users, RefreshCw, MessageSquare, ShoppingCart, Package, Store, Clock
 } from "lucide-react-native";
 
 // UI System Components & Theme
@@ -14,7 +14,7 @@ import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { useToast } from "@/components/ui/Toast";
-import { useThemeColors } from "@/components/ui/theme-provider";
+import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
 import { api } from "../../../../../convex/_generated/api";
@@ -22,6 +22,7 @@ import { api } from "../../../../../convex/_generated/api";
 export default function HistoryScreen() {
   const insets = useSafeAreaInsets();
   const theme = useThemeColors();
+  const { isDark } = useTheme();
   const { showToast } = useToast();
   const { activeOrgId, activeOrg } = useOrganization();
 
@@ -53,6 +54,24 @@ export default function HistoryScreen() {
     api.organisations.get,
     activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
   );
+
+  const customers = useQuery(
+    api.customers.list,
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+  );
+
+  // Memoized orders with client-resolved customer names
+  const resolvedOrders = useMemo(() => {
+    if (!ordersList) return [];
+    return ordersList.map((order: any) => {
+      const cust = customers?.find(c => c._id === order.customerId);
+      return {
+        ...order,
+        customerName: cust?.name || order.guestName || "Anonymous Customer",
+        customerPhone: cust?.phone,
+      };
+    });
+  }, [ordersList, customers]);
 
   // Mutations
   const sendEmailReceipt = useMutation(api.orders.sendEmailReceipt);
@@ -184,12 +203,11 @@ export default function HistoryScreen() {
 
   // Dynamic filter for paid logs
   const filteredOrders = useMemo(() => {
-    if (!ordersList) return [];
-    return ordersList.filter(order => 
+    return resolvedOrders.filter(order => 
       order.status === "paid" && 
       order.localCreatedAt >= filterTimeLimit
     );
-  }, [ordersList, filterTimeLimit]);
+  }, [resolvedOrders, filterTimeLimit]);
 
   // Aggregate commissions split groupings
   const calculations = useMemo(() => {
@@ -244,20 +262,46 @@ export default function HistoryScreen() {
 
   // --- Rendering dynamic subtabs ---
 
-  // A. SALES LEDGER RENDERER
+  // A. RETAIL/POS ORDERS HISTORY LEDGER RENDERER
   const renderSalesHistory = () => {
-    if (ordersList === undefined) {
+    if (ordersList === undefined || customers === undefined) {
       return (
         <View centered flex style={{ padding: Spacing.xl }}>
           <ActivityIndicator size="large" color={theme.primary} />
           <Text variant="bodySm" color="textSecondary" style={{ marginTop: Spacing.sm }}>
-            Loading transactions records...
+            Loading orders history...
           </Text>
         </View>
       );
     }
 
-    const paidOrders = ordersList.filter(o => o.status === "paid");
+    const displayOrders = resolvedOrders || [];
+
+    const getOrderSourceIcon = (source?: string, method?: string) => {
+      switch (source) {
+        case "whatsapp":
+          return <MessageSquare size={16} color="#10B981" />;
+        case "ecommerce":
+          return <ShoppingCart size={16} color="#6366F1" />;
+        case "marketplace":
+          return <Package size={16} color="#F59E0B" />;
+        default:
+          return <Store size={16} color={method === "cash" ? theme.success : theme.primary} />;
+      }
+    };
+
+    const getOrderSourceBg = (source?: string, method?: string) => {
+      switch (source) {
+        case "whatsapp":
+          return isDark ? "#064E3B" : "#D1FAE5";
+        case "ecommerce":
+          return isDark ? "#312E81" : "#E0E7FF";
+        case "marketplace":
+          return isDark ? "#78350F" : "#FEF3C7";
+        default:
+          return method === "cash" ? "successLight" : "primaryLight";
+      }
+    };
 
     return (
       <ScrollView 
@@ -267,34 +311,36 @@ export default function HistoryScreen() {
       >
         <View row align="center" justify="space-between" style={{ marginBottom: Spacing.xs }}>
           <View>
-            <Text variant="h3" weight="bold">Sales Logs</Text>
-            <Text variant="caption" color="textSecondary">Chronological record of recent checkout transactions</Text>
+            <Text variant="h3" weight="bold">Orders Ledger</Text>
+            <Text variant="caption" color="textSecondary">Chronological record of recent checkout and channel transactions</Text>
           </View>
           <Button 
             variant="soft" 
             size="sm" 
             iconLeft={<RefreshCw size={14} color={theme.primary} />}
-            label="Sync History" 
+            label="Sync Ledger" 
             onPress={handleRefresh}
             style={{ borderRadius: Radius.xl }}
           />
         </View>
 
         <View gap="md">
-          {paidOrders.length === 0 ? (
+          {displayOrders.length === 0 ? (
             <Card border style={{ padding: Spacing.xl, alignItems: "center", justifyContent: "center", borderColor: theme.border, gap: Spacing.xs }}>
               <ReceiptIcon size={32} color={theme.textMuted} />
-              <Text variant="body" weight="bold" color="textSecondary">No Sales Logged Yet</Text>
+              <Text variant="body" weight="bold" color="textSecondary">No Orders Logged Yet</Text>
               <Text variant="caption" color="textMuted" style={{ textAlign: "center" }}>
-                Complete checkouts in the POS screen to record real-time sales transactions.
+                Complete checkouts in the POS screen or simulate online orders to record transactions.
               </Text>
             </Card>
           ) : (
-            paidOrders.map((order) => {
+            displayOrders.map((order) => {
               const isExpanded = expandedOrderId === order._id;
               const dateStr = new Date(order.localCreatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
               const dateDay = new Date(order.localCreatedAt).toLocaleDateString([], { month: 'short', day: 'numeric' });
-              const itemsCount = order.items.reduce((sum, item) => sum + item.qty, 0);
+              const itemsCount = order.items.reduce((sum: number, item: any) => sum + item.qty, 0);
+              const isPaid = order.status === "paid";
+              const isRefunded = order.status === "refunded";
 
               return (
                 <Card key={order._id} shadow="sm" border style={{ padding: Spacing.md, borderColor: isExpanded ? theme.primary : theme.border }}>
@@ -304,18 +350,56 @@ export default function HistoryScreen() {
                   >
                     <View row justify="space-between" align="center">
                       <View row align="center" gap="sm">
-                        <View bg={order.paymentMethod === "cash" ? "successLight" : "primaryLight"} centered rounded="lg" style={{ width: 36, height: 36 }}>
-                          <ReceiptIcon size={16} color={order.paymentMethod === "cash" ? theme.success : theme.primary} />
+                        <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: getOrderSourceBg(order.orderSource, order.paymentMethod) }}>
+                          {getOrderSourceIcon(order.orderSource, order.paymentMethod)}
                         </View>
                         <View>
-                          <Text variant="bodySm" weight="bold">Order #{order._id.substring(order._id.length - 4).toUpperCase()}</Text>
+                          <View row align="center" gap="xs">
+                            <Text variant="bodySm" weight="bold">Order #{order._id.substring(order._id.length - 4).toUpperCase()}</Text>
+                            {order.orderSource && order.orderSource !== "pos" && (
+                              <Text variant="caption" weight="bold" color="textSecondary" style={{ fontSize: 9 }}>
+                                ({order.orderSource === "whatsapp" ? "WhatsApp" : order.orderSource === "ecommerce" ? "WooCommerce" : "Takealot"})
+                              </Text>
+                            )}
+                          </View>
                           <Text variant="caption" color="textSecondary">
                             {dateDay}, {dateStr} • {order.paymentMethod.toUpperCase()}
                           </Text>
                         </View>
                       </View>
                       <View row align="center" gap="xs">
-                        <Text variant="body" weight="bold" color="successText">R {order.total.toFixed(2)}</Text>
+                        <View style={{ alignItems: "flex-end", marginRight: Spacing.xs }}>
+                          <Text variant="body" weight="bold" color={isPaid ? "successText" : isRefunded ? "error" : "warningText"}>
+                            R {order.total.toFixed(2)}
+                          </Text>
+                          {order.fulfillmentStatus && (
+                            <View 
+                              rounded="full" 
+                              paddingX="xs" 
+                              style={{ 
+                                backgroundColor: order.fulfillmentStatus === "completed" ? theme.successLight 
+                                  : order.fulfillmentStatus === "pending" ? (isDark ? "#384252" : "#E2E8F0")
+                                  : order.fulfillmentStatus === "preparing" ? (isDark ? "#312E81" : "#EEF2FF")
+                                  : (isDark ? "#78350F" : "#FEF3C7"),
+                                marginTop: 2
+                              }}
+                            >
+                              <Text 
+                                variant="caption" 
+                                weight="bold" 
+                                style={{ 
+                                  fontSize: 7, 
+                                  color: order.fulfillmentStatus === "completed" ? theme.successText
+                                    : order.fulfillmentStatus === "pending" ? theme.textSecondary
+                                    : order.fulfillmentStatus === "preparing" ? "#6366F1"
+                                    : "#F59E0B"
+                                }}
+                              >
+                                {order.fulfillmentStatus.toUpperCase()}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
                         {isExpanded ? <ChevronUp size={16} color={theme.textMuted} /> : <ChevronDown size={16} color={theme.textMuted} />}
                       </View>
                     </View>
@@ -323,6 +407,12 @@ export default function HistoryScreen() {
 
                   {isExpanded && (
                     <View style={{ marginTop: Spacing.md, borderTopWidth: 1, borderTopColor: theme.border, paddingTop: Spacing.md }} gap="sm">
+                      {/* Customer CRM info card */}
+                      <View row align="center" gap="xs" style={{ marginBottom: 2 }}>
+                        <Text variant="caption" color="textSecondary" weight="bold">CUSTOMER:</Text>
+                        <Text variant="bodySm" weight="bold">{order.customerName || "Anonymous Customer"}</Text>
+                      </View>
+
                       <Text variant="caption" color="textSecondary" weight="bold">ORDER BREAKDOWN ({itemsCount} {itemsCount === 1 ? 'item' : 'items'})</Text>
                       
                       <View gap="xs">
@@ -375,7 +465,7 @@ export default function HistoryScreen() {
                         <Button 
                           style={{ flex: 1, minWidth: 120, borderRadius: Radius.full }}
                           variant="solid" 
-                          color="success" // WhatsApp brand color green
+                          color="success" 
                           size="sm" 
                           iconLeft={<Send size={14} color="white" />}
                           label="WhatsApp Receipt" 
@@ -623,7 +713,7 @@ export default function HistoryScreen() {
             onPress={() => setActiveSubTab("sales")}
           >
             <Text variant="body" weight="bold" color={activeSubTab === "sales" ? "primaryText" : "textSecondary"}>
-              Sales Logs
+              Orders
             </Text>
           </TouchableOpacity>
           

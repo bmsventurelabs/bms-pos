@@ -1,5 +1,5 @@
 import { Tabs } from "expo-router";
-import { Calculator, Tag, Clock, Calendar, Car, Coffee, Store } from "lucide-react-native";
+import { Calculator, Tag, Clock, Calendar, Car, Coffee, Store, Users } from "lucide-react-native";
 import { Platform } from "react-native";
 import { useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing } from "@/components/ui/theme";
@@ -23,6 +23,9 @@ export default function TabsLayout() {
   } else if (businessType === "restaurant") {
     operationsTitle = "Tables";
     OperationsIcon = Coffee;
+  } else if (businessType === "retail") {
+    operationsTitle = "Orders";
+    OperationsIcon = Store;
   }
 
   return (
@@ -81,6 +84,18 @@ export default function TabsLayout() {
           title: "Catalogue",
           tabBarIcon: ({ color, size }) => (
             <Tag
+              size={20}
+              color={color}
+            />
+          ),
+        }}
+      />
+      <Tabs.Screen
+        name="customers"
+        options={{
+          title: "Customers",
+          tabBarIcon: ({ color }) => (
+            <Users
               size={20}
               color={color}
             />

@@ -138,7 +138,7 @@ export default function LoyaltyModal() {
   }
 
   return (
-    <View flex bg="background" style={{ paddingTop: Platform.OS === "ios" ? insets.top : Spacing.md }}>
+    <View flex bg="background" style={{ paddingTop: Spacing.md }}>
       {/* Header bar */}
       <View 
         row 

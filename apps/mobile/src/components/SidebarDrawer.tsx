@@ -124,7 +124,7 @@ export default function SidebarDrawer() {
       iconLeft: <Users size={20} color={theme.textSecondary} />,
       onPress: () => {
         closeDrawer();
-        router.push("/modals/customers" as any);
+        router.push("/(tabs)/customers" as any);
       },
     },
     {
