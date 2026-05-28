@@ -1,0 +1,299 @@
+import { query, mutation } from "./_generated/server";
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { v } from "convex/values";
+
+/**
+ * Helper to check if a user is a member of an organisation.
+ */
+async function checkMembership(ctx: any, userId: any, organisationId: any) {
+  const member = await ctx.db
+    .query("members")
+    .withIndex("by_organisation_id_and_user_id", (q: any) =>
+      q.eq("organisationId", organisationId).eq("userId", userId)
+    )
+    .unique();
+
+  if (!member) {
+    throw new Error("You are not a member of this organisation");
+  }
+  return member;
+}
+
+/**
+ * List all queue items for the organisation.
+ */
+export const listQueue = query({
+  args: {
+    organisationId: v.id("organisations"),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const queueItems = await ctx.db
+      .query("carWashQueue")
+      .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
+      .collect();
+
+    const results = [];
+    for (const item of queueItems) {
+      const product = await ctx.db.get(item.productId);
+      const washer = item.washerId ? await ctx.db.get(item.washerId) : null;
+      const bay = item.bayId ? await ctx.db.get(item.bayId) : null;
+      const customer = item.customerId ? await ctx.db.get(item.customerId) : null;
+
+      results.push({
+        ...item,
+        productName: product?.name || "Unknown Wash",
+        productPrice: product?.price || 0,
+        washerName: washer ? (washer.firstName ? `${washer.firstName} ${washer.lastName || ""}`.trim() : washer.name || "Washer") : "Unassigned",
+        bayName: bay?.name || "Unassigned",
+        customerName: customer?.name || undefined,
+      });
+    }
+
+    return results;
+  },
+});
+
+/**
+ * List all bays for the organisation.
+ */
+export const listBays = query({
+  args: {
+    organisationId: v.id("organisations"),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    return await ctx.db
+      .query("carWashBays")
+      .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
+      .collect();
+  },
+});
+
+/**
+ * Add a new vehicle to the car wash queue.
+ */
+export const addQueueItem = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    vehiclePlate: v.string(),
+    vehicleModel: v.string(),
+    productId: v.id("products"),
+    customerId: v.optional(v.id("customers")),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Unauthenticated");
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const id = await ctx.db.insert("carWashQueue", {
+      organisationId: args.organisationId,
+      vehiclePlate: args.vehiclePlate.trim().toUpperCase(),
+      vehicleModel: args.vehicleModel.trim(),
+      productId: args.productId,
+      customerId: args.customerId,
+      status: "queue",
+    });
+
+    return id;
+  },
+});
+
+/**
+ * Assign a washer and bay to a queue item and move it to "progress".
+ */
+export const assignWasherAndBay = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    queueItemId: v.id("carWashQueue"),
+    washerId: v.id("users"),
+    bayId: v.id("carWashBays"),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Unauthenticated");
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const item = await ctx.db.get(args.queueItemId);
+    if (!item || item.organisationId !== args.organisationId) {
+      throw new Error("Queue item not found");
+    }
+
+    // Verify bay
+    const bay = await ctx.db.get(args.bayId);
+    if (!bay || bay.organisationId !== args.organisationId) {
+      throw new Error("Bay not found");
+    }
+
+    // Update item status and assignments
+    await ctx.db.patch(args.queueItemId, {
+      washerId: args.washerId,
+      bayId: args.bayId,
+      status: "progress",
+    });
+
+    // Mark bay as occupied
+    await ctx.db.patch(args.bayId, {
+      status: "occupied",
+    });
+
+    return args.queueItemId;
+  },
+});
+
+/**
+ * Update the status of a queue item.
+ */
+export const updateStatus = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    queueItemId: v.id("carWashQueue"),
+    status: v.union(v.literal("queue"), v.literal("progress"), v.literal("completed"), v.literal("collected")),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Unauthenticated");
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const item = await ctx.db.get(args.queueItemId);
+    if (!item || item.organisationId !== args.organisationId) {
+      throw new Error("Queue item not found");
+    }
+
+    const previousStatus = item.status;
+    const previousBayId = item.bayId;
+
+    await ctx.db.patch(args.queueItemId, {
+      status: args.status,
+    });
+
+    // If moving out of progress, free up the bay
+    if (previousStatus === "progress" && args.status !== "progress" && previousBayId) {
+      await ctx.db.patch(previousBayId, {
+        status: "free",
+      });
+    }
+
+    // If moving back to progress (re-assign or status change) and has bay, mark occupied
+    if (args.status === "progress" && item.bayId) {
+      await ctx.db.patch(item.bayId, {
+        status: "occupied",
+      });
+    }
+
+    return args.queueItemId;
+  },
+});
+
+/**
+ * Create a new wash bay.
+ */
+export const createBay = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    name: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Unauthenticated");
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const id = await ctx.db.insert("carWashBays", {
+      organisationId: args.organisationId,
+      name: args.name.trim(),
+      status: "free",
+    });
+
+    return id;
+  },
+});
+
+/**
+ * Seeds default bays if none exist.
+ */
+export const seedBays = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Unauthenticated");
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const existing = await ctx.db
+      .query("carWashBays")
+      .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
+      .collect();
+
+    if (existing.length === 0) {
+      await ctx.db.insert("carWashBays", {
+        organisationId: args.organisationId,
+        name: "Bay 1",
+        status: "free",
+      });
+      await ctx.db.insert("carWashBays", {
+        organisationId: args.organisationId,
+        name: "Bay 2",
+        status: "free",
+      });
+      await ctx.db.insert("carWashBays", {
+        organisationId: args.organisationId,
+        name: "Bay 3",
+        status: "free",
+      });
+    }
+
+    return { success: true };
+  },
+});
+
+/**
+ * Look up returning vehicle history to auto-fill vehicle model and customerId.
+ */
+export const lookupVehicle = query({
+  args: {
+    organisationId: v.id("organisations"),
+    vehiclePlate: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return null;
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const plate = args.vehiclePlate.trim().toUpperCase();
+    if (!plate) return null;
+
+    // Retrieve the most recent queue item for this vehicle plate
+    const lastItem = await ctx.db
+      .query("carWashQueue")
+      .withIndex("by_organisation_id_and_vehicle_plate", (q) =>
+        q.eq("organisationId", args.organisationId).eq("vehiclePlate", plate)
+      )
+      .order("desc")
+      .first();
+
+    if (!lastItem) return null;
+
+    const customer = lastItem.customerId ? await ctx.db.get(lastItem.customerId) : null;
+
+    return {
+      vehicleModel: lastItem.vehicleModel,
+      customerId: lastItem.customerId,
+      customerName: customer?.name || undefined,
+    };
+  },
+});

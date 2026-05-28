@@ -1,0 +1,163 @@
+import { query, mutation, action } from "./_generated/server";
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { v } from "convex/values";
+
+/**
+ * Helper to check if a user is a member of an organisation.
+ */
+async function checkMembership(ctx: any, userId: any, organisationId: any) {
+  const member = await ctx.db
+    .query("members")
+    .withIndex("by_organisation_id_and_user_id", (q: any) =>
+      q.eq("organisationId", organisationId).eq("userId", userId)
+    )
+    .unique();
+
+  if (!member) {
+    throw new Error("You are not a member of this organisation");
+  }
+  return member;
+}
+
+/**
+ * Lists all orders inside an organisation.
+ * Accessible to any member of the organisation.
+ */
+export const list = query({
+  args: {
+    organisationId: v.id("organisations"),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      return [];
+    }
+
+    // Verify caller membership
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const orders = await ctx.db
+      .query("orders")
+      .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
+      .order("desc")
+      .collect();
+
+    return orders;
+  },
+});
+
+/**
+ * Creates and persists a new sales transaction record.
+ * Accessible to any cashier or member of the organisation.
+ */
+export const create = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    customerId: v.optional(v.id("customers")),
+    items: v.array(
+      v.object({
+        productId: v.optional(v.id("products")),
+        name: v.string(),
+        qty: v.number(),
+        price: v.number(),
+        cost: v.optional(v.number()),
+        staffId: v.optional(v.id("users")),
+        commissionEarned: v.optional(v.number()),
+        selectedAddons: v.optional(v.array(v.string())),
+      })
+    ),
+    subtotal: v.number(),
+    discount: v.number(),
+    total: v.number(),
+    paymentMethod: v.union(v.literal("cash"), v.literal("card"), v.literal("eft"), v.literal("loyalty")),
+    amountPaid: v.number(),
+    changeGiven: v.number(),
+    status: v.union(v.literal("paid"), v.literal("refunded")),
+    localCreatedAt: v.number(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      throw new Error("Unauthenticated");
+    }
+
+    // Verify caller membership
+    await checkMembership(ctx, userId, args.organisationId);
+
+    // Insert order record
+    const orderId = await ctx.db.insert("orders", {
+      organisationId: args.organisationId,
+      customerId: args.customerId,
+      cashierId: userId,
+      items: args.items,
+      subtotal: args.subtotal,
+      discount: args.discount,
+      total: args.total,
+      paymentMethod: args.paymentMethod,
+      amountPaid: args.amountPaid,
+      changeGiven: args.changeGiven,
+      status: args.status,
+      localCreatedAt: args.localCreatedAt,
+    });
+
+    // Handle loyalty point mechanics if loyalty rewards are active and customer is specified
+    if (args.customerId && args.paymentMethod !== "loyalty") {
+      const customer = await ctx.db.get(args.customerId);
+      const org = await ctx.db.get(args.organisationId);
+      
+      if (customer && org && org.loyaltyType === "points") {
+        // Calculate points based on ratio e.g. R10 = 1 point, so points = total * ratio
+        const ratio = org.loyaltyPointsRatio || 1;
+        const earnedPoints = Math.floor(args.total * ratio);
+        
+        if (earnedPoints > 0) {
+          const currentPoints = customer.loyaltyPoints || 0;
+          await ctx.db.patch(args.customerId, {
+            loyaltyPoints: currentPoints + earnedPoints,
+          });
+        }
+      } else if (customer && org && org.loyaltyType === "stamps") {
+        // Increment stamp count
+        const currentStamps = customer.loyaltyStamps || 0;
+        await ctx.db.patch(args.customerId, {
+          loyaltyStamps: currentStamps + 1,
+        });
+      }
+    }
+
+    return orderId;
+  },
+});
+
+/**
+ * Simulated action to send a transaction receipt email.
+ */
+export const sendEmailReceipt = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    orderId: v.id("orders"),
+    recipientEmail: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      throw new Error("Unauthenticated");
+    }
+
+    // Verify membership
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const order = await ctx.db.get(args.orderId);
+    if (!order || order.organisationId !== args.organisationId) {
+      throw new Error("Order not found");
+    }
+
+    // Simulated receipt dispatch logs
+    console.log(`[Email Dispatch] Receipt for Order ${args.orderId} successfully dispatched to ${args.recipientEmail}`);
+
+    return {
+      success: true,
+      message: `Receipt dispatched to ${args.recipientEmail}`,
+    };
+  },
+});

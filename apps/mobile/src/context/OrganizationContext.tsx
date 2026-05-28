@@ -10,6 +10,7 @@ export interface Membership {
   name: string;
   logoUrl?: string;
   role: string;
+  businessType?: string;
 }
 
 interface OrganizationContextType {

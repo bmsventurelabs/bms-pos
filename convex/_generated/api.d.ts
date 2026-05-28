@@ -10,8 +10,13 @@
 
 import type * as auth from "../auth.js";
 import type * as auth_sms from "../auth/sms.js";
+import type * as carWash from "../carWash.js";
+import type * as customers from "../customers.js";
 import type * as http from "../http.js";
+import type * as orders from "../orders.js";
 import type * as organisations from "../organisations.js";
+import type * as products from "../products.js";
+import type * as salon from "../salon.js";
 import type * as users from "../users.js";
 
 import type {
@@ -23,8 +28,13 @@ import type {
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   "auth/sms": typeof auth_sms;
+  carWash: typeof carWash;
+  customers: typeof customers;
   http: typeof http;
+  orders: typeof orders;
   organisations: typeof organisations;
+  products: typeof products;
+  salon: typeof salon;
   users: typeof users;
 }>;
 

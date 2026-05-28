@@ -116,6 +116,7 @@ export default function AuthScreen() {
   const [rewardError, setRewardError] = useState("");
 
   // Step 10: First Product states
+  const [productType, setProductType] = useState<"product" | "service">("product");
   const [productName, setProductName] = useState("");
   const [productDesc, setProductDesc] = useState("");
   const [productPrice, setProductPrice] = useState("");
@@ -375,7 +376,8 @@ export default function AuthScreen() {
         imageUrl: productLogoUrl.trim() || undefined,
         price: priceNum,
         cost: !isNaN(costNum) ? costNum : undefined,
-        qtyAvailable: !isNaN(qtyNum) ? qtyNum : undefined,
+        qtyAvailable: productType === "product" && !isNaN(qtyNum) ? qtyNum : undefined,
+        type: productType,
       };
     }
 
@@ -807,7 +809,7 @@ export default function AuthScreen() {
                     checked={businessType === "car wash"}
                     onPress={() => setBusinessType("car wash")}
                     title="Car Wash"
-                    description="Vehicle washing bays, queue manager, and detailing services."
+                    description="Wash bays and detailing services."
                     iconLeft={<Car size={20} color={businessType === "car wash" ? theme.primary : theme.textSecondary} />}
                     containerStyle={{ width: "48%" }}
                   />
@@ -815,7 +817,7 @@ export default function AuthScreen() {
                     checked={businessType === "salon"}
                     onPress={() => setBusinessType("salon")}
                     title="Salon & Spa"
-                    description="Barbershop, beauty salon, nail salon, booking schedulers."
+                    description="Haircuts, barbershops, and spa bookings."
                     iconLeft={<Scissors size={20} color={businessType === "salon" ? theme.primary : theme.textSecondary} />}
                     containerStyle={{ width: "48%" }}
                   />
@@ -823,7 +825,7 @@ export default function AuthScreen() {
                     checked={businessType === "retail"}
                     onPress={() => setBusinessType("retail")}
                     title="Retail Store"
-                    description="Boutique, convenience store, fast items, and stock control."
+                    description="Shops, products, and stock control."
                     iconLeft={<ShoppingBag size={20} color={businessType === "retail" ? theme.primary : theme.textSecondary} />}
                     containerStyle={{ width: "48%" }}
                   />
@@ -831,7 +833,7 @@ export default function AuthScreen() {
                     checked={businessType === "restaurant"}
                     onPress={() => setBusinessType("restaurant")}
                     title="Restaurant"
-                    description="Food trucks, cafes, dining halls, quick orders, and table tabs."
+                    description="Food, drinks, cafes, and table tabs."
                     iconLeft={<Utensils size={20} color={businessType === "restaurant" ? theme.primary : theme.textSecondary} />}
                     containerStyle={{ width: "48%" }}
                   />
@@ -951,9 +953,9 @@ export default function AuthScreen() {
 
                 <View gap="md">
                   {[
-                    { type: "points", label: "Points System", desc: "Award points per purchase value (e.g., 1 point per R10 spent). Ideal for retail and dining.", icon: <Coins size={22} color={loyaltyType === "points" ? theme.primary : theme.textSecondary} /> },
-                    { type: "stamps", label: "Stamp Card", desc: "Digital punch card (e.g., buy 9 washes, get 1 free). Best for cafes and car washes.", icon: <Ticket size={22} color={loyaltyType === "stamps" ? theme.primary : theme.textSecondary} /> },
-                    { type: "cashback", label: "Cashback Rewards", desc: "Customers accumulate monetary balance (e.g., 5% cashback) to spend on next visits.", icon: <Percent size={22} color={loyaltyType === "cashback" ? theme.primary : theme.textSecondary} /> },
+                    { type: "points", label: "Points System", desc: "Customers earn points per spend to redeem rewards.", icon: <Coins size={22} color={loyaltyType === "points" ? theme.primary : theme.textSecondary} /> },
+                    { type: "stamps", label: "Stamp Card", desc: "Digital stamp cards (e.g., buy 9 cuts, get 1 free).", icon: <Ticket size={22} color={loyaltyType === "stamps" ? theme.primary : theme.textSecondary} /> },
+                    { type: "cashback", label: "Cashback Rewards", desc: "Customers earn cashback money to spend on next visits.", icon: <Percent size={22} color={loyaltyType === "cashback" ? theme.primary : theme.textSecondary} /> },
                   ].map((opt) => (
                     <Pressable
                       key={opt.type}
@@ -1243,9 +1245,62 @@ export default function AuthScreen() {
                     )}
                   </View>
 
+                  {/* Item Type Segment Selector */}
+                  <View
+                    row
+                    style={{
+                      backgroundColor: theme.panel,
+                      borderRadius: Radius.xl,
+                      padding: 4,
+                      width: "100%",
+                      marginBottom: Spacing.sm
+                    }}
+                  >
+                    <Pressable
+                      onPress={() => setProductType("product")}
+                      style={{
+                        flex: 1,
+                        paddingVertical: Spacing.sm,
+                        borderRadius: Radius.lg,
+                        backgroundColor: productType === "product" ? theme.surface : "transparent",
+                        alignItems: "center",
+                        borderWidth: productType === "product" ? 1 : 0,
+                        borderColor: theme.border,
+                      }}
+                    >
+                      <Text
+                        variant="bodySm"
+                        weight="bold"
+                        color={productType === "product" ? "primaryText" : "textSecondary"}
+                      >
+                        Product
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => setProductType("service")}
+                      style={{
+                        flex: 1,
+                        paddingVertical: Spacing.sm,
+                        borderRadius: Radius.lg,
+                        backgroundColor: productType === "service" ? theme.surface : "transparent",
+                        alignItems: "center",
+                        borderWidth: productType === "service" ? 1 : 0,
+                        borderColor: theme.border,
+                      }}
+                    >
+                      <Text
+                        variant="bodySm"
+                        weight="bold"
+                        color={productType === "service" ? "primaryText" : "textSecondary"}
+                      >
+                        Service
+                      </Text>
+                    </Pressable>
+                  </View>
+
                   <Input
-                    label="Item Name"
-                    placeholder="e.g. Standard Wash or Signature Haircut"
+                    label={productType === "product" ? "Product Name" : "Service Name"}
+                    placeholder={productType === "product" ? "e.g. Wash Pomade or Retail Item" : "e.g. Standard Wash or Signature Haircut"}
                     value={productName}
                     onChangeText={(val) => {
                       setProductName(val);
@@ -1255,7 +1310,7 @@ export default function AuthScreen() {
 
                   <Textarea
                     label="Description"
-                    placeholder="Provide details about the service or product items..."
+                    placeholder={productType === "product" ? "Provide details about the product item..." : "Provide details about the service bay or bookings..."}
                     value={productDesc}
                     onChangeText={(val) => {
                       setProductDesc(val);
@@ -1288,16 +1343,18 @@ export default function AuthScreen() {
                     />
                   </View>
 
-                  <Input
-                    label="Qty Available (Optional)"
-                    placeholder="e.g. 50 (leave empty for services)"
-                    keyboardType="numeric"
-                    value={productQty}
-                    onChangeText={(val) => {
-                      setProductQty(val);
-                      if (productError) setProductError("");
-                    }}
-                  />
+                  {productType === "product" && (
+                    <Input
+                      label="Qty Available (Optional)"
+                      placeholder="e.g. 50"
+                      keyboardType="numeric"
+                      value={productQty}
+                      onChangeText={(val) => {
+                        setProductQty(val);
+                        if (productError) setProductError("");
+                      }}
+                    />
+                  )}
                 </View>
 
                 {productError ? (

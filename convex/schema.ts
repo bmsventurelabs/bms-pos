@@ -13,6 +13,7 @@ export default defineSchema({
     phoneVerificationTime: v.optional(v.number()),
     firstName: v.optional(v.string()),
     lastName: v.optional(v.string()),
+    pin: v.optional(v.string()),
   })
     .index("phone", ["phone"])
     .index("email", ["email"]),
@@ -32,6 +33,12 @@ export default defineSchema({
         })
       )
     ),
+    commissionEnabled: v.optional(v.boolean()),
+    globalCommissionRate: v.optional(v.number()),
+    address: v.optional(v.string()),
+    loyaltyPointsRatio: v.optional(v.number()),
+    loyaltyStampsGoal: v.optional(v.number()),
+    loyaltyCashbackRate: v.optional(v.number()),
   }),
   products: defineTable({
     organisationId: v.id("organisations"),
@@ -41,12 +48,16 @@ export default defineSchema({
     price: v.number(),
     cost: v.optional(v.number()),
     qtyAvailable: v.optional(v.number()),
+    type: v.optional(v.union(v.literal("product"), v.literal("service"))),
+    addons: v.optional(v.array(v.string())),
   })
     .index("by_organisation_id", ["organisationId"]),
   members: defineTable({
     organisationId: v.id("organisations"),
     userId: v.id("users"),
     role: v.string(), // "owner" | "admin" | "cashier" | "member"
+    commissionEnabled: v.optional(v.boolean()),
+    commissionRate: v.optional(v.number()),
   })
     .index("by_user_id", ["userId"])
     .index("by_organisation_id", ["organisationId"])
@@ -60,5 +71,88 @@ export default defineSchema({
   })
     .index("by_phone", ["phone"])
     .index("by_organisation_id_and_phone", ["organisationId", "phone"]),
+  customers: defineTable({
+    organisationId: v.id("organisations"),
+    name: v.string(),
+    phone: v.optional(v.string()),
+    email: v.optional(v.string()),
+    loyaltyPoints: v.optional(v.number()),
+    loyaltyStamps: v.optional(v.number()),
+    cashbackBalance: v.optional(v.number()),
+    creditLimit: v.optional(v.number()),
+    creditBalance: v.optional(v.number()),
+  })
+    .index("by_organisation_id", ["organisationId"])
+    .index("by_phone", ["phone"])
+    .index("by_organisation_id_and_phone", ["organisationId", "phone"]),
+  orders: defineTable({
+    organisationId: v.id("organisations"),
+    customerId: v.optional(v.id("customers")),
+    cashierId: v.id("users"),
+    items: v.array(
+      v.object({
+        productId: v.optional(v.id("products")),
+        name: v.string(),
+        qty: v.number(),
+        price: v.number(),
+        cost: v.optional(v.number()),
+        staffId: v.optional(v.id("users")),
+        commissionEarned: v.optional(v.number()),
+        selectedAddons: v.optional(v.array(v.string())),
+      })
+    ),
+    subtotal: v.number(),
+    discount: v.number(),
+    total: v.number(),
+    paymentMethod: v.union(v.literal("cash"), v.literal("card"), v.literal("eft"), v.literal("loyalty")),
+    amountPaid: v.number(),
+    changeGiven: v.number(),
+    status: v.union(v.literal("paid"), v.literal("refunded")),
+    localCreatedAt: v.number(),
+  })
+    .index("by_organisation_id", ["organisationId"])
+    .index("by_customer_id", ["customerId"])
+    .index("by_cashier_id", ["cashierId"]),
+  carWashQueue: defineTable({
+    organisationId: v.id("organisations"),
+    vehiclePlate: v.string(),
+    vehicleModel: v.string(),
+    productId: v.id("products"),
+    bayId: v.optional(v.id("carWashBays")),
+    washerId: v.optional(v.id("users")),
+    status: v.union(v.literal("queue"), v.literal("progress"), v.literal("completed"), v.literal("collected")),
+    orderId: v.optional(v.id("orders")),
+    customerId: v.optional(v.id("customers")),
+  })
+    .index("by_organisation_id", ["organisationId"])
+    .index("by_status", ["status"])
+    .index("by_organisation_id_and_status", ["organisationId", "status"])
+    .index("by_organisation_id_and_vehicle_plate", ["organisationId", "vehiclePlate"]),
+  carWashBays: defineTable({
+    organisationId: v.id("organisations"),
+    name: v.string(),
+    status: v.string(),
+  })
+    .index("by_organisation_id", ["organisationId"]),
+  salonBookings: defineTable({
+    organisationId: v.id("organisations"),
+    customerId: v.id("customers"),
+    productId: v.id("products"),
+    stylistId: v.optional(v.id("users")),
+    bookingTime: v.number(),
+    durationMinutes: v.number(),
+    status: v.string(),
+    notes: v.optional(v.string()),
+    orderId: v.optional(v.id("orders")),
+  })
+    .index("by_organisation_id", ["organisationId"])
+    .index("by_organisation_id_and_stylist_id", ["organisationId", "stylistId"]),
+  restaurantTables: defineTable({
+    organisationId: v.id("organisations"),
+    name: v.string(),
+    status: v.union(v.literal("free"), v.literal("occupied"), v.literal("dirty"), v.literal("billing")),
+    activeOrderId: v.optional(v.id("orders")),
+  })
+    .index("by_organisation_id", ["organisationId"]),
 });
 
