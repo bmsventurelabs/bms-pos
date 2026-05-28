@@ -109,6 +109,14 @@ export default defineSchema({
     changeGiven: v.number(),
     status: v.union(v.literal("paid"), v.literal("refunded"), v.literal("open")),
     localCreatedAt: v.number(),
+    orderSource: v.optional(
+      v.union(v.literal("whatsapp"), v.literal("ecommerce"), v.literal("marketplace"), v.literal("pos"))
+    ),
+    fulfillmentStatus: v.optional(
+      v.union(v.literal("pending"), v.literal("preparing"), v.literal("ready"), v.literal("shipped"), v.literal("completed"), v.literal("cancelled"))
+    ),
+    deliveryAddress: v.optional(v.string()),
+    notes: v.optional(v.string()),
   })
     .index("by_organisation_id", ["organisationId"])
     .index("by_customer_id", ["customerId"])

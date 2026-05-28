@@ -195,3 +195,166 @@ export const sendEmailReceipt = mutation({
     };
   },
 });
+
+/**
+ * Creates and persists a simulated or real online order from external channels.
+ */
+export const createOnlineOrder = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    customerId: v.optional(v.id("customers")),
+    items: v.array(
+      v.object({
+        productId: v.optional(v.id("products")),
+        name: v.string(),
+        qty: v.number(),
+        price: v.number(),
+        cost: v.optional(v.number()),
+        selectedAddons: v.optional(v.array(v.string())),
+      })
+    ),
+    subtotal: v.number(),
+    discount: v.number(),
+    total: v.number(),
+    paymentMethod: v.union(v.literal("cash"), v.literal("card"), v.literal("eft"), v.literal("loyalty")),
+    amountPaid: v.number(),
+    changeGiven: v.number(),
+    status: v.union(v.literal("paid"), v.literal("refunded"), v.literal("open")),
+    orderSource: v.union(v.literal("whatsapp"), v.literal("ecommerce"), v.literal("marketplace")),
+    fulfillmentStatus: v.union(
+      v.literal("pending"),
+      v.literal("preparing"),
+      v.literal("ready"),
+      v.literal("shipped"),
+      v.literal("completed"),
+      v.literal("cancelled")
+    ),
+    deliveryAddress: v.optional(v.string()),
+    notes: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      throw new Error("Unauthenticated");
+    }
+
+    // Verify membership
+    await checkMembership(ctx, userId, args.organisationId);
+
+    // Insert order record
+    const orderId = await ctx.db.insert("orders", {
+      organisationId: args.organisationId,
+      customerId: args.customerId,
+      cashierId: userId,
+      items: args.items,
+      subtotal: args.subtotal,
+      discount: args.discount,
+      total: args.total,
+      paymentMethod: args.paymentMethod,
+      amountPaid: args.amountPaid,
+      changeGiven: args.changeGiven,
+      status: args.status,
+      localCreatedAt: Date.now(),
+      orderSource: args.orderSource,
+      fulfillmentStatus: args.fulfillmentStatus,
+      deliveryAddress: args.deliveryAddress,
+      notes: args.notes,
+    });
+
+    // If marked as completed and paid, handle loyalty point mechanics
+    if (args.fulfillmentStatus === "completed" && args.status === "paid" && args.customerId && args.paymentMethod !== "loyalty") {
+      const customer = await ctx.db.get(args.customerId);
+      const org = await ctx.db.get(args.organisationId);
+      
+      if (customer && org && org.loyaltyType === "points") {
+        const ratio = org.loyaltyPointsRatio || 1;
+        const earnedPoints = Math.floor(args.total * ratio);
+        
+        if (earnedPoints > 0) {
+          const currentPoints = customer.loyaltyPoints || 0;
+          await ctx.db.patch(args.customerId, {
+            loyaltyPoints: currentPoints + earnedPoints,
+          });
+        }
+      } else if (customer && org && org.loyaltyType === "stamps") {
+        const currentStamps = customer.loyaltyStamps || 0;
+        await ctx.db.patch(args.customerId, {
+          loyaltyStamps: currentStamps + 1,
+        });
+      }
+    }
+
+    return orderId;
+  },
+});
+
+/**
+ * Transitions an order's fulfillment status and completes financial transactions if necessary.
+ */
+export const updateFulfillmentStatus = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    orderId: v.id("orders"),
+    fulfillmentStatus: v.union(
+      v.literal("pending"),
+      v.literal("preparing"),
+      v.literal("ready"),
+      v.literal("shipped"),
+      v.literal("completed"),
+      v.literal("cancelled")
+    ),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      throw new Error("Unauthenticated");
+    }
+
+    // Verify membership
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const order = await ctx.db.get(args.orderId);
+    if (!order || order.organisationId !== args.organisationId) {
+      throw new Error("Order not found");
+    }
+
+    const updates: any = {
+      fulfillmentStatus: args.fulfillmentStatus,
+    };
+
+    // If marked as completed, mark financial status as paid
+    if (args.fulfillmentStatus === "completed") {
+      updates.status = "paid";
+      updates.amountPaid = order.total;
+      updates.changeGiven = 0;
+
+      // Handle loyalty mechanics on delayed completion (if not already prepaid/paid)
+      if (order.customerId && order.status !== "paid" && order.paymentMethod !== "loyalty") {
+        const customer = await ctx.db.get(order.customerId);
+        const org = await ctx.db.get(args.organisationId);
+
+        if (customer && org && org.loyaltyType === "points") {
+          const ratio = org.loyaltyPointsRatio || 1;
+          const earnedPoints = Math.floor(order.total * ratio);
+          if (earnedPoints > 0) {
+            const currentPoints = customer.loyaltyPoints || 0;
+            await ctx.db.patch(order.customerId, {
+              loyaltyPoints: currentPoints + earnedPoints,
+            });
+          }
+        } else if (customer && org && org.loyaltyType === "stamps") {
+          const currentStamps = customer.loyaltyStamps || 0;
+          await ctx.db.patch(order.customerId, {
+            loyaltyStamps: currentStamps + 1,
+          });
+        }
+      }
+    } else if (args.fulfillmentStatus === "cancelled") {
+      updates.status = "open"; // Keep it open or voided, but since we only have paid/refunded/open, open represents cancelled unpaid
+    }
+
+    await ctx.db.patch(args.orderId, updates);
+
+    return { success: true };
+  },
+});

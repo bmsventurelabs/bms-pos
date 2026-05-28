@@ -3,7 +3,7 @@ import { StyleSheet, ScrollView, TouchableOpacity, Platform, Alert } from "react
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery } from "convex/react";
-import { Building, User, Lock, Sliders, Settings, Users, Award, UserCheck, Sparkles, X, LogOut, Plus } from "lucide-react-native";
+import { Building, User, Lock, Sliders, Settings, Users, Award, UserCheck, X, LogOut, Plus, Check } from "lucide-react-native";
 
 // UI System Components & Theme
 import { View } from "@/components/ui/View";
@@ -23,7 +23,7 @@ export default function SettingsModal() {
   const theme = useThemeColors();
   const { isDark } = useTheme();
   const { showToast } = useToast();
-  const { activeOrg } = useOrganization();
+  const { activeOrg, memberships, setActiveOrgId } = useOrganization();
 
   // Query authenticated cashier details
   const user = useQuery(api.users.viewer);
@@ -59,38 +59,17 @@ export default function SettingsModal() {
     );
   };
   
-  // Shift alert visibility state
-  const [showShiftAlert, setShowShiftAlert] = useState(true);
-
   // Construct full name
   const firstName = user?.firstName || "";
   const lastName = user?.lastName || "";
   const fullName = firstName && lastName ? `${firstName} ${lastName}` : (user?.name || "Cashier");
 
-  // Roster Items Configuration (Compact & Clean style matching request)
+  // Simplified settings items with minimal text
   const menuItems = [
-    {
-      key: "switchers",
-      label: activeOrg?.name || "Select Business",
-      subLabel: "Switch active organisation",
-      iconLeft: <Building size={20} color={theme.textSecondary} />,
-      onPress: () => {
-        router.push("/modals/switchers" as any);
-      },
-    },
-    {
-      key: "new-org",
-      label: "Create New Business",
-      subLabel: "Set up another business or branch",
-      iconLeft: <Plus size={20} color={theme.primary} />,
-      onPress: () => {
-        router.push("/auth?newOrg=true" as any);
-      },
-    },
     {
       key: "profile",
       label: "My Profile",
-      subLabel: "Personal user metadata",
+      subLabel: "Personal details",
       iconLeft: <User size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/profile" as any);
@@ -99,7 +78,7 @@ export default function SettingsModal() {
     {
       key: "credentials",
       label: "My Credentials",
-      subLabel: "POS secure checkout PIN",
+      subLabel: "Terminal login PIN",
       iconLeft: <Lock size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/credentials" as any);
@@ -108,7 +87,7 @@ export default function SettingsModal() {
     {
       key: "preferences",
       label: "My Preferences",
-      subLabel: "Theme toggles & Rand formats",
+      subLabel: "Theme & layout",
       iconLeft: <Sliders size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/preferences" as any);
@@ -117,7 +96,7 @@ export default function SettingsModal() {
     {
       key: "business-settings",
       label: "Business Settings",
-      subLabel: "Company parameters & commissions",
+      subLabel: "Store configuration",
       iconLeft: <Settings size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/business-settings" as any);
@@ -126,7 +105,7 @@ export default function SettingsModal() {
     {
       key: "customers",
       label: "Customers",
-      subLabel: "CRM database & book accounts",
+      subLabel: "CRM database",
       iconLeft: <Users size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/customers" as any);
@@ -135,7 +114,7 @@ export default function SettingsModal() {
     {
       key: "loyalty",
       label: "Loyalty Programs",
-      subLabel: "Points, stamps & cashback rules",
+      subLabel: "Points & rewards",
       iconLeft: <Award size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/loyalty" as any);
@@ -144,7 +123,7 @@ export default function SettingsModal() {
     {
       key: "team",
       label: "Team Manager",
-      subLabel: "Staff roster & overrides",
+      subLabel: "Roster overrides",
       iconLeft: <UserCheck size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/team" as any);
@@ -190,7 +169,7 @@ export default function SettingsModal() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: Spacing.xl + 40, gap: Spacing.md }}
       >
-        {/* 2. Header Profile Section */}
+        {/* 2. Header Profile Section (Simplified) */}
         <View paddingX="lg" style={{ marginBottom: Spacing.xs }}>
           <View row align="center" gap="md">
             <Avatar name={fullName} size="md" />
@@ -210,60 +189,120 @@ export default function SettingsModal() {
               </TouchableOpacity>
             </View>
           </View>
-          
-          {/* Sub-rating and active badge row */}
-          <View row align="center" gap="sm" style={{ marginTop: Spacing.md }}>
-            <View row align="center" gap="xs" bg="warningLight" rounded="full" paddingX="sm" paddingY="xs">
-              <Text variant="caption" weight="bold" color="warningText">⭐ 5.0 Rating</Text>
-            </View>
-            <View bg="primaryLight" rounded="full" paddingX="sm" paddingY="xs">
-              <Text variant="caption" color="primaryText" weight="bold" style={{ textTransform: "uppercase" }}>
-                🏢 {activeOrg?.name || "BMS POS"}
-              </Text>
-            </View>
-          </View>
         </View>
 
-        {/* 3. Your App Alert Card Section (Bubble, borderless) */}
-        {showShiftAlert && (
-          <View 
-            bg="primaryLight" 
-            rounded="2xl" 
-            padding="md" 
-            marginX="lg" 
+        {/* 3. Business Switcher Card (Outside option list, highly tactile) */}
+        <View paddingX="lg" style={{ marginBottom: Spacing.xs }}>
+          <Card 
+            border={false}
+            bg="surface"
             style={{ 
-              position: "relative",
-              marginBottom: Spacing.xs
+              borderRadius: Radius["2xl"], 
+              padding: Spacing.md,
+              shadowColor: "#000000",
+              shadowOpacity: isDark ? 0.2 : 0.02,
+              shadowRadius: 12,
+              elevation: 2,
             }}
           >
-            <TouchableOpacity 
-              activeOpacity={0.7}
-              onPress={() => setShowShiftAlert(false)}
-              style={{ position: "absolute", top: Spacing.sm, right: Spacing.sm, zIndex: 1 }}
-            >
-              <X size={14} color={theme.textMuted} />
-            </TouchableOpacity>
-
-            <View row align="center" gap="md" style={{ paddingRight: Spacing.sm }}>
-              <View bg="primary" centered rounded="full" style={{ width: 38, height: 38 }}>
-                <Sparkles size={16} color={theme.white} />
-              </View>
-              <View flex gap="xs">
-                <Text variant="bodySm" weight="bold" color="text">Shift Commission Active</Text>
-                <Text variant="caption" color="textSecondary">Earn extra 15% on retail sales</Text>
-                <TouchableOpacity 
-                  activeOpacity={0.7}
-                  onPress={() => {
-                    router.push("/modals/business-settings" as any);
-                  }}
-                  style={{ marginTop: 2 }}
+            {/* Active Org Row */}
+            <View row align="center" justify="space-between">
+              <View row align="center" gap="sm">
+                <View 
+                  centered 
+                  rounded="xl" 
+                  bg="primaryLight"
+                  style={{ width: 38, height: 38 }}
                 >
-                  <Text variant="caption" weight="bold" color="primaryText">VIEW DETAILS</Text>
-                </TouchableOpacity>
+                  <Building size={18} color={theme.primary} />
+                </View>
+                <View>
+                  <Text variant="body" weight="bold" color="text">
+                    {activeOrg?.name || "BMS POS"}
+                  </Text>
+                  <Text variant="caption" color="textSecondary">
+                    Active Business
+                  </Text>
+                </View>
+              </View>
+              
+              <View 
+                centered 
+                rounded="full" 
+                style={{ 
+                  width: 22, 
+                  height: 22, 
+                  backgroundColor: theme.success 
+                }}
+              >
+                <Check size={12} color="white" strokeWidth={3} />
               </View>
             </View>
-          </View>
-        )}
+
+            {/* Other Organizations list */}
+            {memberships && memberships.length > 1 && (
+              <View style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingTop: Spacing.sm, marginTop: Spacing.sm }} gap="xs">
+                <Text variant="caption" color="textSecondary" weight="bold" style={{ marginBottom: 4 }}>
+                  Switch Context
+                </Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm }}>
+                  {memberships
+                    .filter(m => m.organisationId !== activeOrg?.organisationId)
+                    .map(m => (
+                      <TouchableOpacity
+                        key={m.organisationId}
+                        activeOpacity={0.7}
+                        onPress={() => {
+                          setActiveOrgId(m.organisationId);
+                          showToast(`Switched context to ${m.name}`, "success");
+                        }}
+                        style={{
+                          flexDirection: "row",
+                          alignItems: "center",
+                          paddingHorizontal: Spacing.md,
+                          paddingVertical: Spacing.xs,
+                          borderRadius: Radius.full,
+                          backgroundColor: theme.panel,
+                          borderWidth: 1,
+                          borderColor: theme.border,
+                          gap: Spacing.xs
+                        }}
+                      >
+                        <Building size={12} color={theme.textSecondary} />
+                        <Text variant="caption" weight="bold" color="text">
+                          {m.name}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                </ScrollView>
+              </View>
+            )}
+
+            {/* Create New Business inline button */}
+            <TouchableOpacity 
+              activeOpacity={0.7}
+              onPress={() => {
+                router.dismissAll();
+                router.push("/auth?newOrg=true" as any);
+              }}
+              style={{ 
+                flexDirection: "row", 
+                alignItems: "center", 
+                justifyContent: "center",
+                borderTopWidth: 1,
+                borderTopColor: theme.border,
+                paddingTop: Spacing.md,
+                marginTop: Spacing.md,
+                gap: Spacing.xs
+              }}
+            >
+              <Plus size={16} color={theme.primary} />
+              <Text variant="bodySm" weight="bold" color="primaryText">
+                Create New Business
+              </Text>
+            </TouchableOpacity>
+          </Card>
+        </View>
 
         {/* 4. Compact borderless list menu items grouped in a soft tactile card container */}
         <View paddingX="lg" gap="md">
@@ -301,7 +340,7 @@ export default function SettingsModal() {
                     width: 36, 
                     height: 36, 
                     borderRadius: Radius.md, 
-                    backgroundColor: item.key === "new-org" ? theme.primaryLight : theme.panel,
+                    backgroundColor: theme.panel,
                   }}
                 >
                   {item.iconLeft}
