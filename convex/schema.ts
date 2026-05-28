@@ -107,7 +107,7 @@ export default defineSchema({
     paymentMethod: v.union(v.literal("cash"), v.literal("card"), v.literal("eft"), v.literal("loyalty")),
     amountPaid: v.number(),
     changeGiven: v.number(),
-    status: v.union(v.literal("paid"), v.literal("refunded")),
+    status: v.union(v.literal("paid"), v.literal("refunded"), v.literal("open")),
     localCreatedAt: v.number(),
   })
     .index("by_organisation_id", ["organisationId"])

@@ -1,9 +1,9 @@
 import React, { useState } from "react";
-import { StyleSheet, ScrollView, TouchableOpacity, Platform } from "react-native";
+import { StyleSheet, ScrollView, TouchableOpacity, Platform, Alert } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery } from "convex/react";
-import { Building, User, Lock, Sliders, Settings, Users, Award, UserCheck, Sparkles, X } from "lucide-react-native";
+import { Building, User, Lock, Sliders, Settings, Users, Award, UserCheck, Sparkles, X, LogOut, Plus } from "lucide-react-native";
 
 // UI System Components & Theme
 import { View } from "@/components/ui/View";
@@ -15,6 +15,7 @@ import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
 import { api } from "../../../../../convex/_generated/api";
+import { useAuthActions } from "@convex-dev/auth/react";
 
 export default function SettingsModal() {
   const router = useRouter();
@@ -26,6 +27,37 @@ export default function SettingsModal() {
 
   // Query authenticated cashier details
   const user = useQuery(api.users.viewer);
+  
+  // Auth state & logout triggers
+  const { signOut } = useAuthActions();
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+
+  const handleSignOut = async () => {
+    setIsLoggingOut(true);
+    try {
+      await signOut();
+      showToast("Signed out successfully", "success");
+    } catch (err: any) {
+      showToast("Failed to sign out", "error");
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
+
+  const confirmSignOut = () => {
+    Alert.alert(
+      "Confirm Sign Out",
+      "Are you sure you want to sign out of your POS session?",
+      [
+        { text: "Cancel", style: "cancel" },
+        { 
+          text: "Sign Out", 
+          style: "destructive", 
+          onPress: handleSignOut 
+        }
+      ]
+    );
+  };
   
   // Shift alert visibility state
   const [showShiftAlert, setShowShiftAlert] = useState(true);
@@ -44,6 +76,15 @@ export default function SettingsModal() {
       iconLeft: <Building size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/switchers" as any);
+      },
+    },
+    {
+      key: "new-org",
+      label: "Create New Business",
+      subLabel: "Set up another business or branch",
+      iconLeft: <Plus size={20} color={theme.primary} />,
+      onPress: () => {
+        router.push("/auth?newOrg=true" as any);
       },
     },
     {
@@ -120,8 +161,7 @@ export default function SettingsModal() {
         justify="space-between" 
         paddingX="lg" 
         paddingY="md"
-        border="bottom"
-        style={{ height: 60, borderBottomColor: theme.border }}
+        style={{ height: 68, marginBottom: Spacing.xs }}
       >
         <View>
           <Text variant="h3" weight="bold">Settings Menu</Text>
@@ -132,8 +172,8 @@ export default function SettingsModal() {
           onPress={() => router.back()}
           style={{ 
             backgroundColor: theme.panel, 
-            width: 36, 
-            height: 36, 
+            width: 38, 
+            height: 38, 
             borderRadius: Radius.full, 
             alignItems: "center", 
             justifyContent: "center",
@@ -148,10 +188,10 @@ export default function SettingsModal() {
       {/* Scrollable Modal Content */}
       <ScrollView 
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ paddingVertical: Spacing.lg, gap: Spacing.md }}
+        contentContainerStyle={{ paddingBottom: Spacing.xl + 40, gap: Spacing.md }}
       >
-        {/* 2. Header Profile Section (Compact horizontal row layout matching request) */}
-        <View paddingX="lg" style={{ marginBottom: Spacing.sm }}>
+        {/* 2. Header Profile Section */}
+        <View paddingX="lg" style={{ marginBottom: Spacing.xs }}>
           <View row align="center" gap="md">
             <Avatar name={fullName} size="md" />
             <View flex gap="xs">
@@ -164,38 +204,36 @@ export default function SettingsModal() {
                   router.push("/modals/profile" as any);
                 }}
               >
-                <Text variant="bodySm" color="successText" weight="medium">
-                  My Profile
+                <Text variant="bodySm" color="primaryText" weight="semibold">
+                  View Profile
                 </Text>
               </TouchableOpacity>
             </View>
           </View>
           
           {/* Sub-rating and active badge row */}
-          <View row align="center" gap="sm" style={{ marginTop: Spacing.sm }}>
-            <View row align="center" gap="xs">
-              <Text variant="caption" weight="bold" color="warningText">⭐ 5.0</Text>
-              <Text variant="caption" color="textSecondary" weight="medium">Rating</Text>
+          <View row align="center" gap="sm" style={{ marginTop: Spacing.md }}>
+            <View row align="center" gap="xs" bg="warningLight" rounded="full" paddingX="sm" paddingY="xs">
+              <Text variant="caption" weight="bold" color="warningText">⭐ 5.0 Rating</Text>
             </View>
-            <View style={{ width: 4, height: 4, borderRadius: 2, backgroundColor: theme.textMuted }} />
-            <Text variant="caption" color="primaryText" weight="bold" style={{ textTransform: "uppercase" }}>
-              {activeOrg?.name || "BMS POS"}
-            </Text>
+            <View bg="primaryLight" rounded="full" paddingX="sm" paddingY="xs">
+              <Text variant="caption" color="primaryText" weight="bold" style={{ textTransform: "uppercase" }}>
+                🏢 {activeOrg?.name || "BMS POS"}
+              </Text>
+            </View>
           </View>
         </View>
 
-        {/* 3. Your App Alert Card Section (Matches "Your app needs an update" container box layout) */}
+        {/* 3. Your App Alert Card Section (Bubble, borderless) */}
         {showShiftAlert && (
           <View 
             bg="primaryLight" 
-            rounded="xl" 
+            rounded="2xl" 
             padding="md" 
             marginX="lg" 
             style={{ 
-              borderColor: theme.border, 
-              borderWidth: 1, 
               position: "relative",
-              marginBottom: Spacing.sm
+              marginBottom: Spacing.xs
             }}
           >
             <TouchableOpacity 
@@ -207,7 +245,7 @@ export default function SettingsModal() {
             </TouchableOpacity>
 
             <View row align="center" gap="md" style={{ paddingRight: Spacing.sm }}>
-              <View bg="primary" centered rounded="full" style={{ width: 36, height: 36 }}>
+              <View bg="primary" centered rounded="full" style={{ width: 38, height: 38 }}>
                 <Sparkles size={16} color={theme.white} />
               </View>
               <View flex gap="xs">
@@ -227,38 +265,109 @@ export default function SettingsModal() {
           </View>
         )}
 
-        {/* Divider */}
-        <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs, marginHorizontal: Spacing.lg }} />
+        {/* 4. Compact borderless list menu items grouped in a soft tactile card container */}
+        <View paddingX="lg" gap="md">
+          <Card 
+            border={false}
+            bg="surface"
+            style={{ 
+              borderRadius: Radius["2xl"], 
+              padding: Spacing.sm,
+              shadowColor: "#000000",
+              shadowOpacity: isDark ? 0.2 : 0.02,
+              shadowRadius: 12,
+              elevation: 2,
+            }}
+          >
+            {menuItems.map((item, index) => (
+              <TouchableOpacity 
+                key={item.key}
+                activeOpacity={0.6}
+                onPress={item.onPress}
+                style={{ 
+                  flexDirection: "row", 
+                  alignItems: "center", 
+                  paddingVertical: Spacing.md,
+                  paddingHorizontal: Spacing.md,
+                  backgroundColor: "transparent",
+                  borderBottomWidth: index === menuItems.length - 1 ? 0 : 1,
+                  borderBottomColor: theme.border,
+                  gap: Spacing.md
+                }}
+              >
+                <View 
+                  centered 
+                  style={{ 
+                    width: 36, 
+                    height: 36, 
+                    borderRadius: Radius.md, 
+                    backgroundColor: item.key === "new-org" ? theme.primaryLight : theme.panel,
+                  }}
+                >
+                  {item.iconLeft}
+                </View>
+                <View flex gap="xs">
+                  <Text variant="body" weight="semibold" color="text">
+                    {item.label}
+                  </Text>
+                  {item.subLabel && (
+                    <Text variant="caption" color="textSecondary">
+                      {item.subLabel}
+                    </Text>
+                  )}
+                </View>
+              </TouchableOpacity>
+            ))}
+          </Card>
+        </View>
 
-        {/* 4. Compact borderless list menu items without right chevrons (Flat layout matching request) */}
-        <View style={{ paddingHorizontal: Spacing.lg }}>
-          {menuItems.map((item) => (
+        {/* 5. Destructive Session Actions (Sign Out) */}
+        <View paddingX="lg" style={{ marginTop: Spacing.sm }}>
+          <Card 
+            border={false}
+            bg="surface"
+            style={{ 
+              borderRadius: Radius["2xl"], 
+              padding: Spacing.sm,
+              shadowColor: "#000000",
+              shadowOpacity: isDark ? 0.2 : 0.02,
+              shadowRadius: 12,
+              elevation: 2,
+            }}
+          >
             <TouchableOpacity 
-              key={item.key}
-              activeOpacity={0.7}
-              onPress={item.onPress}
+              activeOpacity={0.6}
+              onPress={confirmSignOut}
+              disabled={isLoggingOut}
               style={{ 
                 flexDirection: "row", 
                 alignItems: "center", 
-                paddingVertical: Spacing.md - 1,
+                paddingVertical: Spacing.md,
+                paddingHorizontal: Spacing.md,
                 gap: Spacing.md
               }}
             >
-              <View style={{ width: 24, alignItems: "center" }}>
-                {item.iconLeft}
+              <View 
+                centered 
+                style={{ 
+                  width: 36, 
+                  height: 36, 
+                  borderRadius: Radius.md, 
+                  backgroundColor: theme.errorLight,
+                }}
+              >
+                <LogOut size={18} color={theme.error} />
               </View>
               <View flex gap="xs">
-                <Text variant="bodySm" weight="semibold" color="text">
-                  {item.label}
+                <Text variant="body" weight="semibold" style={{ color: theme.error }}>
+                  {isLoggingOut ? "Signing Out..." : "Sign Out"}
                 </Text>
-                {item.subLabel && (
-                  <Text variant="caption" color="textSecondary" style={{ fontSize: 11 }}>
-                    {item.subLabel}
-                  </Text>
-                )}
+                <Text variant="caption" color="textSecondary">
+                  End active POS cashier session
+                </Text>
               </View>
             </TouchableOpacity>
-          ))}
+          </Card>
         </View>
       </ScrollView>
     </View>

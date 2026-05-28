@@ -16,6 +16,7 @@ import type * as http from "../http.js";
 import type * as orders from "../orders.js";
 import type * as organisations from "../organisations.js";
 import type * as products from "../products.js";
+import type * as restaurant from "../restaurant.js";
 import type * as salon from "../salon.js";
 import type * as users from "../users.js";
 
@@ -34,6 +35,7 @@ declare const fullApi: ApiFromModules<{
   orders: typeof orders;
   organisations: typeof organisations;
   products: typeof products;
+  restaurant: typeof restaurant;
   salon: typeof salon;
   users: typeof users;
 }>;

@@ -13,17 +13,19 @@ import { Text } from "@/components/ui/Text";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
-import { useThemeColors } from "@/components/ui/theme-provider";
+import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
 import { api } from "../../../../../convex/_generated/api";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import { Avatar } from "@/components/ui/Avatar";
 import { Input } from "@/components/ui/Input";
+import { CheckoutWizard } from "@/components/CheckoutWizard";
 
 export default function OperationsScreen() {
   const insets = useSafeAreaInsets();
   const theme = useThemeColors();
+  const { isDark } = useTheme();
   const { showToast } = useToast();
   const { activeOrg, activeOrgId } = useOrganization();
 
@@ -71,6 +73,16 @@ export default function OperationsScreen() {
   const updateSalonBookingStatus = useMutation(api.salon.updateBookingStatus);
   const assignSalonStylist = useMutation(api.salon.assignStylist);
 
+  // --- Convex Hooks for Restaurant ---
+  const restaurantTables = useQuery(
+    api.restaurant.listTables,
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+  );
+  const seedTables = useMutation(api.restaurant.seedTables);
+  const startTab = useMutation(api.restaurant.startTab);
+  const addItemsToTab = useMutation(api.restaurant.addItemsToTab);
+  const updateTableStatus = useMutation(api.restaurant.updateTableStatus);
+
   // --- UI States for Car Wash Workflow ---
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
@@ -102,6 +114,17 @@ export default function OperationsScreen() {
   const [bookingStylistId, setBookingStylistId] = useState<string | null>(null);
   const [bookingDuration, setBookingDuration] = useState<number>(45);
   const [bookingNotes, setBookingNotes] = useState("");
+
+  // --- UI States for Restaurant Floor Grid & Dining Tabs ---
+  const [isTableDrawerOpen, setIsTableDrawerOpen] = useState(false);
+  const [isAddItemsOpen, setIsAddItemsOpen] = useState(false);
+  const [isStatusSheetOpen, setIsStatusSheetOpen] = useState(false);
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [selectedTable, setSelectedTable] = useState<any>(null);
+  
+  // Selection states for adding items to tab
+  const [draftOrderItems, setDraftOrderItems] = useState<Record<string, number>>({}); // productId -> qty
+  const [draftCustomerId, setDraftCustomerId] = useState<string | null>(null);
 
   // --- Returning Vehicle Lookup Trigger ---
   const matchedVehicle = useQuery(
@@ -152,6 +175,21 @@ export default function OperationsScreen() {
       triggerSeed();
     }
   }, [businessType, activeOrgId, bays]);
+
+  // --- Auto-Seed Default Tables on Mount if Empty ---
+  useEffect(() => {
+    if (businessType === "restaurant" && activeOrgId && restaurantTables && restaurantTables.length === 0) {
+      const triggerSeed = async () => {
+        try {
+          await seedTables({ organisationId: activeOrgId as any });
+          showToast("Initialized standard dining tables", "success");
+        } catch (err: any) {
+          console.warn("Failed to auto-seed restaurant tables:", err);
+        }
+      };
+      triggerSeed();
+    }
+  }, [businessType, activeOrgId, restaurantTables]);
 
   const handleRefresh = () => {
     showToast("Operations board is live & syncing in real-time!", "success");
@@ -450,17 +488,16 @@ export default function OperationsScreen() {
         bg="panel" 
         rounded="2xl" 
         padding="md" 
-        border 
         style={[
           styles.kanbanColumn,
-          { borderColor: theme.border }
+          { backgroundColor: isDark ? theme.surface : "#F3F4F6" }
         ]}
       >
         {/* Column Header */}
         <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md }}>
           <Text variant="bodySm" weight="bold">{title} ({items.length})</Text>
           <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: badgeBg }}>
-            <Text variant="caption" weight="bold" style={{ fontSize: 9, color: badgeText }}>
+            <Text variant="caption" weight="bold" style={{ fontSize: 9, color: badgeText, textTransform: "uppercase" }}>
               {statusLabel}
             </Text>
           </View>
@@ -477,66 +514,68 @@ export default function OperationsScreen() {
               <Text variant="caption" color="textMuted">No vehicles in this lane</Text>
             </View>
           ) : (
-            items.map((item) => (
-              <TouchableOpacity
-                key={item._id}
-                activeOpacity={0.85}
-                onPress={() => handleCardPress(item)}
-              >
-                <Card 
-                  shadow="sm" 
-                  border
-                  style={{ 
-                    padding: Spacing.md, 
-                    borderColor: status === "progress" ? theme.primary : theme.border,
-                    backgroundColor: theme.surface,
-                    gap: Spacing.xs,
-                  }}
+            items.map((item) => {
+              const isActive = status === "progress";
+              return (
+                <TouchableOpacity
+                  key={item._id}
+                  activeOpacity={0.85}
+                  onPress={() => handleCardPress(item)}
                 >
-                  <View row justify="space-between" align="center">
-                    <Text variant="body" weight="bold">{item.vehiclePlate}</Text>
-                    {status === "progress" && (
-                      <View rounded="full" style={{ width: 8, height: 8, backgroundColor: theme.primary }} />
-                    )}
-                  </View>
-                  
-                  <Text variant="bodySm" color="textSecondary">{item.vehicleModel}</Text>
-                  
-                  {item.customerName ? (
-                    <Text variant="caption" color="primaryText" weight="medium" style={{ marginTop: 2 }}>
-                      👤 Customer: {item.customerName}
-                    </Text>
-                  ) : null}
-                  
-                  <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
-
-                  <Text variant="caption" weight="bold" color="primaryText">
-                    {item.productName} • R {item.productPrice.toFixed(2)}
-                  </Text>
-
-                  {(item.washerName !== "Unassigned" || item.bayName !== "Unassigned") && (
-                    <View row gap="sm" style={{ marginTop: Spacing.xs, flexWrap: "wrap" }}>
-                      {item.washerName !== "Unassigned" && (
-                        <View row align="center" gap="xs" bg="panel" rounded="md" paddingX="xs" paddingY="xs">
-                          <Users size={10} color={theme.textSecondary} />
-                          <Text variant="caption" color="textSecondary" style={{ fontSize: 9 }}>
-                            {item.washerName}
-                          </Text>
-                        </View>
-                      )}
-                      {item.bayName !== "Unassigned" && (
-                        <View row align="center" gap="xs" bg="panel" rounded="md" paddingX="xs" paddingY="xs">
-                          <Layers size={10} color={theme.textSecondary} />
-                          <Text variant="caption" color="textSecondary" style={{ fontSize: 9 }}>
-                            {item.bayName}
-                          </Text>
-                        </View>
+                  <Card 
+                    shadow="sm" 
+                    border={!isActive}
+                    style={{ 
+                      padding: Spacing.md, 
+                      borderColor: theme.border,
+                      borderWidth: isActive ? 0 : 1,
+                      backgroundColor: isActive ? (isDark ? "#0A2E45" : "#EFFBFF") : theme.surface,
+                      gap: Spacing.xs,
+                    }}
+                  >
+                    <View row justify="space-between" align="center">
+                      <Text variant="body" weight="bold">{item.vehiclePlate}</Text>
+                      {isActive && (
+                        <View rounded="full" style={{ width: 8, height: 8, backgroundColor: theme.primary }} />
                       )}
                     </View>
-                  )}
-                </Card>
-              </TouchableOpacity>
-            ))
+                    
+                    <Text variant="bodySm" color="textSecondary">{item.vehicleModel}</Text>
+                    
+                    {item.customerName ? (
+                      <Text variant="caption" color="primaryText" weight="semibold" style={{ marginTop: 2 }}>
+                        👤 {item.customerName}
+                      </Text>
+                    ) : null}
+                    
+                    <Text variant="caption" weight="bold" color="primaryText" style={{ marginTop: 4 }}>
+                      {item.productName} • R {item.productPrice.toFixed(2)}
+                    </Text>
+
+                    {(item.washerName !== "Unassigned" || item.bayName !== "Unassigned") && (
+                      <View row gap="sm" style={{ marginTop: Spacing.sm, flexWrap: "wrap" }}>
+                        {item.washerName !== "Unassigned" && (
+                          <View row align="center" gap="xs" bg="panel" rounded="full" paddingX="sm" paddingY="xs">
+                            <Users size={10} color={theme.textSecondary} />
+                            <Text variant="caption" color="textSecondary" style={{ fontSize: 9, fontWeight: "600" }}>
+                              {item.washerName}
+                            </Text>
+                          </View>
+                        )}
+                        {item.bayName !== "Unassigned" && (
+                          <View row align="center" gap="xs" bg="panel" rounded="full" paddingX="sm" paddingY="xs">
+                            <Layers size={10} color={theme.textSecondary} />
+                            <Text variant="caption" color="textSecondary" style={{ fontSize: 9, fontWeight: "600" }}>
+                              {item.bayName}
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                    )}
+                  </Card>
+                </TouchableOpacity>
+              );
+            })
           )}
         </ScrollView>
       </View>
@@ -609,7 +648,7 @@ export default function OperationsScreen() {
       <View flex style={{ height: "100%" }}>
         {/* Day selection chip bar */}
         <View paddingX="md" paddingY="xs" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, backgroundColor: theme.surface }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.xs }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.xs, paddingVertical: 4 }}>
             {dateChips.map((chip, index) => {
               const isSelected = chip.date.toDateString() === selectedDate.toDateString();
               return (
@@ -618,20 +657,21 @@ export default function OperationsScreen() {
                   activeOpacity={0.8}
                   onPress={() => setSelectedDate(chip.date)}
                   style={{
-                    paddingHorizontal: Spacing.md,
-                    paddingVertical: Spacing.xs,
-                    borderRadius: Radius.xl,
-                    borderWidth: 1.5,
-                    borderColor: isSelected ? theme.primary : theme.border,
+                    paddingHorizontal: Spacing.lg,
+                    paddingVertical: Spacing.sm,
+                    borderRadius: Radius.full,
+                    borderWidth: isSelected ? 1.5 : 0,
+                    borderColor: theme.primary,
                     backgroundColor: isSelected ? theme.primaryLight : theme.panel,
                     alignItems: "center",
+                    justifyContent: "center",
                     minWidth: 60,
                   }}
                 >
-                  <Text variant="caption" weight="medium" color={isSelected ? "primaryText" : "textMuted"} style={{ fontSize: 9 }}>
+                  <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textMuted"} style={{ fontSize: 9, textTransform: "uppercase" }}>
                     {chip.dayLabel}
                   </Text>
-                  <Text variant="body" weight="bold" color={isSelected ? "primaryText" : "text"}>
+                  <Text variant="body" weight="bold" color={isSelected ? "primaryText" : "text"} style={{ marginTop: 2 }}>
                     {chip.dateLabel}
                   </Text>
                 </TouchableOpacity>
@@ -642,18 +682,18 @@ export default function OperationsScreen() {
 
         {/* Stylist horizontal chip filter */}
         <View paddingX="md" paddingY="sm" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, backgroundColor: theme.surface }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm }}>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm, paddingVertical: 2 }}>
             <TouchableOpacity
               activeOpacity={0.8}
               onPress={() => setStylistFilter("all")}
               style={{
                 flexDirection: "row",
                 alignItems: "center",
-                paddingHorizontal: Spacing.md,
+                paddingHorizontal: Spacing.lg,
                 paddingVertical: Spacing.sm,
                 borderRadius: Radius.full,
-                borderWidth: 1.5,
-                borderColor: stylistFilter === "all" ? theme.primary : theme.border,
+                borderWidth: stylistFilter === "all" ? 1.5 : 0,
+                borderColor: theme.primary,
                 backgroundColor: stylistFilter === "all" ? theme.primaryLight : theme.panel,
                 gap: Spacing.xs,
               }}
@@ -674,11 +714,11 @@ export default function OperationsScreen() {
                   style={{
                     flexDirection: "row",
                     alignItems: "center",
-                    paddingHorizontal: Spacing.md,
+                    paddingHorizontal: Spacing.lg,
                     paddingVertical: Spacing.sm,
                     borderRadius: Radius.full,
-                    borderWidth: 1.5,
-                    borderColor: isSelected ? theme.primary : theme.border,
+                    borderWidth: isSelected ? 1.5 : 0,
+                    borderColor: theme.primary,
                     backgroundColor: isSelected ? theme.primaryLight : theme.panel,
                     gap: Spacing.xs,
                   }}
@@ -725,14 +765,13 @@ export default function OperationsScreen() {
                           }}
                         >
                           <Card 
-                            glow={!isCompleted}
+                            border={false}
                             style={{ 
                               padding: Spacing.md, 
-                              borderLeftWidth: 4, 
-                              borderLeftColor: isCompleted ? theme.success : theme.primary,
-                              borderColor: theme.border,
-                              borderWidth: 1,
-                              backgroundColor: theme.surface,
+                              borderRadius: Radius.xl,
+                              backgroundColor: isCompleted 
+                                ? (isDark ? "#064E3B" : "#ECFDF5") 
+                                : (isDark ? "#0A2E45" : "#EFFBFF"),
                               gap: 2,
                             }}
                           >
@@ -740,14 +779,14 @@ export default function OperationsScreen() {
                               <Text variant="bodySm" weight="bold">{b.productName}</Text>
                               <View 
                                 rounded="full" 
-                                paddingX="xs" 
+                                paddingX="sm" 
                                 paddingY="xs" 
-                                style={{ backgroundColor: isCompleted ? theme.successLight : theme.primaryLight }}
+                                style={{ backgroundColor: isCompleted ? theme.success : theme.primary }}
                               >
                                 <Text 
                                   variant="caption" 
                                   weight="bold" 
-                                  style={{ fontSize: 8, color: isCompleted ? theme.successText : theme.primary }}
+                                  style={{ fontSize: 8, color: "white" }}
                                 >
                                   {isCompleted ? "COMPLETED" : "BOOKED"}
                                 </Text>
@@ -761,7 +800,7 @@ export default function OperationsScreen() {
                             <View row justify="space-between" align="center" style={{ marginTop: 2 }}>
                               <View row align="center" gap="xs">
                                 <Users size={10} color={theme.textSecondary} />
-                                <Text variant="caption" color="textSecondary" style={{ fontSize: 9 }}>
+                                <Text variant="caption" color="textSecondary" style={{ fontSize: 9, fontWeight: "600" }}>
                                   Stylist: {b.stylistName}
                                 </Text>
                               </View>
@@ -799,95 +838,143 @@ export default function OperationsScreen() {
   };
 
   // 3. RESTAURANT TABLE GRID RENDERER
-  const renderRestaurantTables = () => (
-    <ScrollView contentContainerStyle={{ padding: Spacing.lg, gap: Spacing.lg }}>
-      <View row align="center" justify="space-between">
-        <View>
-          <Text variant="h3" weight="bold">Dining Floor</Text>
-          <Text variant="caption" color="textSecondary">Table statuses and open orders</Text>
+  const renderRestaurantTables = () => {
+    if (restaurantTables === undefined) {
+      return (
+        <View centered flex style={{ padding: Spacing.xl }}>
+          <ActivityIndicator size="large" color={theme.primary} />
+          <Text variant="bodySm" color="textSecondary" style={{ marginTop: Spacing.sm }}>
+            Loading dining floor plan...
+          </Text>
         </View>
-        <Button 
-          variant="soft" 
-          size="sm" 
-          label="Refresh Floor" 
-          onPress={handleRefresh}
-        />
-      </View>
+      );
+    }
 
-      {/* Tables layout grid */}
-      <View row gap="md" style={{ flexWrap: "wrap", justifyContent: "space-between" }}>
-        {/* Table 1: Occupied */}
-        <Card 
-          shadow="sm" 
-          style={{ 
-            width: "47%", 
-            height: 110, 
-            padding: Spacing.md, 
-            justifyContent: "space-between",
-            borderColor: theme.primary,
-            borderWidth: 1.5
-          }}
-        >
-          <View row justify="space-between" align="center">
-            <Text variant="bodySm" weight="bold">Table 1</Text>
-            <View bg="primaryLight" rounded="full" paddingX="sm" paddingY="xs">
-              <Text variant="caption" color="primaryText" weight="bold" style={{ fontSize: 8 }}>OCCUPIED</Text>
-            </View>
-          </View>
+    return (
+      <ScrollView 
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ padding: Spacing.lg, gap: Spacing.lg, paddingBottom: Spacing.xl }}
+        style={{ flex: 1 }}
+      >
+        <View row align="center" justify="space-between" style={{ marginBottom: Spacing.xs }}>
           <View>
-            <Text variant="body" weight="bold">R340.00</Text>
-            <Text variant="caption" color="textSecondary">4 Guest items</Text>
+            <Text variant="h3" weight="bold">Dining Floor</Text>
+            <Text variant="caption" color="textSecondary">Interactive table statuses and dining tabs</Text>
           </View>
-        </Card>
+          <Button 
+            variant="soft" 
+            size="sm" 
+            iconLeft={<RefreshCw size={14} color={theme.primary} />}
+            label="Refresh Floor" 
+            onPress={handleRefresh}
+            style={{ borderRadius: Radius.xl }}
+          />
+        </View>
 
-        {/* Table 2: Free */}
-        <Card 
-          shadow="sm" 
-          style={{ 
-            width: "47%", 
-            height: 110, 
-            padding: Spacing.md, 
-            justifyContent: "space-between"
-          }}
-        >
-          <View row justify="space-between" align="center">
-            <Text variant="bodySm" weight="bold">Table 2</Text>
-            <View bg="successLight" rounded="full" paddingX="sm" paddingY="xs">
-              <Text variant="caption" color="successText" weight="bold" style={{ fontSize: 8 }}>FREE</Text>
-            </View>
-          </View>
-          <View>
-            <Text variant="body" weight="medium" color="textMuted">Vacant</Text>
-            <Text variant="caption" color="textSecondary">Click to seat</Text>
-          </View>
-        </Card>
+        {/* Tables layout grid */}
+        <View row gap="md" style={{ flexWrap: "wrap", justifyContent: "space-between", paddingBottom: Spacing.xl }}>
+          {restaurantTables.map((table: any) => {
+            const isFree = table.status === "free";
+            const isOccupied = table.status === "occupied";
+            const isBilling = table.status === "billing";
+            const isDirty = table.status === "dirty";
 
-        {/* Table 3: Pending Billing */}
-        <Card 
-          shadow="sm" 
-          style={{ 
-            width: "47%", 
-            height: 110, 
-            padding: Spacing.md, 
-            justifyContent: "space-between",
-            borderColor: theme.warning,
-            borderWidth: 1.5
-          }}
-        >
-          <View row justify="space-between" align="center">
-            <Text variant="bodySm" weight="bold">Table 3</Text>
-            <View bg="warningLight" rounded="full" paddingX="sm" paddingY="xs">
-              <Text variant="caption" color="warningText" weight="bold" style={{ fontSize: 8 }}>BILLING</Text>
-            </View>
-          </View>
-          <View>
-            <Text variant="body" weight="bold">R750.00</Text>
-            <Text variant="caption" color="textSecondary">Bill printed</Text>
-          </View>
-        </Card>
-      </View>
-    </ScrollView>
-  );
+            let borderColor: string = theme.border;
+            let bgColor: string = theme.surface;
+            let statusLabel: string = "FREE";
+            let statusColor: string = theme.successText;
+            let statusBg: string = theme.successLight;
+            let borderEnabled = true;
+
+            if (isOccupied) {
+              borderEnabled = false;
+              bgColor = isDark ? "#0A2E45" : "#EFFBFF";
+              statusLabel = "DINING";
+              statusColor = "white";
+              statusBg = theme.primary;
+            } else if (isBilling) {
+              borderEnabled = false;
+              bgColor = isDark ? "#451A03" : "#FEF3C7";
+              statusLabel = "BILLING";
+              statusColor = "white";
+              statusBg = theme.warning;
+            } else if (isDirty) {
+              borderEnabled = false;
+              bgColor = theme.panel;
+              statusLabel = "DIRTY";
+              statusColor = theme.textSecondary;
+              statusBg = theme.border;
+            }
+
+            const itemsCount = table.activeOrder?.items?.reduce((sum: number, item: any) => sum + item.qty, 0) || 0;
+            const totalAmount = table.activeOrder?.total || 0;
+
+            return (
+              <TouchableOpacity
+                key={table._id}
+                activeOpacity={0.8}
+                onPress={() => {
+                  setSelectedTable(table);
+                  setIsTableDrawerOpen(true);
+                }}
+                style={{ width: "47%", marginBottom: Spacing.md }}
+              >
+                <Card 
+                  shadow="sm" 
+                  border={borderEnabled}
+                  style={{ 
+                    height: 124, 
+                    padding: Spacing.md, 
+                    borderRadius: Radius.xl,
+                    justifyContent: "space-between",
+                    borderColor: borderColor,
+                    borderWidth: borderEnabled ? 1 : 0,
+                    backgroundColor: bgColor,
+                  }}
+                >
+                  <View row justify="space-between" align="center">
+                    <Text variant="bodySm" weight="bold">{table.name}</Text>
+                    <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: statusBg }}>
+                      <Text variant="caption" weight="bold" style={{ fontSize: 8, color: statusColor, textTransform: "uppercase" }}>
+                        {statusLabel}
+                      </Text>
+                    </View>
+                  </View>
+                  
+                  <View style={{ gap: 2 }}>
+                    {isFree && (
+                      <>
+                        <Text variant="bodySm" weight="bold" color="text">🍽️ Available</Text>
+                        <Text variant="caption" color="textMuted" style={{ fontSize: 10 }}>Tap to seat guest</Text>
+                      </>
+                    )}
+                    {isOccupied && (
+                      <>
+                        <Text variant="body" weight="bold" color="primaryText">R {totalAmount.toFixed(2)}</Text>
+                        <Text variant="caption" color="textSecondary" style={{ fontSize: 10 }}>{itemsCount} items ordered</Text>
+                      </>
+                    )}
+                    {isBilling && (
+                      <>
+                        <Text variant="body" weight="bold" color="warningText">R {totalAmount.toFixed(2)}</Text>
+                        <Text variant="caption" color="warningText" weight="bold" style={{ fontSize: 10 }}>Pending cashout</Text>
+                      </>
+                    )}
+                    {isDirty && (
+                      <>
+                        <Text variant="bodySm" weight="bold" color="textMuted">Needs cleaning</Text>
+                        <Text variant="caption" color="textMuted" style={{ fontSize: 10 }}>Tap to make free</Text>
+                      </>
+                    )}
+                  </View>
+                </Card>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </ScrollView>
+    );
+  };
 
   // 4. RETAIL/DEFAULT GENERAL RENDERER
   const renderRetailInfo = () => (
@@ -1665,6 +1752,545 @@ export default function OperationsScreen() {
           )}
         </View>
       </BottomSheet>
+
+      {/* =======================================================
+          F. BottomSheet Overlay: Restaurant Table Dining Tab Drawer
+          ======================================================= */}
+      <BottomSheet
+        isOpen={isTableDrawerOpen}
+        onClose={() => {
+          setIsTableDrawerOpen(false);
+          setSelectedTable(null);
+        }}
+        snapPoints={["60%", "85%"]}
+      >
+        {selectedTable && (
+          <View gap="md">
+            {/* Header */}
+            <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
+              <View>
+                <Text variant="body" weight="bold">{selectedTable.name} Tab Details</Text>
+                <Text variant="caption" color="textSecondary">
+                  Status: <Text variant="caption" weight="bold" style={{
+                    color: selectedTable.status === "free" ? theme.successText :
+                           selectedTable.status === "occupied" ? theme.primary :
+                           selectedTable.status === "billing" ? theme.warningText : theme.textMuted
+                  }}>{selectedTable.status.toUpperCase()}</Text>
+                </Text>
+              </View>
+              <TouchableOpacity onPress={() => {
+                setIsTableDrawerOpen(false);
+                setSelectedTable(null);
+              }}>
+                <X size={20} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Content Based on Status */}
+            {selectedTable.status === "free" ? (
+              <View centered padding="xl" gap="sm">
+                <Coffee size={36} color={theme.textMuted} />
+                <Text variant="body" weight="bold" color="textSecondary">Table is Vacant</Text>
+                <Text variant="caption" color="textMuted" style={{ textAlign: "center" }}>
+                  Start a new dining tab for this table by adding items from the menu.
+                </Text>
+                <Button
+                  variant="solid"
+                  color="primary"
+                  size="md"
+                  label="Open Dining Tab & Add Items"
+                  onPress={() => {
+                    setDraftOrderItems({});
+                    setDraftCustomerId(null);
+                    setIsAddItemsOpen(true);
+                  }}
+                  style={{ borderRadius: Radius.xl, marginTop: Spacing.md, width: "100%" }}
+                />
+              </View>
+            ) : selectedTable.status === "dirty" ? (
+              <View centered padding="xl" gap="sm">
+                <Sparkles size={36} color={theme.textMuted} />
+                <Text variant="body" weight="bold" color="textSecondary">Table is Dirty</Text>
+                <Text variant="caption" color="textMuted" style={{ textAlign: "center" }}>
+                  This table is dirty. Clear and sanitize it to make it available for new guests.
+                </Text>
+                <Button
+                  variant="solid"
+                  color="success"
+                  size="md"
+                  label="Mark as Clean & Vacant"
+                  loading={isSubmitting}
+                  onPress={async () => {
+                    setIsSubmitting(true);
+                    try {
+                      await updateTableStatus({
+                        organisationId: activeOrgId as any,
+                        tableId: selectedTable._id as any,
+                        status: "free",
+                      });
+                      showToast("Table cleared and marked as Vacant!", "success");
+                      setIsTableDrawerOpen(false);
+                      setSelectedTable(null);
+                    } catch (e: any) {
+                      showToast(e.message || "Failed to update table status", "error");
+                    } finally {
+                      setIsSubmitting(false);
+                    }
+                  }}
+                  style={{ borderRadius: Radius.xl, marginTop: Spacing.md, width: "100%" }}
+                />
+              </View>
+            ) : (
+              /* Occupied or Billing: Show Tab Items */
+              <View gap="md">
+                <Text variant="bodySm" weight="bold">Tab Items</Text>
+                
+                {(!selectedTable.activeOrder || !selectedTable.activeOrder.items || selectedTable.activeOrder.items.length === 0) ? (
+                  <View padding="md" bg="panel" rounded="xl" centered>
+                    <Text variant="caption" color="textMuted">No items added to this tab yet.</Text>
+                  </View>
+                ) : (
+                  <ScrollView style={{ maxHeight: 200 }} showsVerticalScrollIndicator={false}>
+                    <View gap="xs">
+                      {selectedTable.activeOrder.items.map((item: any, idx: number) => (
+                        <View key={idx} row justify="space-between" align="center" paddingY="xs" style={{ borderBottomWidth: 1, borderBottomColor: theme.border }}>
+                          <View>
+                            <Text variant="bodySm" weight="semibold">{item.name}</Text>
+                            {item.selectedAddons && item.selectedAddons.length > 0 ? (
+                              <Text variant="caption" color="textMuted">
+                                + {item.selectedAddons.join(", ")}
+                              </Text>
+                            ) : null}
+                          </View>
+                          <Text variant="bodySm" weight="bold">
+                            {item.qty} x R {item.price.toFixed(2)}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  </ScrollView>
+                )}
+
+                {/* Subtotal Display */}
+                {selectedTable.activeOrder && (
+                  <Card bg="panel" style={{ padding: Spacing.md, gap: 4 }}>
+                    <View row justify="space-between">
+                      <Text variant="caption" color="textSecondary">SUBTOTAL</Text>
+                      <Text variant="bodySm" weight="bold">R {selectedTable.activeOrder.subtotal.toFixed(2)}</Text>
+                    </View>
+                    <View row justify="space-between">
+                      <Text variant="caption" color="textSecondary">DISCOUNT</Text>
+                      <Text variant="bodySm" weight="bold">R {selectedTable.activeOrder.discount.toFixed(2)}</Text>
+                    </View>
+                    <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 2 }} />
+                    <View row justify="space-between">
+                      <Text variant="bodySm" weight="bold" color="primaryText">TOTAL DUE</Text>
+                      <Text variant="body" weight="bold" color="primaryText">
+                        R {selectedTable.activeOrder.total.toFixed(2)}
+                      </Text>
+                    </View>
+                    {selectedTable.activeOrder.customerName && (
+                      <View row align="center" gap="xs" style={{ marginTop: 4 }}>
+                        <Users size={12} color={theme.primary} />
+                        <Text variant="caption" color="textSecondary" weight="medium">
+                          Linked Customer: {selectedTable.activeOrder.customerName}
+                        </Text>
+                      </View>
+                    )}
+                  </Card>
+                )}
+
+                {/* Action buttons */}
+                <View gap="sm" style={{ marginTop: Spacing.sm }}>
+                  <Button
+                    variant="solid"
+                    color="primary"
+                    size="lg"
+                    iconLeft={<Plus size={18} color="white" />}
+                    label="Add Items to Tab"
+                    onPress={() => {
+                      setDraftOrderItems({});
+                      setDraftCustomerId(selectedTable.activeOrder?.customerId || null);
+                      setIsAddItemsOpen(true);
+                    }}
+                    style={{ borderRadius: Radius.xl }}
+                  />
+
+                  <View row gap="sm">
+                    <Button
+                      variant="soft"
+                      color="secondary"
+                      size="lg"
+                      label={selectedTable.status === "billing" ? "Set Occupied" : "Print Bill / Set Billing"}
+                      onPress={async () => {
+                        const newStatus = selectedTable.status === "billing" ? "occupied" : "billing";
+                        try {
+                          await updateTableStatus({
+                            organisationId: activeOrgId as any,
+                            tableId: selectedTable._id as any,
+                            status: newStatus,
+                          });
+                          showToast(`Table status changed to ${newStatus.toUpperCase()}`, "success");
+                          setIsTableDrawerOpen(false);
+                          setSelectedTable(null);
+                        } catch (e: any) {
+                          showToast(e.message || "Failed to update table status", "error");
+                        }
+                      }}
+                      style={{ flex: 1, borderRadius: Radius.xl }}
+                    />
+
+                    <Button
+                      variant="solid"
+                      color="success"
+                      size="lg"
+                      disabled={!selectedTable.activeOrder || selectedTable.activeOrder.items.length === 0}
+                      label="Final Checkout"
+                      onPress={() => {
+                        setIsCheckoutOpen(true);
+                      }}
+                      style={{ flex: 1, borderRadius: Radius.xl }}
+                    />
+                  </View>
+                  
+                  <Button
+                    variant="ghost"
+                    color="error"
+                    size="md"
+                    label="Clear / Release Table"
+                    onPress={() => {
+                      setIsStatusSheetOpen(true);
+                    }}
+                  />
+                </View>
+              </View>
+            )}
+          </View>
+        )}
+      </BottomSheet>
+
+      {/* =======================================================
+          G. BottomSheet Overlay: Restaurant Add Items to Tab
+          ======================================================= */}
+      <BottomSheet
+        isOpen={isAddItemsOpen}
+        onClose={() => {
+          setIsAddItemsOpen(false);
+          setDraftOrderItems({});
+          setDraftCustomerId(null);
+        }}
+        snapPoints={["70%", "95%"]}
+      >
+        {selectedTable && (
+          <View gap="md" style={{ flex: 1 }}>
+            {/* Header */}
+            <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
+              <View>
+                <Text variant="body" weight="bold">Add Menu Items to {selectedTable.name}</Text>
+                <Text variant="caption" color="textSecondary">Select food or drink items to append to this dining tab</Text>
+              </View>
+              <TouchableOpacity onPress={() => setIsAddItemsOpen(false)}>
+                <X size={20} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+
+            {/* Customer Selector Chips */}
+            <View gap="xs">
+              <Text variant="bodySm" weight="bold">Attach Customer CRM (Optional)</Text>
+              {customers && customers.length > 0 ? (
+                <ScrollView 
+                  horizontal 
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ gap: Spacing.xs, paddingVertical: Spacing.xs }}
+                >
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => setDraftCustomerId(null)}
+                    style={{
+                      paddingHorizontal: Spacing.md,
+                      paddingVertical: Spacing.sm,
+                      borderRadius: Radius.xl,
+                      borderWidth: 1.5,
+                      borderColor: draftCustomerId === null ? theme.primary : theme.border,
+                      backgroundColor: draftCustomerId === null ? theme.primaryLight : theme.panel,
+                    }}
+                  >
+                    <Text variant="caption" weight="bold" color={draftCustomerId === null ? "primaryText" : "textSecondary"}>
+                      Anonymous Cash Customer
+                    </Text>
+                  </TouchableOpacity>
+                  {customers.map((cust: any) => {
+                    const isSelected = draftCustomerId === cust._id;
+                    return (
+                      <TouchableOpacity
+                        key={cust._id}
+                        activeOpacity={0.8}
+                        onPress={() => setDraftCustomerId(cust._id)}
+                        style={{
+                          paddingHorizontal: Spacing.md,
+                          paddingVertical: Spacing.sm,
+                          borderRadius: Radius.xl,
+                          borderWidth: 1.5,
+                          borderColor: isSelected ? theme.primary : theme.border,
+                          backgroundColor: isSelected ? theme.primaryLight : theme.panel,
+                        }}
+                      >
+                        <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
+                          👤 {cust.name} ({cust.phone || "No Phone"})
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
+            </View>
+
+            {/* Products List Scroll */}
+            <Text variant="bodySm" weight="bold">Menu Catalog</Text>
+            {(!productsList || productsList.length === 0) ? (
+              <View padding="md" bg="panel" rounded="xl" centered>
+                <Text variant="caption" color="warningText" weight="medium">
+                  ⚠️ No menu items or products registered. Add them in Catalog tab first!
+                </Text>
+              </View>
+            ) : (
+              <ScrollView style={{ flex: 1, maxHeight: 300 }} showsVerticalScrollIndicator={false}>
+                <View gap="sm">
+                  {productsList.map((prod: any) => {
+                    const qty = draftOrderItems[prod._id] || 0;
+                    return (
+                      <Card key={prod._id} border style={{ padding: Spacing.md, borderColor: theme.border }}>
+                        <View row justify="space-between" align="center">
+                          <View flex style={{ marginRight: Spacing.md }}>
+                            <Text variant="bodySm" weight="bold">{prod.name}</Text>
+                            <Text variant="caption" color="textSecondary">
+                              R {prod.price.toFixed(2)} • {prod.type === "service" ? "Kitchen Item" : "Inventory"}
+                            </Text>
+                          </View>
+                          
+                          {/* Qty controller */}
+                          <View row align="center" gap="sm">
+                            {qty > 0 && (
+                              <TouchableOpacity
+                                activeOpacity={0.7}
+                                onPress={() => {
+                                  setDraftOrderItems(prev => ({
+                                    ...prev,
+                                    [prod._id]: Math.max(0, qty - 1),
+                                  }));
+                                }}
+                                style={{
+                                  width: 28, height: 28, borderRadius: 14,
+                                  backgroundColor: theme.panel, alignItems: "center", justifyContent: "center",
+                                  borderWidth: 1, borderColor: theme.border
+                                }}
+                              >
+                                <Text variant="body" weight="bold" color="text">-</Text>
+                              </TouchableOpacity>
+                            )}
+                            
+                            {qty > 0 && <Text variant="bodySm" weight="bold" style={{ minWidth: 16, textAlign: "center" }}>{qty}</Text>}
+                            
+                            <TouchableOpacity
+                              activeOpacity={0.7}
+                              onPress={() => {
+                                setDraftOrderItems(prev => ({
+                                  ...prev,
+                                  [prod._id]: qty + 1,
+                                }));
+                              }}
+                              style={{
+                                width: 28, height: 28, borderRadius: 14,
+                                backgroundColor: theme.primaryLight, alignItems: "center", justifyContent: "center",
+                                borderWidth: 1, borderColor: theme.primary
+                              }}
+                            >
+                              <Text variant="body" weight="bold" color="primary">+</Text>
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      </Card>
+                    );
+                  })}
+                </View>
+              </ScrollView>
+            )}
+
+            {/* Float confirmation button */}
+            <Button
+              variant="solid"
+              color="success"
+              size="lg"
+              iconLeft={<Play size={18} color="white" />}
+              label="Send to Kitchen (Confirm Tab)"
+              loading={isSubmitting}
+              onPress={async () => {
+                const itemsToAdd = Object.keys(draftOrderItems)
+                  .filter(id => draftOrderItems[id] > 0)
+                  .map(id => {
+                    const prod = productsList?.find(p => p._id === id);
+                    return {
+                      productId: id as any,
+                      name: prod?.name || "Item",
+                      qty: draftOrderItems[id],
+                      price: prod?.price || 0,
+                      cost: prod?.cost,
+                    };
+                  });
+
+                if (itemsToAdd.length === 0) {
+                  showToast("Please select at least one item", "error");
+                  return;
+                }
+
+                setIsSubmitting(true);
+                try {
+                  await addItemsToTab({
+                    organisationId: activeOrgId as any,
+                    tableId: selectedTable._id as any,
+                    items: itemsToAdd,
+                    customerId: draftCustomerId as any || undefined,
+                  });
+                  showToast("Dining tab updated! Items sent to kitchen.", "success");
+                  setIsAddItemsOpen(false);
+                  setIsTableDrawerOpen(false);
+                  setDraftOrderItems({});
+                  setDraftCustomerId(null);
+                  setSelectedTable(null);
+                } catch (err: any) {
+                  showToast(err.message || "Failed to update dining tab", "error");
+                } finally {
+                  setIsSubmitting(false);
+                }
+              }}
+              style={{ borderRadius: Radius.xl, marginTop: Spacing.sm }}
+            />
+          </View>
+        )}
+      </BottomSheet>
+
+      {/* =======================================================
+          H. BottomSheet Overlay: Restaurant Manual Table Status Selector
+          ======================================================= */}
+      <BottomSheet
+        isOpen={isStatusSheetOpen}
+        onClose={() => setIsStatusSheetOpen(false)}
+        snapPoints={["45%", "65%"]}
+      >
+        {selectedTable && (
+          <View gap="md">
+            {/* Header */}
+            <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
+              <View>
+                <Text variant="body" weight="bold">Release / Clear {selectedTable.name}</Text>
+                <Text variant="caption" color="textSecondary">Manually override floor table status</Text>
+              </View>
+              <TouchableOpacity onPress={() => setIsStatusSheetOpen(false)}>
+                <X size={20} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+
+            <View gap="sm" style={{ marginTop: Spacing.sm }}>
+              <Text variant="bodySm" color="textSecondary" style={{ textAlign: "center", marginBottom: Spacing.sm }}>
+                Are you sure you want to manually reset this table status? Warning: Resetting to Vacant (Free) or Dirty will orphan the active dining tab order.
+              </Text>
+              
+              <Button
+                variant="solid"
+                color="success"
+                size="md"
+                label="Set table status to Vacant (Free)"
+                loading={isSubmitting}
+                onPress={async () => {
+                  setIsSubmitting(true);
+                  try {
+                    await updateTableStatus({
+                      organisationId: activeOrgId as any,
+                      tableId: selectedTable._id as any,
+                      status: "free",
+                    });
+                    showToast("Table status manually set to Vacant", "success");
+                    setIsStatusSheetOpen(false);
+                    setIsTableDrawerOpen(false);
+                    setSelectedTable(null);
+                  } catch (e: any) {
+                    showToast(e.message || "Failed to update table status", "error");
+                  } finally {
+                    setIsSubmitting(false);
+                  }
+                }}
+                style={{ borderRadius: Radius.xl }}
+              />
+
+              <Button
+                variant="solid"
+                color="secondary"
+                size="md"
+                label="Set table status to Dirty"
+                loading={isSubmitting}
+                onPress={async () => {
+                  setIsSubmitting(true);
+                  try {
+                    await updateTableStatus({
+                      organisationId: activeOrgId as any,
+                      tableId: selectedTable._id as any,
+                      status: "dirty",
+                    });
+                    showToast("Table status manually set to Dirty", "success");
+                    setIsStatusSheetOpen(false);
+                    setIsTableDrawerOpen(false);
+                    setSelectedTable(null);
+                  } catch (e: any) {
+                    showToast(e.message || "Failed to update table status", "error");
+                  } finally {
+                    setIsSubmitting(false);
+                  }
+                }}
+                style={{ borderRadius: Radius.xl }}
+              />
+
+              <Button
+                variant="soft"
+                color="primary"
+                size="md"
+                label="Close overrides"
+                onPress={() => setIsStatusSheetOpen(false)}
+                style={{ borderRadius: Radius.xl }}
+              />
+            </View>
+          </View>
+        )}
+      </BottomSheet>
+
+      {/* =======================================================
+          I. Interactive CheckoutWizard Modal overlay
+          ======================================================= */}
+      {selectedTable && selectedTable.activeOrder && (
+        <CheckoutWizard
+          isOpen={isCheckoutOpen}
+          onClose={() => setIsCheckoutOpen(false)}
+          cart={selectedTable.activeOrder.items.map((item: any) => ({
+            product: {
+              _id: item.productId || "",
+              name: item.name,
+              price: item.price,
+              cost: item.cost,
+            },
+            qty: item.qty,
+            selectedAddons: item.selectedAddons || [],
+            pricePaid: item.price,
+          }))}
+          total={selectedTable.activeOrder.total}
+          existingOrderId={selectedTable.activeOrderId}
+          tableId={selectedTable._id}
+          onComplete={() => {
+            setIsCheckoutOpen(false);
+            setIsTableDrawerOpen(false);
+            setSelectedTable(null);
+            showToast("Dining tab finalized! Table freed.", "success");
+          }}
+        />
+      )}
     </View>
   );
 }

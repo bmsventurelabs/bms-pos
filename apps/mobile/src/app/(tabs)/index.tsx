@@ -277,7 +277,7 @@ export default function PosHome() {
         }}
       >
         {/* 2. Welcome Banner Card */}
-        <Card shadow="md" rounded="2xl" glow style={{ padding: Spacing.lg }}>
+        <Card shadow="md" rounded="2xl" style={{ padding: Spacing.lg, borderWidth: 0, backgroundColor: isDark ? theme.surface : "#EFFBFF" }}>
           <View gap="md">
             <View row justify="space-between" align="center">
               <View>
@@ -285,13 +285,13 @@ export default function PosHome() {
                   Howit, {firstName || "Cashier"}! 👋
                 </Text>
                 <Text variant="bodySm" color="textSecondary" style={{ marginTop: 2 }}>
-                  Ready to ring up some sales today?
+                  Let's make some customers happy today! ✨
                 </Text>
               </View>
               <View 
                 row 
                 align="center" 
-                paddingX="sm" 
+                paddingX="md" 
                 paddingY="xs" 
                 rounded="full" 
                 bg={roleStyle.bg as any}
@@ -304,12 +304,12 @@ export default function PosHome() {
 
             {/* Quick stats panel */}
             <View row gap="md" style={{ marginTop: Spacing.xs }}>
-              <View flex bg="surface" rounded="xl" padding="md" border style={{ borderColor: theme.border }}>
-                <Text variant="caption" color="textSecondary" weight="bold">TODAY'S SALES</Text>
+              <View flex bg={isDark ? "panel" : "primaryLight"} rounded="xl" padding="md" style={{ borderLeftWidth: 4, borderLeftColor: theme.primary }}>
+                <Text variant="caption" color="textSecondary" weight="bold">Today's sales</Text>
                 <Text variant="h2" weight="bold" color="primaryText" style={{ marginTop: 4 }}>R0.00</Text>
               </View>
-              <View flex bg="surface" rounded="xl" padding="md" border style={{ borderColor: theme.border }}>
-                <Text variant="caption" color="textSecondary" weight="bold">ORDERS RINGED</Text>
+              <View flex bg={isDark ? "panel" : "successLight"} rounded="xl" padding="md" style={{ borderLeftWidth: 4, borderLeftColor: theme.success }}>
+                <Text variant="caption" color="textSecondary" weight="bold">Orders completed</Text>
                 <Text variant="h2" weight="bold" color="successText" style={{ marginTop: 4 }}>0</Text>
               </View>
             </View>
@@ -320,10 +320,10 @@ export default function PosHome() {
         <View row align="center" justify="space-between" style={{ marginTop: Spacing.xs }}>
           <View>
             <Text variant="body" weight="bold" color="text">
-              Checkout Register
+              Shop Catalogue
             </Text>
             <Text variant="caption" color="textSecondary">
-              Tap cards to add items directly to cart. Long-press services for modifiers.
+              Tap items to add to cart. Long-press services for extras!
             </Text>
           </View>
           
@@ -331,9 +331,9 @@ export default function PosHome() {
             <TouchableOpacity 
               activeOpacity={0.7} 
               onPress={clearCart}
-              style={{ flexDirection: "row", alignItems: "center" }}
+              style={{ flexDirection: "row", alignItems: "center", paddingVertical: 4, paddingHorizontal: 12, backgroundColor: theme.errorLight, borderRadius: Radius.full }}
             >
-              <Text variant="caption" weight="bold" color="errorText">CLEAR CART</Text>
+              <Text variant="caption" weight="bold" color="errorText" style={{ fontSize: 10 }}>Clear Cart</Text>
             </TouchableOpacity>
           )}
         </View>
@@ -343,13 +343,13 @@ export default function PosHome() {
           row 
           align="center" 
           bg="panel" 
-          rounded="2xl" 
+          rounded="full" 
           paddingX="md" 
           style={{ height: 48, borderWidth: 1, borderColor: theme.border }}
         >
           <Search size={18} color={theme.textMuted} style={{ marginRight: Spacing.sm }} />
           <TextInput
-            placeholder={`Search active registry (${activeTab})...`}
+            placeholder={activeTab === "products" ? "Search items to sell..." : "Search services..."}
             placeholderTextColor={theme.textMuted}
             value={searchQuery}
             onChangeText={setSearchQuery}
@@ -357,18 +357,18 @@ export default function PosHome() {
           />
           {searchQuery ? (
             <TouchableOpacity onPress={() => setSearchQuery("")}>
-              <X size={16} color={theme.textMuted} />
+              <X size={16} color={theme.textMuted} style={{ padding: 4 }} />
             </TouchableOpacity>
           ) : null}
         </View>
 
         {/* 5. Segmented Register Tabs */}
-        <View row bg="panel" rounded="2xl" padding="xs" style={{ width: "100%", height: 44 }}>
+        <View row bg="panel" rounded="full" padding="xs" style={{ width: "100%", height: 44 }}>
           <TouchableOpacity 
             activeOpacity={0.8}
             style={{ 
               flex: 1, 
-              borderRadius: Radius.xl, 
+              borderRadius: Radius.full, 
               alignItems: "center", 
               justifyContent: "center",
               backgroundColor: activeTab === "products" ? theme.surface : "transparent"
@@ -383,7 +383,7 @@ export default function PosHome() {
             activeOpacity={0.8}
             style={{ 
               flex: 1, 
-              borderRadius: Radius.xl, 
+              borderRadius: Radius.full, 
               alignItems: "center", 
               justifyContent: "center",
               backgroundColor: activeTab === "services" ? theme.surface : "transparent"
@@ -418,6 +418,7 @@ export default function PosHome() {
                 .reduce((sum, cartItem) => sum + cartItem.qty, 0);
 
               const isLowStock = activeTab === "products" && (item.qtyAvailable || 0) < 5;
+              const hasSelectedItems = qtyInCart > 0;
 
               return (
                 <TouchableOpacity
@@ -427,13 +428,14 @@ export default function PosHome() {
                   onLongPress={activeTab === "services" ? () => handleLongPressService(item) : undefined}
                 >
                   <Card 
-                    border
+                    border={!hasSelectedItems}
                     style={[
                       styles.productCard,
                       { 
-                        borderColor: qtyInCart > 0 ? theme.primary : theme.border,
-                        backgroundColor: theme.surface,
-                        borderWidth: qtyInCart > 0 ? 1.5 : 1
+                        borderColor: theme.border,
+                        backgroundColor: hasSelectedItems ? (isDark ? "#0A2E45" : "#EFFBFF") : theme.surface,
+                        borderWidth: hasSelectedItems ? 0 : 1,
+                        paddingVertical: Spacing.md,
                       }
                     ]}
                   >
@@ -449,37 +451,33 @@ export default function PosHome() {
                         ) : null}
                       </View>
 
-                      {/* Active Quantity Badge & Price display */}
+                      {/* Price & Cart Status Pill */}
                       <View row align="center" gap="sm">
-                        {qtyInCart > 0 && (
+                        {hasSelectedItems && (
                           <View 
                             bg="primary" 
                             centered 
                             rounded="full" 
-                            style={{ width: 22, height: 22 }}
+                            style={{ paddingHorizontal: Spacing.sm, height: 24, flexDirection: "row", gap: 4 }}
                           >
-                            <Text variant="caption" weight="bold" color="white" style={{ fontSize: 10 }}>
-                              x{qtyInCart}
+                            <Text variant="caption" weight="bold" color="white" style={{ fontSize: 11 }}>
+                              {qtyInCart} in cart
                             </Text>
                           </View>
                         )}
-                        <Text variant="body" weight="bold" color="primaryText">
+                        <Text variant="body" weight="bold" color={hasSelectedItems ? "primaryText" : "text"}>
                           R {item.price.toFixed(2)}
                         </Text>
                       </View>
                     </View>
 
-                    {/* Bottom Details (Modifier counts or Stock warning tag) */}
-                    <View row justify="space-between" align="center" style={{ marginTop: Spacing.sm, paddingTop: Spacing.xs, borderTopWidth: 1, borderTopColor: theme.border, opacity: 0.8 }}>
-                      <Text variant="caption" color="textMuted">
-                        {activeTab === "products" ? "QTY AVAILABLE" : "SERVICE MODIFIERS"}
-                      </Text>
-                      
+                    {/* Bottom Details (Decluttered, no inner borders, simple tags) */}
+                    <View row justify="space-between" align="center" style={{ marginTop: Spacing.sm, opacity: 0.9 }}>
                       {activeTab === "products" ? (
                         <View 
                           row 
                           align="center" 
-                          paddingX="sm" 
+                          paddingX="md" 
                           paddingY="xs" 
                           rounded="full" 
                           style={{ backgroundColor: isLowStock ? theme.errorLight : theme.successLight }}
@@ -489,18 +487,24 @@ export default function PosHome() {
                             weight="bold" 
                             style={{ 
                               color: isLowStock ? theme.error : theme.successText, 
-                              fontSize: 9, 
-                              textTransform: "uppercase" 
+                              fontSize: 10,
                             }}
                           >
-                            {isLowStock ? "Low Stock" : "In Stock"}: {item.qtyAvailable || 0}
+                            {isLowStock ? "Only few left" : "In Stock"}: {item.qtyAvailable || 0}
                           </Text>
                         </View>
                       ) : (
-                        <View bg="panel" rounded="full" paddingX="sm" paddingY="xs">
-                          <Text variant="caption" color="textSecondary" weight="bold" style={{ fontSize: 9 }}>
-                            {item.addons ? `${item.addons.length} ADDONS (LONG-PRESS)` : "NO ADDONS"}
-                          </Text>
+                        <View row align="center" gap="xs">
+                          {item.addons && item.addons.length > 0 ? (
+                            <View bg="panel" rounded="full" paddingX="md" paddingY="xs" row align="center" gap="xs">
+                              <Sparkles size={10} color={theme.textSecondary} />
+                              <Text variant="caption" color="textSecondary" weight="semibold" style={{ fontSize: 10 }}>
+                                {item.addons.length} extras available (long-press)
+                              </Text>
+                            </View>
+                          ) : (
+                            <Text variant="caption" color="textMuted">Standard Service</Text>
+                          )}
                         </View>
                       )}
                     </View>
@@ -531,7 +535,7 @@ export default function PosHome() {
           style={[
             styles.floatingFooterContainer, 
             { 
-              bottom: Platform.OS === "ios" ? 4 : 12, 
+              bottom: Platform.OS === "ios" ? 10 : 12, 
               paddingHorizontal: Spacing.lg 
             }
           ]}
@@ -542,26 +546,29 @@ export default function PosHome() {
             style={[
               styles.floatingButton,
               { 
-                backgroundColor: "#6366F1", // High-tier luxury Indigo Purple
-                shadowColor: "#6366F1",
+                backgroundColor: theme.success, // Rich tactile success mint green
+                shadowColor: theme.success,
+                borderRadius: Radius.full,
                 ...Shadows.lg
               }
             ]}
           >
-            <View row align="center" justify="space-between" style={{ width: "100%", height: 52, paddingHorizontal: Spacing.md }}>
+            <View row align="center" justify="space-between" style={{ width: "100%", height: 54, paddingHorizontal: Spacing.lg }}>
               <View row align="center" gap="sm">
-                <View bg="transparent" centered rounded="full" style={{ backgroundColor: "#FFFFFF", width: 28, height: 28, opacity: 0.9 }}>
-                  <ShoppingCart size={14} color="#6366F1" />
+                <View bg="transparent" centered rounded="full" style={{ backgroundColor: "#FFFFFF", width: 30, height: 30, opacity: 0.9 }}>
+                  <ShoppingCart size={15} color={theme.success} />
                 </View>
                 <Text variant="body" weight="bold" color="white">
-                  View Selected Cart
+                  View Cart
                 </Text>
               </View>
 
-              <View row align="center" gap="xs">
-                <Text variant="caption" color="white" weight="bold" style={{ opacity: 0.8 }}>
-                  ({cartCount} ITEMS)
-                </Text>
+              <View row align="center" gap="sm">
+                <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: "rgba(255, 255, 255, 0.2)" }}>
+                  <Text variant="caption" color="white" weight="bold" style={{ fontSize: 10 }}>
+                    {cartCount} {cartCount === 1 ? "item" : "items"}
+                  </Text>
+                </View>
                 <Text variant="body" weight="bold" color="white" style={{ fontSize: 16 }}>
                   R {cartTotal.toFixed(2)}
                 </Text>

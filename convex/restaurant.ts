@@ -1,0 +1,416 @@
+import { query, mutation } from "./_generated/server";
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { v } from "convex/values";
+import { Id } from "./_generated/dataModel";
+
+/**
+ * Helper to check if a user is a member of an organisation.
+ */
+async function checkMembership(ctx: any, userId: any, organisationId: any) {
+  const member = await ctx.db
+    .query("members")
+    .withIndex("by_organisation_id_and_user_id", (q: any) =>
+      q.eq("organisationId", organisationId).eq("userId", userId)
+    )
+    .unique();
+
+  if (!member) {
+    throw new Error("You are not a member of this organisation");
+  }
+  return member;
+}
+
+/**
+ * List all restaurant tables for the organisation.
+ * For occupied tables, resolves the active order's details (items, total, etc.).
+ */
+export const listTables = query({
+  args: {
+    organisationId: v.id("organisations"),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const tables = await ctx.db
+      .query("restaurantTables")
+      .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
+      .collect();
+
+    const results = [];
+    for (const table of tables) {
+      let activeOrder = null;
+      if (table.activeOrderId) {
+        const order = await ctx.db.get(table.activeOrderId);
+        if (order) {
+          let customerName = undefined;
+          if (order.customerId) {
+            const customer = await ctx.db.get(order.customerId);
+            customerName = customer?.name;
+          }
+          activeOrder = {
+            ...order,
+            customerName,
+          };
+        }
+      }
+
+      results.push({
+        ...table,
+        activeOrder,
+      });
+    }
+
+    // Sort tables by name naturally (e.g. Table 1, Table 2)
+    return results.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+  },
+});
+
+/**
+ * Seeds default restaurant tables if none exist.
+ */
+export const seedTables = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Unauthenticated");
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const existing = await ctx.db
+      .query("restaurantTables")
+      .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
+      .collect();
+
+    if (existing.length === 0) {
+      const defaultTables = [
+        "Table 1",
+        "Table 2",
+        "Table 3",
+        "Table 4",
+        "Table 5",
+        "Table 6",
+      ];
+
+      for (const name of defaultTables) {
+        await ctx.db.insert("restaurantTables", {
+          organisationId: args.organisationId,
+          name,
+          status: "free",
+        });
+      }
+    }
+
+    return { success: true };
+  },
+});
+
+/**
+ * Start a new dining tab for a specific table.
+ * Creates an order record with status "open" and marks the table as "occupied".
+ */
+export const startTab = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    tableId: v.id("restaurantTables"),
+    customerId: v.optional(v.id("customers")),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Unauthenticated");
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const table = await ctx.db.get(args.tableId);
+    if (!table || table.organisationId !== args.organisationId) {
+      throw new Error("Table not found");
+    }
+
+    if (table.activeOrderId) {
+      // Check if order still exists and is open
+      const existingOrder = await ctx.db.get(table.activeOrderId);
+      if (existingOrder && existingOrder.status === "open") {
+        return table.activeOrderId;
+      }
+    }
+
+    // Create a new open order
+    const orderId = await ctx.db.insert("orders", {
+      organisationId: args.organisationId,
+      customerId: args.customerId,
+      cashierId: userId,
+      items: [],
+      subtotal: 0,
+      discount: 0,
+      total: 0,
+      paymentMethod: "cash", // default
+      amountPaid: 0,
+      changeGiven: 0,
+      status: "open",
+      localCreatedAt: Date.now(),
+    });
+
+    // Mark table occupied and set active order
+    await ctx.db.patch(args.tableId, {
+      status: "occupied",
+      activeOrderId: orderId,
+    });
+
+    return orderId;
+  },
+});
+
+/**
+ * Adds items to a table's open dining tab.
+ * Updates items array, subtotal, and total in the linked order.
+ */
+export const addItemsToTab = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    tableId: v.id("restaurantTables"),
+    items: v.array(
+      v.object({
+        productId: v.optional(v.id("products")),
+        name: v.string(),
+        qty: v.number(),
+        price: v.number(),
+        cost: v.optional(v.number()),
+        staffId: v.optional(v.id("users")),
+        commissionEarned: v.optional(v.number()),
+        selectedAddons: v.optional(v.array(v.string())),
+      })
+    ),
+    customerId: v.optional(v.id("customers")),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Unauthenticated");
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const table = await ctx.db.get(args.tableId);
+    if (!table || table.organisationId !== args.organisationId) {
+      throw new Error("Table not found");
+    }
+
+    let orderId = table.activeOrderId;
+
+    if (!orderId) {
+      // If table doesn't have an active order, start a new tab first
+      orderId = await ctx.db.insert("orders", {
+        organisationId: args.organisationId,
+        customerId: args.customerId,
+        cashierId: userId,
+        items: [],
+        subtotal: 0,
+        discount: 0,
+        total: 0,
+        paymentMethod: "cash",
+        amountPaid: 0,
+        changeGiven: 0,
+        status: "open",
+        localCreatedAt: Date.now(),
+      });
+    }
+
+    const order = await ctx.db.get(orderId);
+    if (!order || order.status !== "open") {
+      throw new Error("Linked dining tab is either invalid or already finalized");
+    }
+
+    // Merge new items into the existing items array
+    // Match items with same productId and same selectedAddons to increment qty
+    const mergedItems = [...order.items];
+    
+    for (const newItem of args.items) {
+      const matchIndex = mergedItems.findIndex(existing => 
+        existing.productId === newItem.productId && 
+        JSON.stringify(existing.selectedAddons || []) === JSON.stringify(newItem.selectedAddons || [])
+      );
+
+      if (matchIndex > -1) {
+        mergedItems[matchIndex].qty += newItem.qty;
+      } else {
+        mergedItems.push(newItem);
+      }
+    }
+
+    // Recalculate subtotal and total
+    let subtotal = 0;
+    for (const item of mergedItems) {
+      subtotal += item.price * item.qty;
+    }
+    const total = subtotal - order.discount;
+
+    // Update open order details
+    const orderPatch: any = {
+      items: mergedItems,
+      subtotal,
+      total,
+    };
+    if (args.customerId) {
+      orderPatch.customerId = args.customerId;
+    }
+
+    await ctx.db.patch(orderId, orderPatch);
+
+    // Keep/update table as occupied
+    await ctx.db.patch(args.tableId, {
+      status: "occupied",
+      activeOrderId: orderId,
+    });
+
+    return orderId;
+  },
+});
+
+/**
+ * Transitions the status of a floor table.
+ * If setting to "free", cleans the active order link.
+ */
+export const updateTableStatus = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    tableId: v.id("restaurantTables"),
+    status: v.union(v.literal("free"), v.literal("occupied"), v.literal("dirty"), v.literal("billing")),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Unauthenticated");
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const table = await ctx.db.get(args.tableId);
+    if (!table || table.organisationId !== args.organisationId) {
+      throw new Error("Table not found");
+    }
+
+    const patchData: any = { status: args.status };
+    
+    if (args.status === "free") {
+      patchData.activeOrderId = undefined;
+    }
+
+    await ctx.db.patch(args.tableId, patchData);
+
+    return args.tableId;
+  },
+});
+
+/**
+ * Finalizes checkout for an active restaurant table.
+ * Patches the linked order status to "paid", records cash/payment details,
+ * manages loyalty points, and resets the table back to "free".
+ */
+export const checkoutTable = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    tableId: v.id("restaurantTables"),
+    paymentMethod: v.union(v.literal("cash"), v.literal("card"), v.literal("eft"), v.literal("loyalty")),
+    amountPaid: v.number(),
+    changeGiven: v.number(),
+    customerId: v.optional(v.id("customers")),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) throw new Error("Unauthenticated");
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const table = await ctx.db.get(args.tableId);
+    if (!table || table.organisationId !== args.organisationId) {
+      throw new Error("Table not found");
+    }
+
+    if (!table.activeOrderId) {
+      throw new Error("Table does not have an active open tab");
+    }
+
+    const order = await ctx.db.get(table.activeOrderId);
+    if (!order || order.status !== "open") {
+      throw new Error("Linked dining tab is either invalid or already finalized");
+    }
+
+    const finalCustomerId = args.customerId || order.customerId;
+
+    // Fetch organization commission rules
+    const org = await ctx.db.get(args.organisationId);
+    const globalCommissionEnabled = org?.commissionEnabled || false;
+    const globalRate = org?.globalCommissionRate || 0;
+
+    const processedItems = [];
+    for (const item of order.items) {
+      let commissionEarned = 0;
+
+      if (globalCommissionEnabled) {
+        if (item.staffId) {
+          // Check if employee commission override exists
+          const member = await ctx.db
+            .query("members")
+            .withIndex("by_organisation_id_and_user_id", (q: any) =>
+              q.eq("organisationId", args.organisationId).eq("userId", item.staffId)
+            )
+            .unique();
+
+          const earnsCommission = member ? (member.commissionEnabled !== undefined ? member.commissionEnabled : true) : true;
+
+          if (earnsCommission) {
+            const rate = member?.commissionRate !== undefined ? member.commissionRate : globalRate;
+            commissionEarned = item.price * item.qty * (rate / 100);
+          }
+        } else {
+          // No staff assigned, calculate under global default bucket
+          commissionEarned = item.price * item.qty * (globalRate / 100);
+        }
+      }
+
+      processedItems.push({
+        ...item,
+        commissionEarned: commissionEarned > 0 ? parseFloat(commissionEarned.toFixed(2)) : undefined,
+      });
+    }
+
+    // Patch order details to paid status
+    await ctx.db.patch(table.activeOrderId, {
+      status: "paid",
+      customerId: finalCustomerId,
+      items: processedItems,
+      paymentMethod: args.paymentMethod,
+      amountPaid: args.amountPaid,
+      changeGiven: args.changeGiven,
+      localCreatedAt: Date.now(), // timestamp finalized
+    });
+
+    // Handle CRM loyalty rewards
+    if (finalCustomerId && args.paymentMethod !== "loyalty") {
+      const customer = await ctx.db.get(finalCustomerId);
+      const org = await ctx.db.get(args.organisationId);
+
+      if (customer && org && org.loyaltyType === "points") {
+        const ratio = org.loyaltyPointsRatio || 1;
+        const earnedPoints = Math.floor(order.total * ratio);
+        if (earnedPoints > 0) {
+          await ctx.db.patch(finalCustomerId, {
+            loyaltyPoints: (customer.loyaltyPoints || 0) + earnedPoints,
+          });
+        }
+      } else if (customer && org && org.loyaltyType === "stamps") {
+        await ctx.db.patch(finalCustomerId, {
+          loyaltyStamps: (customer.loyaltyStamps || 0) + 1,
+        });
+      }
+    }
+
+    // Free the table
+    await ctx.db.patch(args.tableId, {
+      status: "free",
+      activeOrderId: undefined,
+    });
+
+    return table.activeOrderId;
+  },
+});

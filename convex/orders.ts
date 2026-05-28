@@ -81,15 +81,49 @@ export const create = mutation({
       throw new Error("Unauthenticated");
     }
 
-    // Verify caller membership
-    await checkMembership(ctx, userId, args.organisationId);
+    // Fetch organization commission rules
+    const org = await ctx.db.get(args.organisationId);
+    const globalCommissionEnabled = org?.commissionEnabled || false;
+    const globalRate = org?.globalCommissionRate || 0;
+
+    const processedItems = [];
+    for (const item of args.items) {
+      let commissionEarned = 0;
+
+      if (globalCommissionEnabled) {
+        if (item.staffId) {
+          // Check if employee commission override exists
+          const member = await ctx.db
+            .query("members")
+            .withIndex("by_organisation_id_and_user_id", (q: any) =>
+              q.eq("organisationId", args.organisationId).eq("userId", item.staffId)
+            )
+            .unique();
+
+          const earnsCommission = member ? (member.commissionEnabled !== undefined ? member.commissionEnabled : true) : true;
+
+          if (earnsCommission) {
+            const rate = member?.commissionRate !== undefined ? member.commissionRate : globalRate;
+            commissionEarned = item.price * item.qty * (rate / 100);
+          }
+        } else {
+          // No staff assigned, calculate under global default bucket
+          commissionEarned = item.price * item.qty * (globalRate / 100);
+        }
+      }
+
+      processedItems.push({
+        ...item,
+        commissionEarned: commissionEarned > 0 ? parseFloat(commissionEarned.toFixed(2)) : undefined,
+      });
+    }
 
     // Insert order record
     const orderId = await ctx.db.insert("orders", {
       organisationId: args.organisationId,
       customerId: args.customerId,
       cashierId: userId,
-      items: args.items,
+      items: processedItems,
       subtotal: args.subtotal,
       discount: args.discount,
       total: args.total,

@@ -17,6 +17,7 @@ import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
 import { api } from "../../../../../convex/_generated/api";
+import { BottomSheet } from "@/components/ui/BottomSheet";
 
 interface Customer {
   _id: string;
@@ -394,39 +395,120 @@ export default function CustomersModal() {
         <Plus size={24} color="white" strokeWidth={3} />
       </TouchableOpacity>
 
-      {/* Add Customer Overlay Modal Sheet */}
-      <Modal
-        visible={addModalOpen}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setAddModalOpen(false)}
+      {/* Add Customer Overlay Modal Sheet using native Gorhom BottomSheet */}
+      <BottomSheet
+        isOpen={addModalOpen}
+        onClose={() => setAddModalOpen(false)}
+        snapPoints={["50%", "90%"]}
       >
-        <View style={styles.modalOverlay}>
-          <Pressable style={styles.backdrop} onPress={() => setAddModalOpen(false)} />
-          
-          <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : "height"}
-            style={styles.keyboardView}
-          >
-            <View 
-              style={[
-                styles.modalContent, 
-                { 
-                  backgroundColor: theme.background, 
-                  borderTopColor: theme.border,
-                  borderTopWidth: 1 
-                }
-              ]}
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={{ width: "100%", flex: 1 }}
+        >
+          {/* Overlay Header */}
+          <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
+            <View>
+              <Text variant="body" weight="bold">Register Customer</Text>
+              <Text variant="caption" color="textSecondary">Create a new customer CRM record</Text>
+            </View>
+            <TouchableOpacity 
+              activeOpacity={0.7}
+              onPress={() => setAddModalOpen(false)}
+              style={{ 
+                backgroundColor: theme.panel, 
+                width: 32, 
+                height: 32, 
+                borderRadius: Radius.full, 
+                alignItems: "center", 
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: theme.border
+              }}
             >
-              {/* Overlay Header */}
-              <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md }}>
-                <View>
-                  <Text variant="body" weight="bold">Register Customer</Text>
-                  <Text variant="caption" color="textSecondary">Create a new customer CRM record</Text>
+              <X size={16} color={theme.text} />
+            </TouchableOpacity>
+          </View>
+          
+          <ScrollView 
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl + 40 }}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Input
+              label="Customer Full Name"
+              placeholder="e.g. Jack Ndlovu"
+              value={name}
+              onChangeText={(val) => {
+                setName(val);
+                if (addErrors.name) setAddErrors(prev => ({ ...prev, name: "" }));
+              }}
+              error={addErrors.name}
+              iconLeft={<User size={14} color={theme.textMuted} />}
+              autoFocus={true}
+            />
+
+            <Input
+              label="Phone Number"
+              placeholder="+27 82 123 4567"
+              value={phone}
+              onChangeText={(val) => {
+                setPhone(val);
+                if (addErrors.phone) setAddErrors(prev => ({ ...prev, phone: "" }));
+              }}
+              error={addErrors.phone}
+              keyboardType="phone-pad"
+              iconLeft={<Phone size={14} color={theme.textMuted} />}
+              helperText="South African format prefilled (+27)"
+            />
+
+            <Input
+              label="Email Address (Optional)"
+              placeholder="e.g. jack@gmail.com"
+              value={email}
+              onChangeText={setEmail}
+              error={addErrors.email}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              iconLeft={<Mail size={14} color={theme.textMuted} />}
+            />
+
+            <Button
+              size="lg"
+              variant="solid"
+              color="primary"
+              loading={isSubmitting}
+              iconLeft={<Save size={18} color="white" />}
+              label="Provision Customer Profile"
+              onPress={handleCreateCustomer}
+              style={{ borderRadius: Radius.xl, height: 48, marginTop: Spacing.sm }}
+            />
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </BottomSheet>
+
+      <BottomSheet
+        isOpen={detailsModalOpen}
+        onClose={() => setDetailsModalOpen(false)}
+        snapPoints={["60%", "95%"]}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={{ width: "100%", flex: 1 }}
+        >
+          {selectedCustomer && (
+            <>
+              {/* Header info */}
+              <View row align="center" justify="space-between" style={{ marginBottom: Spacing.sm, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
+                <View row align="center" gap="md">
+                  <Avatar name={selectedCustomer.name} size="md" />
+                  <View>
+                    <Text variant="body" weight="bold">{selectedCustomer.name}</Text>
+                    <Text variant="caption" color="textSecondary">{selectedCustomer.phone || "No phone linked"}</Text>
+                  </View>
                 </View>
                 <TouchableOpacity 
                   activeOpacity={0.7}
-                  onPress={() => setAddModalOpen(false)}
+                  onPress={() => setDetailsModalOpen(false)}
                   style={{ 
                     backgroundColor: theme.panel, 
                     width: 32, 
@@ -441,267 +523,155 @@ export default function CustomersModal() {
                   <X size={16} color={theme.text} />
                 </TouchableOpacity>
               </View>
-
+ 
+              {/* Content */}
               <ScrollView 
                 showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.lg }}
+                contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl + 40 }}
                 keyboardShouldPersistTaps="handled"
               >
-                <Input
-                  label="Customer Full Name"
-                  placeholder="e.g. Jack Ndlovu"
-                  value={name}
-                  onChangeText={(val) => {
-                    setName(val);
-                    if (addErrors.name) setAddErrors(prev => ({ ...prev, name: "" }));
-                  }}
-                  error={addErrors.name}
-                  iconLeft={<User size={14} color={theme.textMuted} />}
-                  autoFocus={true}
-                />
-
-                <Input
-                  label="Phone Number"
-                  placeholder="+27 82 123 4567"
-                  value={phone}
-                  onChangeText={(val) => {
-                    setPhone(val);
-                    if (addErrors.phone) setAddErrors(prev => ({ ...prev, phone: "" }));
-                  }}
-                  error={addErrors.phone}
-                  keyboardType="phone-pad"
-                  iconLeft={<Phone size={14} color={theme.textMuted} />}
-                  helperText="South African format prefilled (+27)"
-                />
-
-                <Input
-                  label="Email Address (Optional)"
-                  placeholder="e.g. jack@gmail.com"
-                  value={email}
-                  onChangeText={setEmail}
-                  error={addErrors.email}
-                  keyboardType="email-address"
-                  autoCapitalize="none"
-                  iconLeft={<Mail size={14} color={theme.textMuted} />}
-                />
-
-                <Button
-                  size="lg"
-                  variant="solid"
-                  color="primary"
-                  loading={isSubmitting}
-                  iconLeft={<Save size={18} color="white" />}
-                  label="Provision Customer Profile"
-                  onPress={handleCreateCustomer}
-                  style={{ borderRadius: Radius.xl, height: 48, marginTop: Spacing.sm }}
-                />
-              </ScrollView>
-            </View>
-          </KeyboardAvoidingView>
-        </View>
-      </Modal>
-
-      {/* Customer Details & Book Account Credit Manager */}
-      <Modal
-        visible={detailsModalOpen}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setDetailsModalOpen(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <Pressable style={styles.backdrop} onPress={() => setDetailsModalOpen(false)} />
-          
-          <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : "height"}
-            style={styles.keyboardView}
-          >
-            {selectedCustomer && (
-              <View 
-                style={[
-                  styles.modalContent, 
-                  { 
-                    backgroundColor: theme.background, 
-                    borderTopColor: theme.border,
-                    borderTopWidth: 1 
-                  }
-                ]}
-              >
-                {/* Header info */}
-                <View row align="center" justify="space-between" style={{ marginBottom: Spacing.sm }}>
-                  <View row align="center" gap="md">
-                    <Avatar name={selectedCustomer.name} size="md" />
-                    <View>
-                      <Text variant="body" weight="bold">{selectedCustomer.name}</Text>
-                      <Text variant="caption" color="textSecondary">{selectedCustomer.phone || "No phone linked"}</Text>
-                    </View>
-                  </View>
-                  <TouchableOpacity 
-                    activeOpacity={0.7}
-                    onPress={() => setDetailsModalOpen(false)}
-                    style={{ 
-                      backgroundColor: theme.panel, 
-                      width: 32, 
-                      height: 32, 
-                      borderRadius: Radius.full, 
-                      alignItems: "center", 
-                      justifyContent: "center",
-                      borderWidth: 1,
-                      borderColor: theme.border
-                    }}
-                  >
-                    <X size={16} color={theme.text} />
-                  </TouchableOpacity>
+                {/* Loyalty Stars Summary Box */}
+                <View row gap="sm" style={{ width: "100%" }}>
+                  <Card border style={[styles.detailLoyaltyCard, { flex: 1, borderColor: theme.border }]}>
+                    <Coins size={16} color={theme.primary} />
+                    <Text variant="caption" color="textSecondary">Points wallet</Text>
+                    <Text variant="bodySm" weight="bold">{selectedCustomer.loyaltyPoints || 0} Pts</Text>
+                  </Card>
+                  <Card border style={[styles.detailLoyaltyCard, { flex: 1, borderColor: theme.border }]}>
+                    <Ticket size={16} color={theme.primary} />
+                    <Text variant="caption" color="textSecondary">Stamp count</Text>
+                    <Text variant="bodySm" weight="bold">{selectedCustomer.loyaltyStamps || 0} Stars</Text>
+                  </Card>
+                  <Card border style={[styles.detailLoyaltyCard, { flex: 1, borderColor: theme.border }]}>
+                    <Sparkles size={16} color={theme.primary} />
+                    <Text variant="caption" color="textSecondary">Cashback</Text>
+                    <Text variant="bodySm" weight="bold">R {(selectedCustomer.cashbackBalance || 0).toFixed(2)}</Text>
+                  </Card>
                 </View>
-
-                {/* Content */}
-                <ScrollView 
-                  showsVerticalScrollIndicator={false}
-                  contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl }}
-                  keyboardShouldPersistTaps="handled"
+ 
+                {/* credit manager card (informal book account) */}
+                <Card 
+                  border 
+                  style={[
+                    styles.creditCard, 
+                    { 
+                      borderColor: (selectedCustomer.creditBalance || 0) > 0 ? theme.warning : theme.border,
+                      backgroundColor: isDark ? "#2A1F0D" : "#FFFBEB" // Deep warning amber card bg
+                    }
+                  ]}
                 >
-                  {/* Loyalty Stars Summary Box */}
-                  <View row gap="sm" style={{ width: "100%" }}>
-                    <Card border style={[styles.detailLoyaltyCard, { flex: 1, borderColor: theme.border }]}>
-                      <Coins size={16} color={theme.primary} />
-                      <Text variant="caption" color="textSecondary">Points wallet</Text>
-                      <Text variant="bodySm" weight="bold">{selectedCustomer.loyaltyPoints || 0} Pts</Text>
-                    </Card>
-                    <Card border style={[styles.detailLoyaltyCard, { flex: 1, borderColor: theme.border }]}>
-                      <Ticket size={16} color={theme.primary} />
-                      <Text variant="caption" color="textSecondary">Stamp count</Text>
-                      <Text variant="bodySm" weight="bold">{selectedCustomer.loyaltyStamps || 0} Stars</Text>
-                    </Card>
-                    <Card border style={[styles.detailLoyaltyCard, { flex: 1, borderColor: theme.border }]}>
-                      <Sparkles size={16} color={theme.primary} />
-                      <Text variant="caption" color="textSecondary">Cashback</Text>
-                      <Text variant="bodySm" weight="bold">R {(selectedCustomer.cashbackBalance || 0).toFixed(2)}</Text>
-                    </Card>
+                  <View row align="center" gap="sm">
+                    <CreditCard size={18} color={theme.warningText} />
+                    <Text variant="bodySm" weight="bold" color="text">Book Account (Credit Wallet)</Text>
                   </View>
-
-                  {/* credit manager card (informal book account) */}
-                  <Card 
-                    border 
-                    style={[
-                      styles.creditCard, 
-                      { 
-                        borderColor: (selectedCustomer.creditBalance || 0) > 0 ? theme.warning : theme.border,
-                        backgroundColor: isDark ? "#2A1F0D" : "#FFFBEB" // Deep warning amber card bg
-                      }
-                    ]}
-                  >
-                    <View row align="center" gap="sm">
-                      <CreditCard size={18} color={theme.warningText} />
-                      <Text variant="bodySm" weight="bold" color="text">Book Account (Credit Wallet)</Text>
-                    </View>
-
-                    <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
-
-                    {/* Credit calculations */}
-                    <View row align="center" justify="space-between">
-                      <Text variant="bodySm" color="textSecondary" weight="medium">Outstanding Debt:</Text>
-                      <Text variant="body" weight="bold" color="warningText" style={{ fontSize: 18 }}>
-                        R {(selectedCustomer.creditBalance || 0).toFixed(2)}
-                      </Text>
-                    </View>
-                    <View row align="center" justify="space-between" style={{ marginTop: 2 }}>
-                      <Text variant="caption" color="textSecondary" weight="medium">Allowable Limit Cap:</Text>
-                      <Text variant="bodySm" weight="semibold">
-                        R {(selectedCustomer.creditLimit || 0).toFixed(2)}
-                      </Text>
-                    </View>
-
-                    {/* Progress bar representing debt vs limit */}
-                    <View style={styles.limitBarTrack}>
-                      <View 
-                        style={[
-                          styles.limitBarFill, 
-                          { 
-                            backgroundColor: theme.warning,
-                            width: `${Math.min(100, (((selectedCustomer.creditBalance || 0) / (selectedCustomer.creditLimit || 1)) * 100))}%`
-                          }
-                        ]} 
+ 
+                  <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
+ 
+                  {/* Credit calculations */}
+                  <View row align="center" justify="space-between">
+                    <Text variant="bodySm" color="textSecondary" weight="medium">Outstanding Debt:</Text>
+                    <Text variant="body" weight="bold" color="warningText" style={{ fontSize: 18 }}>
+                      R {(selectedCustomer.creditBalance || 0).toFixed(2)}
+                    </Text>
+                  </View>
+                  <View row align="center" justify="space-between" style={{ marginTop: 2 }}>
+                    <Text variant="caption" color="textSecondary" weight="medium">Allowable Limit Cap:</Text>
+                    <Text variant="bodySm" weight="semibold">
+                      R {(selectedCustomer.creditLimit || 0).toFixed(2)}
+                    </Text>
+                  </View>
+ 
+                  {/* Progress bar representing debt vs limit */}
+                  <View style={styles.limitBarTrack}>
+                    <View 
+                      style={[
+                        styles.limitBarFill, 
+                        { 
+                          backgroundColor: theme.warning,
+                          width: `${Math.min(100, (((selectedCustomer.creditBalance || 0) / (selectedCustomer.creditLimit || 1)) * 100))}%`
+                        }
+                      ]} 
+                    />
+                  </View>
+                </Card>
+ 
+                {/* Actions Section inside drawer */}
+                <View gap="md">
+                  {/* 1. Record Debt payment */}
+                  <View gap="xs">
+                    <Text variant="bodySm" weight="medium" color="textSecondary">Record Repayment Payment (Decreases Debt)</Text>
+                    <View row gap="sm">
+                      <Input
+                        placeholder="Amount e.g. 100"
+                        value={paymentAmount}
+                        onChangeText={setPaymentAmount}
+                        keyboardType="numeric"
+                        iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
+                        containerStyle={{ flex: 2 }}
+                      />
+                      <Button
+                        variant="solid"
+                        color="success"
+                        loading={isTransacting}
+                        label="Repay"
+                        onPress={handleRecordPayment}
+                        style={{ flex: 1, height: 48, borderRadius: Radius.xl }}
                       />
                     </View>
-                  </Card>
-
-                  {/* Actions Section inside drawer */}
-                  <View gap="md">
-                    {/* 1. Record Debt payment */}
-                    <View gap="xs">
-                      <Text variant="bodySm" weight="medium" color="textSecondary">Record Repayment Payment (Decreases Debt)</Text>
-                      <View row gap="sm">
-                        <Input
-                          placeholder="Amount e.g. 100"
-                          value={paymentAmount}
-                          onChangeText={setPaymentAmount}
-                          keyboardType="numeric"
-                          iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
-                          containerStyle={{ flex: 2 }}
-                        />
-                        <Button
-                          variant="solid"
-                          color="success"
-                          loading={isTransacting}
-                          label="Repay"
-                          onPress={handleRecordPayment}
-                          style={{ flex: 1, height: 48, borderRadius: Radius.xl }}
-                        />
-                      </View>
-                    </View>
-
-                    {/* 2. Record simulated purchase on credit */}
-                    <View gap="xs">
-                      <Text variant="bodySm" weight="medium" color="textSecondary">Add Manual Credit Purchase (Increases Debt)</Text>
-                      <View row gap="sm">
-                        <Input
-                          placeholder="Amount e.g. 50"
-                          value={purchaseAmount}
-                          onChangeText={setPurchaseAmount}
-                          keyboardType="numeric"
-                          iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
-                          containerStyle={{ flex: 2 }}
-                        />
-                        <Button
-                          variant="solid"
-                          color="primary"
-                          loading={isTransacting}
-                          iconRight={<ArrowUpRight size={14} color="white" />}
-                          label="Charge"
-                          onPress={handleRecordPurchase}
-                          style={{ flex: 1, height: 48, borderRadius: Radius.xl }}
-                        />
-                      </View>
-                    </View>
-
-                    {/* 3. Increase Credit limit cap */}
-                    <View gap="xs">
-                      <Text variant="bodySm" weight="medium" color="textSecondary">Increase / Modify Limit Cap</Text>
-                      <View row gap="sm">
-                        <Input
-                          placeholder="Limit e.g. 500"
-                          value={limitAmount}
-                          onChangeText={setLimitAmount}
-                          keyboardType="numeric"
-                          iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
-                          containerStyle={{ flex: 2 }}
-                        />
-                        <Button
-                          variant="soft"
-                          color="neutral"
-                          loading={isTransacting}
-                          label="Set Limit"
-                          onPress={handleUpdateCreditLimit}
-                          style={{ flex: 1, height: 48, borderRadius: Radius.xl }}
-                        />
-                      </View>
+                  </View>
+ 
+                  {/* 2. Record simulated purchase on credit */}
+                  <View gap="xs">
+                    <Text variant="bodySm" weight="medium" color="textSecondary">Add Manual Credit Purchase (Increases Debt)</Text>
+                    <View row gap="sm">
+                      <Input
+                        placeholder="Amount e.g. 50"
+                        value={purchaseAmount}
+                        onChangeText={setPurchaseAmount}
+                        keyboardType="numeric"
+                        iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
+                        containerStyle={{ flex: 2 }}
+                      />
+                      <Button
+                        variant="solid"
+                        color="primary"
+                        loading={isTransacting}
+                        iconRight={<ArrowUpRight size={14} color="white" />}
+                        label="Charge"
+                        onPress={handleRecordPurchase}
+                        style={{ flex: 1, height: 48, borderRadius: Radius.xl }}
+                      />
                     </View>
                   </View>
-                </ScrollView>
-              </View>
-            )}
-          </KeyboardAvoidingView>
-        </View>
-      </Modal>
+ 
+                  {/* 3. Increase Credit limit cap */}
+                  <View gap="xs">
+                    <Text variant="bodySm" weight="medium" color="textSecondary">Increase / Modify Limit Cap</Text>
+                    <View row gap="sm">
+                      <Input
+                        placeholder="Limit e.g. 500"
+                        value={limitAmount}
+                        onChangeText={setLimitAmount}
+                        keyboardType="numeric"
+                        iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
+                        containerStyle={{ flex: 2 }}
+                      />
+                      <Button
+                        variant="soft"
+                        color="neutral"
+                        loading={isTransacting}
+                        label="Set Limit"
+                        onPress={handleUpdateCreditLimit}
+                        style={{ flex: 1, height: 48, borderRadius: Radius.xl }}
+                      />
+                    </View>
+                  </View>
+                </View>
+              </ScrollView>
+            </>
+          )}
+        </KeyboardAvoidingView>
+      </BottomSheet>
     </View>
   );
 }

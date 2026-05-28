@@ -2,7 +2,7 @@ import React from "react";
 import { StyleSheet, ScrollView, TouchableOpacity, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { X, Car, Sparkles, Coffee, Store, Shield, Check } from "lucide-react-native";
+import { X, Car, Sparkles, Coffee, Store, Shield, Check, Plus } from "lucide-react-native";
 
 // UI System Components & Theme
 import { View } from "@/components/ui/View";
@@ -249,6 +249,18 @@ export default function SwitchersModal() {
               </TouchableOpacity>
             );
           })}
+
+          <Button
+            variant="outline"
+            color="primary"
+            label="Create New Business"
+            iconLeft={<Plus size={18} color={theme.primary} />}
+            onPress={() => {
+              router.dismissAll();
+              router.push("/auth?newOrg=true" as any);
+            }}
+            style={{ marginTop: Spacing.md }}
+          />
         </View>
       </ScrollView>
     </View>

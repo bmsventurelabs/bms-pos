@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Image as
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useConvexAuth, useQuery, useMutation } from "convex/react";
-import { useRouter } from "expo-router";
+import { useRouter, useLocalSearchParams } from "expo-router";
 import {
   ShieldCheck,
   Phone,
@@ -49,6 +49,8 @@ export default function AuthScreen() {
   const { signIn } = useAuthActions();
   const { isLoading: isAuthLoading, isAuthenticated } = useConvexAuth();
   const router = useRouter();
+  const { newOrg } = useLocalSearchParams<{ newOrg?: string }>();
+  const isCreatingNewOrgFlow = newOrg === "true";
   const insets = useSafeAreaInsets();
   const theme = useThemeColors();
   const { showToast } = useToast();
@@ -61,7 +63,7 @@ export default function AuthScreen() {
   const generateUploadUrl = useMutation(api.organisations.generateUploadUrl);
 
   // Global organisation context
-  const { memberships, isLoading: isOrgLoading } = useOrganization();
+  const { memberships, isLoading: isOrgLoading, setActiveOrgId } = useOrganization();
 
   // Navigation / Step state
   const [step, setStep] = useState<
@@ -134,8 +136,9 @@ export default function AuthScreen() {
       if (!user.firstName && !user.name) {
         // Name is missing -> Show first/last name screen
         setStep("name");
-      } else if (memberships.length === 0) {
+      } else if (memberships.length === 0 || isCreatingNewOrgFlow) {
         // If they are currently configuring organisation, preserve their active onboarding step!
+        // Also if they explicitly requested to create a new organization, let them proceed.
         const onboardingSteps = ["orgName", "orgLogo", "businessType", "currency", "loyaltyType", "loyaltyRewards", "firstProduct"];
         if (!onboardingSteps.includes(step)) {
           setStep("orgName");
@@ -145,7 +148,7 @@ export default function AuthScreen() {
         router.replace("/");
       }
     }
-  }, [isAuthLoading, isOrgLoading, isAuthenticated, user, memberships, step]);
+  }, [isAuthLoading, isOrgLoading, isAuthenticated, user, memberships, step, isCreatingNewOrgFlow]);
 
   // Clear timer on unmount
   useEffect(() => {
@@ -383,7 +386,7 @@ export default function AuthScreen() {
 
     setIsSubmitting(true);
     try {
-      await createOrganisation({
+      const newOrgId = await createOrganisation({
         name: orgName.trim(),
         logoUrl: orgLogoUrl.trim() || undefined,
         businessType: businessType || undefined,
@@ -392,7 +395,11 @@ export default function AuthScreen() {
         loyaltyRewards: loyaltyRewards.length > 0 ? loyaltyRewards : undefined,
         firstProduct: firstProductData,
       });
+      
+      // Auto-set the active organisation and redirect to POS dashboard
+      await setActiveOrgId(newOrgId);
       showToast("Organisation created successfully", "success");
+      router.replace("/");
     } catch (error: any) {
       console.warn("Create Organisation Error:", error);
       const friendly = getFriendlyErrorMessage(error);

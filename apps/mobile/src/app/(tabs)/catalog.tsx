@@ -15,6 +15,7 @@ import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
 import { api } from "../../../../../convex/_generated/api";
+import { BottomSheet } from "@/components/ui/BottomSheet";
 
 interface Product {
   _id: string;
@@ -339,11 +340,13 @@ export default function CatalogScreen() {
                     styles.rosterCard, 
                     { 
                       borderColor: theme.border, 
-                      backgroundColor: theme.surface 
+                      backgroundColor: theme.surface,
+                      borderRadius: Radius.xl,
+                      padding: Spacing.md
                     }
                   ]}
                 >
-                  <View row justify="space-between" align="flex-start">
+                  <View row justify="space-between" align="center">
                     <View gap="xs" style={{ flex: 1, paddingRight: Spacing.sm }}>
                       <Text variant="body" weight="bold">{item.name}</Text>
                       {item.description ? (
@@ -353,11 +356,17 @@ export default function CatalogScreen() {
                       ) : null}
                     </View>
                     
+                    <Text variant="body" weight="bold" color="primaryText">
+                      R {price.toFixed(2)}
+                    </Text>
+                  </View>
+                  
+                  <View row justify="space-between" align="center" style={{ marginTop: Spacing.sm }}>
                     {activeTab === "products" ? (
                       <View 
                         row 
                         align="center" 
-                        paddingX="sm" 
+                        paddingX="md" 
                         paddingY="xs" 
                         rounded="full" 
                         style={{ backgroundColor: isLowStock ? theme.errorLight : theme.successLight }}
@@ -367,77 +376,28 @@ export default function CatalogScreen() {
                           weight="bold" 
                           style={{ 
                             color: isLowStock ? theme.error : theme.successText, 
-                            fontSize: 9, 
-                            textTransform: "uppercase" 
+                            fontSize: 10, 
                           }}
                         >
-                          {isLowStock ? "LOW STOCK" : "IN STOCK"}: {item.qtyAvailable || 0}
+                          {isLowStock ? "Few stock left" : "In Stock"}: {item.qtyAvailable || 0}
                         </Text>
                       </View>
                     ) : (
-                      <View bg="panel" rounded="full" paddingX="sm" paddingY="xs">
+                      <View bg="panel" rounded="full" paddingX="md" paddingY="xs">
                         <Text variant="caption" color="textSecondary" weight="bold" style={{ fontSize: 9 }}>
                           SERVICE
                         </Text>
                       </View>
                     )}
-                  </View>
-                  
-                  <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.md }} />
-                  
-                  <View row justify="space-between" align="center">
-                    <View row gap="lg">
-                      <View>
-                        <Text variant="caption" color="textMuted">COST</Text>
-                        <Text variant="bodySm" weight="semibold">R {cost.toFixed(2)}</Text>
-                      </View>
-                      <View>
-                        <Text variant="caption" color="textMuted">PRICE</Text>
-                        <Text variant="bodySm" weight="bold" color="primaryText">R {price.toFixed(2)}</Text>
-                      </View>
-                    </View>
-                    
-                    <View 
-                      rounded="lg" 
-                      paddingX="sm" 
-                      paddingY="xs"
-                      style={{ backgroundColor: profit >= 0 ? theme.successLight : theme.errorLight }}
-                    >
-                      <Text 
-                        variant="caption" 
-                        weight="bold" 
-                        style={{ 
-                          color: profit >= 0 ? theme.successText : theme.error,
-                          fontSize: 10 
-                        }}
-                      >
-                        {margin.toFixed(1)}% Margin
-                      </Text>
-                    </View>
-                  </View>
 
-                  {/* Addon modifiers list tags */}
-                  {item.addons && item.addons.length > 0 && (
-                    <View row gap="xs" style={{ flexWrap: "wrap", marginTop: Spacing.sm }}>
-                      {item.addons.map((addon, index) => (
-                        <View 
-                          key={index}
-                          row
-                          align="center"
-                          gap="xs"
-                          bg="panel"
-                          rounded="full"
-                          paddingX="sm"
-                          style={{ height: 16 }}
-                        >
-                          <Layers size={8} color={theme.textSecondary} />
-                          <Text variant="caption" color="textSecondary" style={{ fontSize: 8 }}>
-                            {addon}
-                          </Text>
-                        </View>
-                      ))}
-                    </View>
-                  )}
+                    {item.addons && item.addons.length > 0 && (
+                      <View bg="panel" rounded="full" paddingX="sm" paddingY="xs">
+                        <Text variant="caption" color="textMuted" style={{ fontSize: 8 }}>
+                          {item.addons.length} extras configured
+                        </Text>
+                      </View>
+                    )}
+                  </View>
                 </Card>
               </TouchableOpacity>
             );
@@ -445,219 +405,188 @@ export default function CatalogScreen() {
         )}
       </ScrollView>
 
-      {/* Add / Edit Item sub-modal Overlay Sheet */}
-      <Modal
-        visible={modalOpen}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setModalOpen(false)}
+      {/* Add / Edit Item sub-modal Overlay Sheet using native Gorhom BottomSheet */}
+      <BottomSheet
+        isOpen={modalOpen}
+        onClose={() => setModalOpen(false)}
+        snapPoints={["65%", "95%"]}
       >
-        <View style={styles.modalOverlay}>
-          <Pressable style={styles.backdrop} onPress={() => setModalOpen(false)} />
-          
-          <KeyboardAvoidingView
-            behavior={Platform.OS === "ios" ? "padding" : "height"}
-            style={styles.keyboardView}
-          >
-            <View 
-              style={[
-                styles.modalContent, 
-                { 
-                  backgroundColor: theme.background, 
-                  borderTopColor: theme.border,
-                  borderTopWidth: 1 
-                }
-              ]}
-            >
-              {/* Header */}
-              <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md }}>
-                <View>
-                  <Text variant="body" weight="bold">
-                    {editingItem ? "Edit Catalog Item" : "Create Catalog Record"}
-                  </Text>
-                  <Text variant="caption" color="textSecondary">
-                    Configure item retail price and profit margin parameters
-                  </Text>
-                </View>
-                <TouchableOpacity 
-                  activeOpacity={0.7}
-                  onPress={() => setModalOpen(false)}
-                  style={{ 
-                    backgroundColor: theme.panel, 
-                    width: 32, 
-                    height: 32, 
-                    borderRadius: Radius.full, 
-                    alignItems: "center", 
-                    justifyContent: "center",
-                    borderWidth: 1,
-                    borderColor: theme.border
-                  }}
-                >
-                  <X size={16} color={theme.text} />
-                </TouchableOpacity>
-              </View>
-
-              <ScrollView 
-                showsVerticalScrollIndicator={false}
-                contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.lg }}
-                keyboardShouldPersistTaps="handled"
-              >
-                <Input
-                  label="Catalogue Item Name"
-                  placeholder="e.g. Spaza Bread or Hair Wash"
-                  value={name}
-                  onChangeText={(val) => {
-                    setName(val);
-                    if (errors.name) setErrors(prev => ({ ...prev, name: "" }));
-                  }}
-                  error={errors.name}
-                  autoFocus={true}
-                />
-
-                <Input
-                  label="Description / Category Details"
-                  placeholder="e.g. Fresh daily white bread loaf"
-                  value={description}
-                  onChangeText={setDescription}
-                />
-
-                {/* Price and Cost input block */}
-                <View row gap="sm" style={{ width: "100%" }}>
-                  <Input
-                    label="Supply Cost (Supplier)"
-                    placeholder="80"
-                    value={cost}
-                    onChangeText={(val) => {
-                      setCost(val);
-                      if (errors.cost) setErrors(prev => ({ ...prev, cost: "" }));
-                    }}
-                    error={errors.cost}
-                    keyboardType="numeric"
-                    iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
-                    containerStyle={{ flex: 1 }}
-                  />
-                  <Input
-                    label="Selling Price (POS)"
-                    placeholder="100"
-                    value={price}
-                    onChangeText={(val) => {
-                      setPrice(val);
-                      if (errors.price) setErrors(prev => ({ ...prev, price: "" }));
-                    }}
-                    error={errors.price}
-                    keyboardType="numeric"
-                    iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
-                    containerStyle={{ flex: 1 }}
-                  />
-                </View>
-
-                {/* Conditionally rendered Product inventory fields */}
-                {activeTab === "products" && (
-                  <View row gap="sm" style={{ width: "100%" }}>
-                    <Input
-                      label="Active Stock Available"
-                      placeholder="e.g. 24"
-                      value={qtyAvailable}
-                      onChangeText={(val) => {
-                        setQtyAvailable(val);
-                        if (errors.qtyAvailable) setErrors(prev => ({ ...prev, qtyAvailable: "" }));
-                      }}
-                      error={errors.qtyAvailable}
-                      keyboardType="numeric"
-                      containerStyle={{ flex: 1 }}
-                    />
-                    <Input
-                      label="Low Stock Warning Limit"
-                      placeholder="5"
-                      defaultValue="5"
-                      keyboardType="numeric"
-                      containerStyle={{ flex: 1 }}
-                      helperText="Pill tag flashes red if below limit"
-                    />
-                  </View>
-                )}
-
-                {/* Addon Modifier items */}
-                <Input
-                  label="Addon Modifier Items (comma-separated)"
-                  placeholder="e.g. Tire Shine (+R20), Wax Extra (+R50)"
-                  value={addonsText}
-                  onChangeText={setAddonsText}
-                  helperText="Extra services attached to customer checkouts"
-                  iconLeft={<Layers size={14} color={theme.textMuted} />}
-                />
-
-                {/* Real-time Margin Calculator Card */}
-                <Card 
-                  border
-                  style={[
-                    styles.calculatorCard,
-                    {
-                      borderColor: calculatedProfit >= 0 ? theme.success : theme.error,
-                      backgroundColor: calculatedProfit >= 0 
-                        ? (isDark ? "#0A2F1D" : "#ECFDF5") // Emerald Green bg
-                        : (isDark ? "#3F1D1D" : "#FEF2F2") // Crimson Red bg
-                    }
-                  ]}
-                >
-                  <View row align="center" gap="sm">
-                    <Percent size={18} color={calculatedProfit >= 0 ? theme.successText : theme.error} />
-                    <Text variant="bodySm" weight="bold" color="text">Real-Time Profit Margin</Text>
-                  </View>
-                  <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs, opacity: 0.3 }} />
-                  <View row align="center" justify="space-between">
-                    <Text variant="caption" color="textSecondary" weight="medium">Profit Return:</Text>
-                    <Text 
-                      variant="body" 
-                      weight="bold" 
-                      style={{ color: calculatedProfit >= 0 ? theme.successText : theme.error }}
-                    >
-                      R {calculatedProfit.toFixed(2)}
-                    </Text>
-                  </View>
-                  <View row align="center" justify="space-between" style={{ marginTop: 2 }}>
-                    <Text variant="caption" color="textSecondary" weight="medium">Margin Yield Percentage:</Text>
-                    <Text 
-                      variant="bodySm" 
-                      weight="bold" 
-                      style={{ color: calculatedProfit >= 0 ? theme.successText : theme.error }}
-                    >
-                      {calculatedMargin.toFixed(1)}% Margin
-                    </Text>
-                  </View>
-                </Card>
-
-                {/* Action button blocks */}
-                <View gap="sm" style={{ marginTop: Spacing.md }}>
-                  <Button
-                    size="lg"
-                    variant="solid"
-                    color="primary"
-                    loading={isSubmitting}
-                    iconLeft={<Save size={18} color="white" />}
-                    label={editingItem ? "Save Catalogue Item" : "Create Catalogue Record"}
-                    onPress={handleSaveItem}
-                    style={{ borderRadius: Radius.xl, height: 48 }}
-                  />
-
-                  {editingItem && (
-                    <Button
-                      size="lg"
-                      variant="soft"
-                      color="error"
-                      loading={isSubmitting}
-                      iconLeft={<Trash2 size={18} color={theme.error} />}
-                      label="Delete Item from Catalogue"
-                      onPress={handleRemoveItem}
-                      style={{ borderRadius: Radius.xl, height: 48 }}
-                    />
-                  )}
-                </View>
-              </ScrollView>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={{ width: "100%", flex: 1 }}
+        >
+          {/* Header */}
+          <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
+            <View>
+              <Text variant="body" weight="bold">
+                {editingItem ? "Edit Catalog Item" : "Create Catalog Record"}
+              </Text>
+              <Text variant="caption" color="textSecondary">
+                Configure item retail price and profit margin parameters
+              </Text>
             </View>
-          </KeyboardAvoidingView>
-        </View>
-      </Modal>
+            <TouchableOpacity 
+              activeOpacity={0.7}
+              onPress={() => setModalOpen(false)}
+              style={{ 
+                backgroundColor: theme.panel, 
+                width: 32, 
+                height: 32, 
+                borderRadius: Radius.full, 
+                alignItems: "center", 
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: theme.border
+              }}
+            >
+              <X size={16} color={theme.text} />
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView 
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl + 40 }}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Input
+              label="Catalogue Item Name"
+              placeholder="e.g. Spaza Bread or Hair Wash"
+              value={name}
+              onChangeText={(val) => {
+                setName(val);
+                if (errors.name) setErrors(prev => ({ ...prev, name: "" }));
+              }}
+              error={errors.name}
+              autoFocus={true}
+            />
+
+            <Input
+              label="Description / Category Details"
+              placeholder="e.g. Fresh daily white bread loaf"
+              value={description}
+              onChangeText={setDescription}
+            />
+
+            {/* Price and Cost input block */}
+            <View row gap="sm" style={{ width: "100%" }}>
+              <Input
+                label="Supply Cost (Supplier)"
+                placeholder="80"
+                value={cost}
+                onChangeText={(val) => {
+                  setCost(val);
+                  if (errors.cost) setErrors(prev => ({ ...prev, cost: "" }));
+                }}
+                error={errors.cost}
+                keyboardType="numeric"
+                iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
+                containerStyle={{ flex: 1 }}
+              />
+              <Input
+                label="Selling Price (POS)"
+                placeholder="100"
+                value={price}
+                onChangeText={(val) => {
+                  setPrice(val);
+                  if (errors.price) setErrors(prev => ({ ...prev, price: "" }));
+                }}
+                error={errors.price}
+                keyboardType="numeric"
+                iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
+                containerStyle={{ flex: 1 }}
+              />
+            </View>
+
+            {/* Conditionally rendered Product inventory fields */}
+            {activeTab === "products" && (
+              <View row gap="sm" style={{ width: "100%" }}>
+                <Input
+                  label="Active Stock Available"
+                  placeholder="e.g. 24"
+                  value={qtyAvailable}
+                  onChangeText={(val) => {
+                    setQtyAvailable(val);
+                    if (errors.qtyAvailable) setErrors(prev => ({ ...prev, qtyAvailable: "" }));
+                  }}
+                  error={errors.qtyAvailable}
+                  keyboardType="numeric"
+                  containerStyle={{ flex: 1 }}
+                />
+                <Input
+                  label="Low Stock Warning Limit"
+                  placeholder="5"
+                  defaultValue="5"
+                  keyboardType="numeric"
+                  containerStyle={{ flex: 1 }}
+                  helperText="Pill tag flashes red if below limit"
+                />
+              </View>
+            )}
+
+            {/* Addon Modifier items */}
+            <Input
+              label="Addon Modifier Items (comma-separated)"
+              placeholder="e.g. Tire Shine (+R20), Wax Extra (+R50)"
+              value={addonsText}
+              onChangeText={setAddonsText}
+              helperText="Extra services attached to customer checkouts"
+              iconLeft={<Layers size={14} color={theme.textMuted} />}
+            />
+
+            {/* Real-time Margin Calculator Card */}
+            <Card 
+              border={false}
+              style={{
+                padding: Spacing.md,
+                borderRadius: Radius.xl,
+                backgroundColor: calculatedProfit >= 0 
+                  ? (isDark ? "#0A2F1D" : "#ECFDF5") 
+                  : (isDark ? "#3F1D1D" : "#FEF2F2"),
+                gap: Spacing.xs
+              }}
+            >
+              <View row align="center" gap="sm">
+                <Text style={{ fontSize: 18 }}>💰</Text>
+                <Text variant="bodySm" weight="bold" color={calculatedProfit >= 0 ? "successText" : "error"}>
+                  {calculatedProfit >= 0 
+                    ? `You make R ${calculatedProfit.toFixed(2)} profit! (${calculatedMargin.toFixed(0)}% profit margin)`
+                    : `Selling at a loss of R ${Math.abs(calculatedProfit).toFixed(2)}`}
+                </Text>
+              </View>
+              <Text variant="caption" color="textSecondary" style={{ marginLeft: 26, fontSize: 11 }}>
+                Based on supply cost of R {parseFloat(cost) || 0} and retail price of R {parseFloat(price) || 0}.
+              </Text>
+            </Card>
+
+            {/* Action button blocks */}
+            <View gap="sm" style={{ marginTop: Spacing.md }}>
+              <Button
+                size="lg"
+                variant="solid"
+                color="primary"
+                loading={isSubmitting}
+                iconLeft={<Save size={18} color="white" />}
+                label={editingItem ? "Save Catalogue Item" : "Create Catalogue Record"}
+                onPress={handleSaveItem}
+                style={{ borderRadius: Radius.xl, height: 48 }}
+              />
+
+              {editingItem && (
+                <Button
+                  size="lg"
+                  variant="soft"
+                  color="error"
+                  loading={isSubmitting}
+                  iconLeft={<Trash2 size={18} color={theme.error} />}
+                  label="Delete Item from Catalogue"
+                  onPress={handleRemoveItem}
+                  style={{ borderRadius: Radius.xl, height: 48 }}
+                />
+              )}
+            </View>
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </BottomSheet>
     </View>
   );
 }

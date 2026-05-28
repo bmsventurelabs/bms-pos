@@ -74,14 +74,15 @@ export const Spacing = {
 export type SpacingKey = keyof typeof Spacing;
 
 // Sharp, premium rounded corners matching Yoco fintech style (precise, technical, minimal)
+// UPDATED: Softer, friendlier bubble-rounded corners (tactile, inviting, consumer-friendly)
 export const Radius = {
   none: 0,
-  xs: 3,
-  sm: 6,
-  md: 8,
-  lg: 10,
-  xl: 12,
-  "2xl": 16,
+  xs: 6,
+  sm: 10,
+  md: 14,
+  lg: 18,
+  xl: 22,
+  "2xl": 28,
   full: 9999,
 } as const;
 

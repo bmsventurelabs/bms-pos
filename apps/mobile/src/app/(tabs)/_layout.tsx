@@ -1,34 +1,52 @@
 import { Tabs } from "expo-router";
-import { ShoppingCart, Store, List, Receipt } from "lucide-react-native";
+import { Calculator, Tag, Clock, Calendar, Car, Coffee, Store } from "lucide-react-native";
 import { Platform } from "react-native";
 import { useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing } from "@/components/ui/theme";
+import { useOrganization } from "@/context/OrganizationContext";
 
 export default function TabsLayout() {
   const theme = useThemeColors();
+  const { activeOrg } = useOrganization();
+
+  const businessType = activeOrg?.businessType || "car wash";
+
+  let operationsTitle = "Operations";
+  let OperationsIcon: any = Store;
+
+  if (businessType === "salon") {
+    operationsTitle = "Bookings";
+    OperationsIcon = Calendar;
+  } else if (businessType === "car wash") {
+    operationsTitle = "Queue";
+    OperationsIcon = Car;
+  } else if (businessType === "restaurant") {
+    operationsTitle = "Tables";
+    OperationsIcon = Coffee;
+  }
 
   return (
     <Tabs
       screenOptions={{
         headerShown: false,
-        tabBarActiveTintColor: theme.primary,
-        tabBarInactiveTintColor: theme.textMuted,
+        tabBarActiveTintColor: "#00B4F0",   // Bright neon sky cyan for active focus
+        tabBarInactiveTintColor: "#64748B", // Sleek cool slate gray for inactive items
         tabBarStyle: {
-          backgroundColor: theme.surface,
-          borderTopColor: theme.border,
+          backgroundColor: "#080C14",       // Premium sleek dark anchor bar
+          borderTopColor: "#111827",
           borderTopWidth: 1,
           height: Platform.OS === "ios" ? 88 : 64,
           paddingBottom: Platform.OS === "ios" ? 30 : 10,
           paddingTop: 10,
-          elevation: 10,
-          shadowColor: theme.shadow,
-          shadowOpacity: 0.1,
+          elevation: 12,
+          shadowColor: "#000000",
+          shadowOpacity: 0.25,
           shadowOffset: { width: 0, height: -4 },
           shadowRadius: 8,
         },
         tabBarLabelStyle: {
           fontSize: 11,
-          fontWeight: "600",
+          fontWeight: "700",
           marginTop: 2,
         },
       }}
@@ -36,9 +54,9 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: "POS Home",
+          title: "POS",
           tabBarIcon: ({ color, size }) => (
-            <ShoppingCart
+            <Calculator
               size={20}
               color={color}
             />
@@ -48,9 +66,9 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="operations"
         options={{
-          title: "Operations",
+          title: operationsTitle,
           tabBarIcon: ({ color, size }) => (
-            <Store
+            <OperationsIcon
               size={20}
               color={color}
             />
@@ -60,9 +78,9 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="catalog"
         options={{
-          title: "Catalog",
+          title: "Catalogue",
           tabBarIcon: ({ color, size }) => (
-            <List
+            <Tag
               size={20}
               color={color}
             />
@@ -74,7 +92,7 @@ export default function TabsLayout() {
         options={{
           title: "History",
           tabBarIcon: ({ color, size }) => (
-            <Receipt
+            <Clock
               size={20}
               color={color}
             />

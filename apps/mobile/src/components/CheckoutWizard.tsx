@@ -46,6 +46,8 @@ export interface CheckoutWizardProps {
   cart: CartItem[];
   total: number;
   onComplete: () => void;
+  existingOrderId?: string;
+  tableId?: string;
 }
 
 export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
@@ -54,6 +56,8 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
   cart,
   total,
   onComplete,
+  existingOrderId,
+  tableId,
 }) => {
   const theme = useThemeColors();
   const { showToast } = useToast();
@@ -67,6 +71,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
 
   const createOrder = useMutation(api.orders.create);
   const sendEmail = useMutation(api.orders.sendEmailReceipt);
+  const checkoutTable = useMutation(api.restaurant.checkoutTable);
 
   // Wizard Step State
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -149,31 +154,45 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
 
     setIsSubmitting(true);
     try {
-      // Map cart items into Convex order items schema
-      const orderItems = cart.map(item => ({
-        productId: item.product._id as any,
-        name: item.product.name,
-        qty: item.qty,
-        price: item.pricePaid,
-        cost: item.product.cost,
-        selectedAddons: item.selectedAddons.length > 0 ? item.selectedAddons : undefined,
-      }));
+      let orderId = "";
+      
+      if (existingOrderId && tableId) {
+        // If checking out an existing open dining tab order, call checkoutTable instead
+        orderId = await checkoutTable({
+          organisationId: activeOrgId as any,
+          tableId: tableId as any,
+          paymentMethod: paymentMethod,
+          amountPaid: paymentMethod === "cash" ? cashPaid : total,
+          changeGiven: paymentMethod === "cash" ? Math.max(0, cashPaid - total) : 0,
+          customerId: selectedCustomer ? (selectedCustomer._id as any) : undefined,
+        });
+      } else {
+        // Map cart items into Convex order items schema
+        const orderItems = cart.map(item => ({
+          productId: item.product._id as any,
+          name: item.product.name,
+          qty: item.qty,
+          price: item.pricePaid,
+          cost: item.product.cost,
+          selectedAddons: item.selectedAddons.length > 0 ? item.selectedAddons : undefined,
+        }));
 
-      const change = paymentMethod === "cash" ? Math.max(0, cashPaid - total) : 0;
+        const change = paymentMethod === "cash" ? Math.max(0, cashPaid - total) : 0;
 
-      const orderId = await createOrder({
-        organisationId: activeOrgId as any,
-        customerId: selectedCustomer ? (selectedCustomer._id as any) : undefined,
-        items: orderItems,
-        subtotal: total,
-        discount: 0,
-        total: total,
-        paymentMethod: paymentMethod,
-        amountPaid: paymentMethod === "cash" ? cashPaid : total,
-        changeGiven: change,
-        status: "paid",
-        localCreatedAt: Date.now(),
-      });
+        orderId = await createOrder({
+          organisationId: activeOrgId as any,
+          customerId: selectedCustomer ? (selectedCustomer._id as any) : undefined,
+          items: orderItems,
+          subtotal: total,
+          discount: 0,
+          total: total,
+          paymentMethod: paymentMethod,
+          amountPaid: paymentMethod === "cash" ? cashPaid : total,
+          changeGiven: change,
+          status: "paid",
+          localCreatedAt: Date.now(),
+        });
+      }
 
       setGeneratedOrderId(orderId);
       showToast("Transaction saved successfully", "success");
