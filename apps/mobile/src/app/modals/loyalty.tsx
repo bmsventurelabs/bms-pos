@@ -3,6 +3,7 @@ import { StyleSheet, ScrollView, TouchableOpacity, Platform, ActivityIndicator }
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery, useMutation } from "convex/react";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { X, Award, Sparkles, Check, Gift, Coins, Ticket, Percent } from "lucide-react-native";
 
 // UI System Components & Theme
@@ -31,7 +32,7 @@ export default function LoyaltyModal() {
 
   // Queries & Mutations
   const org = useQuery(api.organisations.get, activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any);
-  const updateOrg = useMutation(api.organisations.update);
+  const { mutate: updateOrg } = useOfflineMutation(api.organisations.update);
 
   // Tab State
   const [activeTab, setActiveTab] = useState<LoyaltyType>("points");

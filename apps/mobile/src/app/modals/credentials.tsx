@@ -3,6 +3,7 @@ import { StyleSheet, ScrollView, TouchableOpacity, Platform, Keyboard } from "re
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useMutation, useQuery } from "convex/react";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { X, Lock, Check } from "lucide-react-native";
 
 // UI System Components
@@ -24,7 +25,7 @@ export default function CredentialsModal() {
 
   // Queries & Mutations
   const user = useQuery(api.users.viewer);
-  const updatePin = useMutation(api.users.updatePin);
+  const { mutate: updatePin } = useOfflineMutation(api.users.updatePin);
 
   // Local Form State
   const [pin, setPin] = useState("");

@@ -73,6 +73,7 @@ export const createBooking = mutation({
     bookingTime: v.number(),
     durationMinutes: v.number(),
     notes: v.optional(v.string()),
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -92,6 +93,7 @@ export const createBooking = mutation({
       durationMinutes: args.durationMinutes,
       status: "pending",
       notes: args.notes?.trim() || undefined,
+      lastModified: args.localCreatedAt || Date.now(),
     });
 
     return bookingId;
@@ -106,6 +108,7 @@ export const updateBookingStatus = mutation({
     organisationId: v.id("organisations"),
     bookingId: v.id("salonBookings"),
     status: v.string(), // "pending" | "completed" | "cancelled"
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -121,8 +124,15 @@ export const updateBookingStatus = mutation({
       throw new Error("Booking not found inside this organisation");
     }
 
+    // LWW check: if server has a newer modification, skip our older offline update
+    if (args.localCreatedAt && booking.lastModified && booking.lastModified > args.localCreatedAt) {
+      console.log(`[LWW Reconciler] Skipping updateBookingStatus on booking ${args.bookingId} due to newer server state.`);
+      return args.bookingId;
+    }
+
     await ctx.db.patch(args.bookingId, {
       status: args.status,
+      lastModified: args.localCreatedAt || Date.now(),
     });
 
     return args.bookingId;
@@ -137,6 +147,7 @@ export const assignStylist = mutation({
     organisationId: v.id("organisations"),
     bookingId: v.id("salonBookings"),
     stylistId: v.optional(v.id("users")),
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -152,8 +163,15 @@ export const assignStylist = mutation({
       throw new Error("Booking not found inside this organisation");
     }
 
+    // LWW check: if server has a newer modification, skip our older offline update
+    if (args.localCreatedAt && booking.lastModified && booking.lastModified > args.localCreatedAt) {
+      console.log(`[LWW Reconciler] Skipping assignStylist on booking ${args.bookingId} due to newer server state.`);
+      return args.bookingId;
+    }
+
     await ctx.db.patch(args.bookingId, {
       stylistId: args.stylistId,
+      lastModified: args.localCreatedAt || Date.now(),
     });
 
     return args.bookingId;

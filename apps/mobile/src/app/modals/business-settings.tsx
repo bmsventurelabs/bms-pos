@@ -3,6 +3,7 @@ import { StyleSheet, ScrollView, TouchableOpacity, Platform, ActivityIndicator, 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery, useMutation } from "convex/react";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { X, Building, MapPin, Percent, Save, Camera, Sparkles } from "lucide-react-native";
 import * as ImagePicker from "expo-image-picker";
 
@@ -31,8 +32,8 @@ export default function BusinessSettingsModal() {
 
   // Queries & Mutations
   const org = useQuery(api.organisations.get, activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any);
-  const updateOrg = useMutation(api.organisations.update);
-  const generateUploadUrl = useMutation(api.organisations.generateUploadUrl);
+  const { mutate: updateOrg } = useOfflineMutation(api.organisations.update);
+  const { mutate: generateUploadUrl } = useOfflineMutation(api.organisations.generateUploadUrl);
 
   // Local Form State
   const [name, setName] = useState("");

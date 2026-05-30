@@ -3,6 +3,7 @@ import { StyleSheet, ScrollView, TouchableOpacity, Platform, ActivityIndicator, 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery, useMutation } from "convex/react";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { X, UserPlus, Shield, Sparkles, Phone, User, Save, Trash2, Plus } from "lucide-react-native";
 
 // UI System Components & Theme
@@ -48,9 +49,9 @@ export default function TeamModal() {
     activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
   ) as Member[] | undefined;
 
-  const createMember = useMutation(api.organisations.createMemberAndUser);
-  const updateMember = useMutation(api.organisations.updateMember);
-  const removeMember = useMutation(api.organisations.removeMember);
+  const { mutate: createMember } = useOfflineMutation(api.organisations.createMemberAndUser);
+  const { mutate: updateMember } = useOfflineMutation(api.organisations.updateMember);
+  const { mutate: removeMember } = useOfflineMutation(api.organisations.removeMember);
 
   // Sub-modal overlay states
   const [editorOpen, setEditorOpen] = useState(false);

@@ -18,6 +18,7 @@ import { useOrganization } from "@/context/OrganizationContext";
 import { useRouter } from "expo-router";
 import { api } from "../../../../../convex/_generated/api";
 import { CheckoutWizard } from "@/components/CheckoutWizard";
+import { useOfflineQuery } from "@/hooks/useOfflineQuery";
 
 interface Product {
   _id: string;
@@ -51,11 +52,12 @@ export default function PosHome() {
   const user = useQuery(api.users.viewer);
   const { activeOrg, activeOrgId } = useOrganization();
 
-  // Fetch catalogue list from Convex
-  const productsList = useQuery(
+  // Fetch catalogue list from Convex with offline AsyncStorage cache fallback
+  const { data: productsList, isOfflineData: isProductsOffline } = useOfflineQuery<Product[]>(
     api.products.list,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
-  ) as Product[] | undefined;
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:products:${activeOrgId}`
+  );
 
   // Search & Segment Tab State
   const [searchQuery, setSearchQuery] = useState("");
@@ -320,7 +322,7 @@ export default function PosHome() {
         <View row align="center" justify="space-between" style={{ marginTop: Spacing.xs }}>
           <View>
             <Text variant="body" weight="bold" color="text">
-              Shop Catalogue
+              Shop Catalogue{isProductsOffline ? " • Offline Mode" : ""}
             </Text>
             <Text variant="caption" color="textSecondary">
               Tap items to add to cart. Long-press services for extras!

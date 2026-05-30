@@ -18,6 +18,9 @@ import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
 import { api } from "../../../../../convex/_generated/api";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
+import { useConnection } from "@/context/ConnectionContext";
+import { useSync } from "@/context/SyncContext";
 
 export default function HistoryScreen() {
   const insets = useSafeAreaInsets();
@@ -25,6 +28,8 @@ export default function HistoryScreen() {
   const { isDark } = useTheme();
   const { showToast } = useToast();
   const { activeOrgId, activeOrg } = useOrganization();
+  const { isOnline } = useConnection();
+  const { offlineQueue, triggerManualSync } = useSync();
 
   // Tab State
   const [activeSubTab, setActiveSubTab] = useState<"sales" | "earnings">("sales");
@@ -60,10 +65,24 @@ export default function HistoryScreen() {
     activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
   );
 
-  // Memoized orders with client-resolved customer names
+  // Memoized offline orders with client-resolved customer names
+  const resolvedOfflineOrders = useMemo(() => {
+    return offlineQueue.map((item: any) => {
+      const order = item.payload;
+      const cust = customers?.find(c => c._id === order.customerId);
+      return {
+        ...order,
+        _id: item.id, // Set local offline order ID
+        status: item.status, // "pending_sync"
+        customerName: cust?.name || order.guestName || "Anonymous Customer",
+        customerPhone: cust?.phone,
+      };
+    });
+  }, [offlineQueue, customers]);
+
+  // Memoized orders with client-resolved customer names merged with local offline orders
   const resolvedOrders = useMemo(() => {
-    if (!ordersList) return [];
-    return ordersList.map((order: any) => {
+    const onlineOrders = (ordersList || []).map((order: any) => {
       const cust = customers?.find(c => c._id === order.customerId);
       return {
         ...order,
@@ -71,13 +90,25 @@ export default function HistoryScreen() {
         customerPhone: cust?.phone,
       };
     });
-  }, [ordersList, customers]);
+
+    const merged = [...resolvedOfflineOrders, ...onlineOrders];
+    return merged.sort((a, b) => b.localCreatedAt - a.localCreatedAt);
+  }, [ordersList, resolvedOfflineOrders, customers]);
 
   // Mutations
-  const sendEmailReceipt = useMutation(api.orders.sendEmailReceipt);
+  const { mutate: sendEmailReceipt } = useOfflineMutation(api.orders.sendEmailReceipt);
 
-  const handleRefresh = () => {
-    showToast("Sales history is live & synchronized in real-time!", "success");
+  const handleRefresh = async () => {
+    if (offlineQueue.length > 0) {
+      if (!isOnline) {
+        showToast("Device is offline. Cannot sync ledger right now.", "error");
+      } else {
+        showToast("Syncing offline ledger with server...", "info");
+        await triggerManualSync();
+      }
+    } else {
+      showToast("Sales history is live & synchronized in real-time!", "success");
+    }
   };
 
   const toggleExpandOrder = (id: string) => {
@@ -372,15 +403,15 @@ export default function HistoryScreen() {
                           <Text variant="body" weight="bold" color={isPaid ? "successText" : isRefunded ? "error" : "warningText"}>
                             R {order.total.toFixed(2)}
                           </Text>
-                          {order.fulfillmentStatus && (
+                          {order.status === "pending_sync" ? (
                             <View 
                               rounded="full" 
-                              paddingX="xs" 
+                              paddingX="sm" 
+                              paddingY="xs" 
                               style={{ 
-                                backgroundColor: order.fulfillmentStatus === "completed" ? theme.successLight 
-                                  : order.fulfillmentStatus === "pending" ? (isDark ? "#384252" : "#E2E8F0")
-                                  : order.fulfillmentStatus === "preparing" ? (isDark ? "#312E81" : "#EEF2FF")
-                                  : (isDark ? "#78350F" : "#FEF3C7"),
+                                backgroundColor: theme.warningLight,
+                                borderWidth: 1,
+                                borderColor: theme.warning,
                                 marginTop: 2
                               }}
                             >
@@ -388,16 +419,41 @@ export default function HistoryScreen() {
                                 variant="caption" 
                                 weight="bold" 
                                 style={{ 
-                                  fontSize: 7, 
-                                  color: order.fulfillmentStatus === "completed" ? theme.successText
-                                    : order.fulfillmentStatus === "pending" ? theme.textSecondary
-                                    : order.fulfillmentStatus === "preparing" ? "#6366F1"
-                                    : "#F59E0B"
+                                  fontSize: 8, 
+                                  color: theme.warningText
                                 }}
                               >
-                                {order.fulfillmentStatus.toUpperCase()}
+                                Sync Pending ⏳
                               </Text>
                             </View>
+                          ) : (
+                            order.fulfillmentStatus && (
+                              <View 
+                                rounded="full" 
+                                paddingX="xs" 
+                                style={{ 
+                                  backgroundColor: order.fulfillmentStatus === "completed" ? theme.successLight 
+                                    : order.fulfillmentStatus === "pending" ? (isDark ? "#384252" : "#E2E8F0")
+                                    : order.fulfillmentStatus === "preparing" ? (isDark ? "#312E81" : "#EEF2FF")
+                                    : (isDark ? "#78350F" : "#FEF3C7"),
+                                  marginTop: 2
+                                }}
+                              >
+                                <Text 
+                                  variant="caption" 
+                                  weight="bold" 
+                                  style={{ 
+                                    fontSize: 7, 
+                                    color: order.fulfillmentStatus === "completed" ? theme.successText
+                                      : order.fulfillmentStatus === "pending" ? theme.textSecondary
+                                      : order.fulfillmentStatus === "preparing" ? "#6366F1"
+                                      : "#F59E0B"
+                                  }}
+                                >
+                                  {order.fulfillmentStatus.toUpperCase()}
+                                </Text>
+                              </View>
+                            )
                           )}
                         </View>
                         {isExpanded ? <ChevronUp size={16} color={theme.textMuted} /> : <ChevronDown size={16} color={theme.textMuted} />}
@@ -492,6 +548,7 @@ export default function HistoryScreen() {
                             setEmailInputOrderId(order._id);
                             setRecipientEmail(val);
                           }}
+                          editable={order.status !== "pending_sync" && emailSentOrderId !== order._id && !(sendingEmail && emailInputOrderId === order._id)}
                           containerStyle={{ flex: 1 }}
                         />
                         <Button
@@ -499,13 +556,19 @@ export default function HistoryScreen() {
                           color={emailSentOrderId === order._id ? "success" : "primary"}
                           size="md"
                           loading={sendingEmail && emailInputOrderId === order._id}
-                          disabled={(emailSentOrderId === order._id) || (emailInputOrderId === order._id && !recipientEmail.trim())}
+                          disabled={order.status === "pending_sync" || (emailSentOrderId === order._id) || (emailInputOrderId === order._id && !recipientEmail.trim())}
                           iconLeft={emailSentOrderId === order._id ? <Check size={14} color={theme.success} /> : <Mail size={14} color={theme.primary} />}
-                          label={emailSentOrderId === order._id ? "Sent" : "Email"}
+                          label={order.status === "pending_sync" ? "Offline" : emailSentOrderId === order._id ? "Sent" : "Email"}
                           onPress={() => handleSendEmail(order._id)}
                           style={{ borderRadius: Radius.full, height: 40 }}
                         />
                       </View>
+
+                      {order.status === "pending_sync" && (
+                        <Text variant="caption" color="warningText" style={{ marginTop: Spacing.xs, textAlign: "center" }}>
+                          ⚠️ Email receipts are disabled for orders pending synchronization.
+                        </Text>
+                      )}
                     </View>
                   )}
                 </Card>

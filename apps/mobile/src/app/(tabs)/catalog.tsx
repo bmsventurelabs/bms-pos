@@ -3,6 +3,11 @@ import { StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator,
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Search, Plus, Filter, Tag, X, Percent, DollarSign, Sparkles, Save, Trash2, Clock, Layers } from "lucide-react-native";
 import { useQuery, useMutation } from "convex/react";
+import { useOfflineQuery } from "@/hooks/useOfflineQuery";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
+import { useConnection } from "@/context/ConnectionContext";
+import { useSync } from "@/context/SyncContext";
+import { setCachedData } from "@/lib/storage";
 
 // UI System Components & Theme
 import { View } from "@/components/ui/View";
@@ -40,15 +45,68 @@ export default function CatalogScreen() {
   // Active tenant organization context
   const { activeOrgId } = useOrganization();
 
-  // Queries & Mutations
-  const productsList = useQuery(
-    api.products.list,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
-  ) as Product[] | undefined;
+  // Offline context hooks
+  const { isOnline } = useConnection();
+  const { addOfflineOpToQueue } = useSync();
 
-  const createProduct = useMutation(api.products.create);
-  const updateProduct = useMutation(api.products.update);
-  const removeProduct = useMutation(api.products.remove);
+  // Queries & Mutations with offline AsyncStorage cache fallback
+  const { data: productsList, isOfflineData: isProductsOffline } = useOfflineQuery<Product[]>(
+    api.products.list,
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:products:${activeOrgId}`
+  );
+
+  const { mutate: createProduct } = useOfflineMutation(api.products.create, {
+    offlineOp: { type: "product_create", mutationName: "api.products.create" },
+    onOfflineQueue: async (args) => {
+      const currentProducts = productsList || [];
+      const localProduct = {
+        _id: args.tempId || `offline_product_${Date.now()}`,
+        organisationId: activeOrgId as string,
+        name: args.name,
+        description: args.description,
+        price: args.price,
+        cost: args.cost,
+        qtyAvailable: args.qtyAvailable,
+        type: args.type,
+        addons: args.addons,
+        _creationTime: Date.now(),
+      } as unknown as Product;
+      await setCachedData(`cache:products:${activeOrgId}`, [...currentProducts, localProduct]);
+    }
+  });
+
+  const { mutate: updateProduct } = useOfflineMutation(api.products.update, {
+    offlineOp: { type: "product_update", mutationName: "api.products.update" },
+    onOfflineQueue: async (args) => {
+      const currentProducts = productsList || [];
+      const updatedProducts = currentProducts.map(p => {
+        if (p._id === args.productId) {
+          return {
+            ...p,
+            name: args.name,
+            description: args.description,
+            price: args.price,
+            cost: args.cost,
+            qtyAvailable: args.qtyAvailable,
+            type: args.type,
+            addons: args.addons,
+          };
+        }
+        return p;
+      }) as unknown as Product[];
+      await setCachedData(`cache:products:${activeOrgId}`, updatedProducts);
+    }
+  });
+
+  const { mutate: removeProduct } = useOfflineMutation(api.products.remove, {
+    offlineOp: { type: "product_delete", mutationName: "api.products.remove" },
+    onOfflineQueue: async (args) => {
+      const currentProducts = productsList || [];
+      const updatedProducts = currentProducts.filter(p => p._id !== args.productId);
+      await setCachedData(`cache:products:${activeOrgId}`, updatedProducts);
+    }
+  });
 
   // Tab State
   const [activeTab, setActiveTab] = useState<"products" | "services">("products");
@@ -154,9 +212,47 @@ export default function CatalogScreen() {
     setIsSubmitting(true);
 
     try {
+      const payload = {
+        organisationId: activeOrgId as any,
+        name: name.trim(),
+        description: description.trim() || undefined,
+        price: priceNum,
+        cost: costNum,
+        qtyAvailable: activeTab === "products" ? (qtyNum ?? 0) : undefined,
+        type: (activeTab === "products" ? "product" : "service") as "product" | "service",
+        addons: addonsArray,
+      };
+
       if (editingItem) {
         // Edit flow
-        await updateProduct({
+        if (!isOnline) {
+          const editPayload = { ...payload, productId: editingItem._id as any };
+          await addOfflineOpToQueue("product_update", "api.products.update", editPayload);
+          
+          const currentProducts = productsList || [];
+          const updatedProducts = currentProducts.map(p => {
+            if (p._id === editingItem._id) {
+              return {
+                ...p,
+                name: name.trim(),
+                description: description.trim() || undefined,
+                price: priceNum,
+                cost: costNum,
+                qtyAvailable: activeTab === "products" ? (qtyNum ?? 0) : undefined,
+                type: activeTab === "products" ? "product" : "service",
+                addons: addonsArray,
+              };
+            }
+            return p;
+          });
+          await setCachedData(`cache:products:${activeOrgId}`, updatedProducts);
+          showToast(`${name} updated locally (operating offline) 📦`, "success");
+          setModalOpen(false);
+          resetForm();
+          return;
+        }
+
+        const res = await updateProduct({
           organisationId: activeOrgId as any,
           productId: editingItem._id as any,
           name: name.trim(),
@@ -167,20 +263,41 @@ export default function CatalogScreen() {
           type: activeTab === "products" ? "product" : "service",
           addons: addonsArray,
         });
-        showToast(`${name} updated successfully`, "success");
+        if (res !== "queued_offline") {
+          showToast(`${name} updated successfully`, "success");
+        }
       } else {
         // Create flow
-        await createProduct({
-          organisationId: activeOrgId as any,
-          name: name.trim(),
-          description: description.trim() || undefined,
-          price: priceNum,
-          cost: costNum,
-          qtyAvailable: activeTab === "products" ? (qtyNum ?? 0) : undefined,
-          type: activeTab === "products" ? "product" : "service",
-          addons: addonsArray,
-        });
-        showToast(`${name} added to catalogue`, "success");
+        const tempId = `offline_product_${Date.now()}`;
+        const createPayload = { ...payload, tempId };
+
+        if (!isOnline) {
+          await addOfflineOpToQueue("product_create", "api.products.create", createPayload);
+          
+          const currentProducts = productsList || [];
+          const localProduct = {
+            _id: tempId,
+            organisationId: activeOrgId,
+            name: name.trim(),
+            description: description.trim() || undefined,
+            price: priceNum,
+            cost: costNum,
+            qtyAvailable: activeTab === "products" ? (qtyNum ?? 0) : undefined,
+            type: activeTab === "products" ? "product" : "service",
+            addons: addonsArray,
+            _creationTime: Date.now(),
+          };
+          await setCachedData(`cache:products:${activeOrgId}`, [...currentProducts, localProduct]);
+          showToast(`${name} added to catalogue locally (operating offline) 📦`, "success");
+          setModalOpen(false);
+          resetForm();
+          return;
+        }
+
+        const res = await createProduct(createPayload);
+        if (res !== "queued_offline") {
+          showToast(`${name} added to catalogue`, "success");
+        }
       }
       setModalOpen(false);
       resetForm();
@@ -196,11 +313,30 @@ export default function CatalogScreen() {
 
     setIsSubmitting(true);
     try {
-      await removeProduct({
+      if (!isOnline) {
+        const payload = {
+          organisationId: activeOrgId as any,
+          productId: editingItem._id as any,
+        };
+        await addOfflineOpToQueue("product_delete", "api.products.remove", payload);
+        
+        const currentProducts = productsList || [];
+        const updatedProducts = currentProducts.filter(p => p._id !== editingItem._id);
+        await setCachedData(`cache:products:${activeOrgId}`, updatedProducts);
+        
+        showToast(`${name} deleted from catalogue locally (operating offline) 📦`, "success");
+        setModalOpen(false);
+        resetForm();
+        return;
+      }
+
+      const res = await removeProduct({
         organisationId: activeOrgId as any,
         productId: editingItem._id as any,
       });
-      showToast(`${name} deleted from catalogue`, "success");
+      if (res !== "queued_offline") {
+        showToast(`${name} deleted from catalogue`, "success");
+      }
       setModalOpen(false);
       resetForm();
     } catch (err: any) {
@@ -230,7 +366,7 @@ export default function CatalogScreen() {
         border="bottom"
         style={{ height: 60, borderBottomColor: theme.border }}
       >
-        <Text variant="h3" weight="bold">Catalogue & Stock</Text>
+        <Text variant="h3" weight="bold">Catalogue & Stock{isProductsOffline ? " (Offline)" : ""}</Text>
         <Button 
           variant="soft" 
           size="sm" 

@@ -3,6 +3,7 @@ import { StyleSheet, ScrollView, TouchableOpacity, KeyboardAvoidingView, Platfor
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery, useMutation } from "convex/react";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { X, User, Mail, Save } from "lucide-react-native";
 
 // UI System Components
@@ -25,7 +26,7 @@ export default function ProfileModal() {
 
   // Queries & Mutations
   const user = useQuery(api.users.viewer);
-  const updateProfile = useMutation(api.users.updateProfile);
+  const { mutate: updateProfile } = useOfflineMutation(api.users.updateProfile);
 
   // Local Form State
   const [firstName, setFirstName] = useState("");

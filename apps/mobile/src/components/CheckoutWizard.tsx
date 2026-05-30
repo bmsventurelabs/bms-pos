@@ -14,6 +14,10 @@ import { useThemeColors } from "./ui/theme-provider";
 import { Spacing, Radius, Shadows } from "./ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
 import { api } from "../../../../convex/_generated/api";
+import { useOfflineQuery } from "@/hooks/useOfflineQuery";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
+import { useConnection } from "@/context/ConnectionContext";
+import { useSync } from "@/context/SyncContext";
 
 interface Product {
   _id: string;
@@ -62,16 +66,26 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
   const theme = useThemeColors();
   const { showToast } = useToast();
   const { activeOrgId, activeOrg } = useOrganization();
+  const { isOnline } = useConnection();
+  const { addOfflineOrderToQueue } = useSync();
 
-  // Queries & Mutations
-  const customers = useQuery(
+  // Queries & Mutations with offline AsyncStorage cache fallback
+  const { data: customers, isOfflineData: isCustomersOffline } = useOfflineQuery<Customer[]>(
     api.customers.list,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
-  ) as Customer[] | undefined;
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:customers:${activeOrgId}`
+  );
 
-  const createOrder = useMutation(api.orders.create);
-  const sendEmail = useMutation(api.orders.sendEmailReceipt);
-  const checkoutTable = useMutation(api.restaurant.checkoutTable);
+  const { mutate: createOrder } = useOfflineMutation(api.orders.create, {
+    onOfflineQueue: async (args) => {
+      const orderId = await addOfflineOrderToQueue(args);
+      setGeneratedOrderId(orderId);
+      showToast("Checkout completed! Order saved to local sync ledger.", "success");
+      setStep(3);
+    }
+  });
+  const { mutate: sendEmail } = useOfflineMutation(api.orders.sendEmailReceipt);
+  const { mutate: checkoutTable } = useOfflineMutation(api.restaurant.checkoutTable);
 
   // Wizard Step State
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -155,7 +169,42 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
     setIsSubmitting(true);
     try {
       let orderId = "";
+      const change = paymentMethod === "cash" ? Math.max(0, cashPaid - total) : 0;
       
+      const orderItems = cart.map(item => ({
+        productId: item.product._id as any,
+        name: item.product.name,
+        qty: item.qty,
+        price: item.pricePaid,
+        cost: item.product.cost,
+        selectedAddons: item.selectedAddons.length > 0 ? item.selectedAddons : undefined,
+      }));
+
+      const orderPayload = {
+        organisationId: activeOrgId as any,
+        customerId: selectedCustomer ? (selectedCustomer._id as any) : undefined,
+        items: orderItems,
+        subtotal: total,
+        discount: 0,
+        total: total,
+        paymentMethod: paymentMethod,
+        amountPaid: paymentMethod === "cash" ? cashPaid : total,
+        changeGiven: change,
+        status: "paid" as const,
+        localCreatedAt: Date.now(),
+      };
+
+      if (!isOnline) {
+        if (existingOrderId && tableId) {
+          throw new Error("Cannot checkout dining tables while offline");
+        }
+        orderId = await addOfflineOrderToQueue(orderPayload);
+        setGeneratedOrderId(orderId);
+        showToast("Checkout completed! Order saved to local sync ledger.", "success");
+        setStep(3);
+        return;
+      }
+
       if (existingOrderId && tableId) {
         // If checking out an existing open dining tab order, call checkoutTable instead
         orderId = await checkoutTable({
@@ -163,35 +212,15 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
           tableId: tableId as any,
           paymentMethod: paymentMethod,
           amountPaid: paymentMethod === "cash" ? cashPaid : total,
-          changeGiven: paymentMethod === "cash" ? Math.max(0, cashPaid - total) : 0,
+          changeGiven: change,
           customerId: selectedCustomer ? (selectedCustomer._id as any) : undefined,
         });
       } else {
-        // Map cart items into Convex order items schema
-        const orderItems = cart.map(item => ({
-          productId: item.product._id as any,
-          name: item.product.name,
-          qty: item.qty,
-          price: item.pricePaid,
-          cost: item.product.cost,
-          selectedAddons: item.selectedAddons.length > 0 ? item.selectedAddons : undefined,
-        }));
-
-        const change = paymentMethod === "cash" ? Math.max(0, cashPaid - total) : 0;
-
-        orderId = await createOrder({
-          organisationId: activeOrgId as any,
-          customerId: selectedCustomer ? (selectedCustomer._id as any) : undefined,
-          items: orderItems,
-          subtotal: total,
-          discount: 0,
-          total: total,
-          paymentMethod: paymentMethod,
-          amountPaid: paymentMethod === "cash" ? cashPaid : total,
-          changeGiven: change,
-          status: "paid",
-          localCreatedAt: Date.now(),
-        });
+        const res = await createOrder(orderPayload);
+        if (res === "queued_offline") {
+          return;
+        }
+        orderId = res;
       }
 
       setGeneratedOrderId(orderId);
@@ -313,7 +342,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
             <View flex style={{ paddingBottom: Spacing.md }}>
               <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md }}>
                 <View>
-                  <Text variant="h3" weight="bold">Step 1: Select Customer</Text>
+                  <Text variant="h3" weight="bold">Step 1: Select Customer{isCustomersOffline ? " (Offline)" : ""}</Text>
                   <Text variant="caption" color="textSecondary">
                     Link order to CRM loyalty account or proceed as anonymous
                   </Text>
@@ -700,7 +729,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                     placeholder="customer@domain.co.za"
                     value={emailInput}
                     onChangeText={setEmailInput}
-                    editable={!emailSent && !sendingEmail}
+                    editable={isOnline && !emailSent && !sendingEmail}
                     containerStyle={{ flex: 1 }}
                   />
                   <Button
@@ -708,13 +737,21 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                     variant="soft"
                     color={emailSent ? "success" : "primary"}
                     loading={sendingEmail}
-                    disabled={emailSent || !emailInput.trim()}
+                    disabled={!isOnline || emailSent || !emailInput.trim()}
                     iconLeft={emailSent ? <Check size={16} color={theme.success} /> : <Mail size={16} color={theme.primary} />}
-                    label={emailSent ? "Sent" : "Email"}
+                    label={!isOnline ? "Offline" : emailSent ? "Sent" : "Email"}
                     onPress={handleSendEmail}
                     style={{ borderRadius: Radius.xl, height: 40 }}
                   />
                 </View>
+
+                {!isOnline && (
+                  <View padding="sm" bg="warningLight" rounded="lg" style={{ width: "100%" }}>
+                    <Text variant="caption" color="warningText" style={{ textAlign: "center" }}>
+                      ⚠️ Email receipts are disabled while operating offline. They will unlock once your sale synchronizes with the server.
+                    </Text>
+                  </View>
+                )}
 
                 <Button
                   size="md"

@@ -3,6 +3,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, ActivityIndicator, Image as
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { useConvexAuth, useQuery, useMutation } from "convex/react";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { useRouter, useLocalSearchParams } from "expo-router";
 import {
   ShieldCheck,
@@ -57,10 +58,10 @@ export default function AuthScreen() {
 
   // Queries & Mutations for profile verification
   const user = useQuery(api.users.viewer);
-  const updateName = useMutation(api.users.updateName);
-  const checkAndAcceptInvitations = useMutation(api.organisations.checkAndAcceptInvitations);
-  const createOrganisation = useMutation(api.organisations.create);
-  const generateUploadUrl = useMutation(api.organisations.generateUploadUrl);
+  const { mutate: updateName } = useOfflineMutation(api.users.updateName);
+  const { mutate: checkAndAcceptInvitations } = useOfflineMutation(api.organisations.checkAndAcceptInvitations);
+  const { mutate: createOrganisation } = useOfflineMutation(api.organisations.create);
+  const { mutate: generateUploadUrl } = useOfflineMutation(api.organisations.generateUploadUrl);
 
   // Global organisation context
   const { memberships, isLoading: isOrgLoading, setActiveOrgId } = useOrganization();

@@ -3,6 +3,11 @@ import { StyleSheet, ScrollView, TouchableOpacity, Platform, ActivityIndicator, 
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery, useMutation } from "convex/react";
+import { useOfflineQuery } from "@/hooks/useOfflineQuery";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
+import { useConnection } from "@/context/ConnectionContext";
+import { useSync } from "@/context/SyncContext";
+import { setCachedData } from "@/lib/storage";
 import { X, UserPlus, User, Search, Phone, Mail, Coins, Ticket, Sparkles, CreditCard, Save, Plus, ArrowUpRight } from "lucide-react-native";
 
 // UI System Components & Theme
@@ -40,19 +45,95 @@ export default function CustomersScreen() {
   const { isDark } = useTheme();
   const { showToast } = useToast();
   
+  // Offline and Sync hooks
+  const { isOnline } = useConnection();
+  const { addOfflineOpToQueue } = useSync();
+  
   // Active tenant organization context
   const { activeOrgId } = useOrganization();
 
-  // Queries & Mutations
-  const customerList = useQuery(
+  // Queries & Mutations with offline AsyncStorage cache fallback
+  const { data: customerList, isOfflineData: isCustomersOffline } = useOfflineQuery<Customer[]>(
     api.customers.list,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
-  ) as Customer[] | undefined;
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:customers:${activeOrgId}`
+  );
 
-  const createCustomer = useMutation(api.customers.create);
-  const updateCreditLimit = useMutation(api.customers.updateCreditLimit);
-  const recordPayment = useMutation(api.customers.recordPayment);
-  const adjustDebt = useMutation(api.customers.adjustDebt);
+  const { mutate: createCustomer } = useOfflineMutation(api.customers.create, {
+    offlineOp: { type: "customer_create", mutationName: "api.customers.create" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customerList || [];
+      const localCustomer = {
+        _id: args.tempCustomerId || `offline_cust_${Date.now()}`,
+        _creationTime: Date.now(),
+        organisationId: activeOrgId as string,
+        name: args.name,
+        phone: args.phone,
+        email: args.email,
+        loyaltyPoints: 0,
+        loyaltyStamps: 0,
+        cashbackBalance: 0,
+        creditLimit: 0,
+        creditBalance: 0,
+      } as unknown as Customer;
+      await setCachedData(`cache:customers:${activeOrgId}`, [...currentCustomers, localCustomer]);
+    }
+  });
+
+  const { mutate: updateCreditLimit } = useOfflineMutation(api.customers.updateCreditLimit, {
+    offlineOp: { type: "customer_credit_limit", mutationName: "api.customers.updateCreditLimit" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customerList || [];
+      const updatedCustomers = currentCustomers.map(c => {
+        if (c._id === args.customerId) {
+          return { ...c, creditLimit: args.creditLimit };
+        }
+        return c;
+      }) as unknown as Customer[];
+      await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+      setSelectedCustomer(prev => prev ? { ...prev, creditLimit: args.creditLimit } : null);
+    }
+  });
+
+  const { mutate: recordPayment } = useOfflineMutation(api.customers.recordPayment, {
+    offlineOp: { type: "customer_repay", mutationName: "api.customers.recordPayment" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customerList || [];
+      const targetCustomer = currentCustomers.find(c => c._id === args.customerId);
+      if (targetCustomer) {
+        const currentDebt = targetCustomer.creditBalance || 0;
+        const newDebt = Math.max(0, currentDebt - args.amount);
+        const updatedCustomers = currentCustomers.map(c => {
+          if (c._id === args.customerId) {
+            return { ...c, creditBalance: newDebt };
+          }
+          return c;
+        }) as unknown as Customer[];
+        await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+        setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+      }
+    }
+  });
+
+  const { mutate: adjustDebt } = useOfflineMutation(api.customers.adjustDebt, {
+    offlineOp: { type: "customer_charge", mutationName: "api.customers.adjustDebt" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customerList || [];
+      const targetCustomer = currentCustomers.find(c => c._id === args.customerId);
+      if (targetCustomer) {
+        const currentDebt = targetCustomer.creditBalance || 0;
+        const newDebt = currentDebt + args.amount;
+        const updatedCustomers = currentCustomers.map(c => {
+          if (c._id === args.customerId) {
+            return { ...c, creditBalance: newDebt };
+          }
+          return c;
+        }) as unknown as Customer[];
+        await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+        setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+      }
+    }
+  });
 
   // Sub-modal overlay states
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -124,14 +205,48 @@ export default function CustomersScreen() {
     setIsSubmitting(true);
 
     try {
-      await createCustomer({
+      const tempCustomerId = `offline_cust_${Date.now()}`;
+      const payload = {
         organisationId: activeOrgId as any,
         name: name.trim(),
         phone: phoneClean !== "+27" ? phoneClean : undefined,
         email: email.trim() || undefined,
-      });
-      
-      showToast(`Customer ${name} registered successfully`, "success");
+        tempCustomerId,
+      };
+
+      if (!isOnline) {
+        // Enqueue offline action
+        await addOfflineOpToQueue("customer_create", "api.customers.create", payload);
+
+        // Optimistic local cache update
+        const currentCustomers = customerList || [];
+        const localCustomer = {
+          _id: tempCustomerId,
+          _creationTime: Date.now(),
+          organisationId: activeOrgId,
+          name: name.trim(),
+          phone: phoneClean !== "+27" ? phoneClean : undefined,
+          email: email.trim() || undefined,
+          loyaltyPoints: 0,
+          loyaltyStamps: 0,
+          cashbackBalance: 0,
+          creditLimit: 0,
+          creditBalance: 0,
+        };
+
+        const { setCachedData } = require("@/lib/storage");
+        await setCachedData(`cache:customers:${activeOrgId}`, [...currentCustomers, localCustomer]);
+
+        showToast(`Customer ${name} registered locally (operating offline) 👥`, "success");
+        setAddModalOpen(false);
+        resetAddForm();
+        return;
+      }
+
+      const res = await createCustomer(payload);
+      if (res !== "queued_offline") {
+        showToast(`Customer ${name} registered successfully`, "success");
+      }
       setAddModalOpen(false);
       resetAddForm();
     } catch (err: any) {
@@ -153,15 +268,38 @@ export default function CustomersScreen() {
 
     setIsTransacting(true);
     try {
-      await updateCreditLimit({
+      const payload = {
         organisationId: activeOrgId as any,
         customerId: selectedCustomer._id as any,
         creditLimit: limitNum,
-      });
-      showToast(`Credit limit updated to R${limitNum.toFixed(2)}`, "success");
-      
-      // Update local selected states
-      setSelectedCustomer(prev => prev ? { ...prev, creditLimit: limitNum } : null);
+      };
+
+      if (!isOnline) {
+        // Enqueue offline action
+        await addOfflineOpToQueue("customer_credit_limit", "api.customers.updateCreditLimit", payload);
+
+        // Optimistic local cache update
+        const currentCustomers = customerList || [];
+        const updatedCustomers = currentCustomers.map(c => {
+          if (c._id === selectedCustomer._id) {
+            return { ...c, creditLimit: limitNum };
+          }
+          return c;
+        });
+
+        const { setCachedData } = require("@/lib/storage");
+        await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+
+        setSelectedCustomer(prev => prev ? { ...prev, creditLimit: limitNum } : null);
+        showToast(`Credit limit updated locally to R${limitNum.toFixed(2)} 💳`, "success");
+        return;
+      }
+
+      const res = await updateCreditLimit(payload);
+      if (res !== "queued_offline") {
+        showToast(`Credit limit updated to R${limitNum.toFixed(2)}`, "success");
+        setSelectedCustomer(prev => prev ? { ...prev, creditLimit: limitNum } : null);
+      }
     } catch (err: any) {
       showToast(err.message || "Failed to update credit settings", "error");
     } finally {
@@ -181,17 +319,43 @@ export default function CustomersScreen() {
 
     setIsTransacting(true);
     try {
-      await recordPayment({
+      const payload = {
         organisationId: activeOrgId as any,
         customerId: selectedCustomer._id as any,
         amount: payNum,
-      });
-      showToast(`Payment of R${payNum.toFixed(2)} recorded successfully`, "success");
-      setPaymentAmount("");
+      };
 
-      // Update local selected state
       const currentDebt = selectedCustomer.creditBalance || 0;
-      setSelectedCustomer(prev => prev ? { ...prev, creditBalance: Math.max(0, currentDebt - payNum) } : null);
+      const newDebt = Math.max(0, currentDebt - payNum);
+
+      if (!isOnline) {
+        // Enqueue offline action
+        await addOfflineOpToQueue("customer_repay", "api.customers.recordPayment", payload);
+
+        // Optimistic local cache update
+        const currentCustomers = customerList || [];
+        const updatedCustomers = currentCustomers.map(c => {
+          if (c._id === selectedCustomer._id) {
+            return { ...c, creditBalance: newDebt };
+          }
+          return c;
+        });
+
+        const { setCachedData } = require("@/lib/storage");
+        await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+
+        setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+        showToast(`Payment of R${payNum.toFixed(2)} recorded locally 💵`, "success");
+        setPaymentAmount("");
+        return;
+      }
+
+      const res = await recordPayment(payload);
+      if (res !== "queued_offline") {
+        showToast(`Payment of R${payNum.toFixed(2)} recorded successfully`, "success");
+        setPaymentAmount("");
+        setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+      }
     } catch (err: any) {
       showToast(err.message || "Failed to record payment", "error");
     } finally {
@@ -209,19 +373,51 @@ export default function CustomersScreen() {
       return;
     }
 
+    const currentDebt = selectedCustomer.creditBalance || 0;
+    const newDebt = currentDebt + purchaseNum;
+    const limit = selectedCustomer.creditLimit || 0;
+
+    if (newDebt > limit) {
+      showToast(`Transaction denied: Credit limit of R${limit.toFixed(2)} exceeded`, "error");
+      return;
+    }
+
     setIsTransacting(true);
     try {
-      await adjustDebt({
+      const payload = {
         organisationId: activeOrgId as any,
         customerId: selectedCustomer._id as any,
         amount: purchaseNum,
-      });
-      showToast(`R${purchaseNum.toFixed(2)} credit purchase recorded!`, "success");
-      setPurchaseAmount("");
+      };
 
-      // Update local selected state
-      const currentDebt = selectedCustomer.creditBalance || 0;
-      setSelectedCustomer(prev => prev ? { ...prev, creditBalance: currentDebt + purchaseNum } : null);
+      if (!isOnline) {
+        // Enqueue offline action
+        await addOfflineOpToQueue("customer_charge", "api.customers.adjustDebt", payload);
+
+        // Optimistic local cache update
+        const currentCustomers = customerList || [];
+        const updatedCustomers = currentCustomers.map(c => {
+          if (c._id === selectedCustomer._id) {
+            return { ...c, creditBalance: newDebt };
+          }
+          return c;
+        });
+
+        const { setCachedData } = require("@/lib/storage");
+        await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+
+        setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+        showToast(`R${purchaseNum.toFixed(2)} credit purchase recorded locally 🛍️`, "success");
+        setPurchaseAmount("");
+        return;
+      }
+
+      const res = await adjustDebt(payload);
+      if (res !== "queued_offline") {
+        showToast(`R${purchaseNum.toFixed(2)} credit purchase recorded!`, "success");
+        setPurchaseAmount("");
+        setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+      }
     } catch (err: any) {
       showToast(err.message || "Transaction denied: Credit limit exceeded", "error");
     } finally {
@@ -259,7 +455,22 @@ export default function CustomersScreen() {
         style={{ height: 60, borderBottomColor: theme.border }}
       >
         <View>
-          <Text variant="h3" weight="bold">Customers</Text>
+          <View row align="center" gap="sm">
+            <Text variant="h3" weight="bold">Customers</Text>
+            {!isOnline && (
+              <View 
+                bg="warningLight" 
+                paddingX="sm" 
+                paddingY="xs" 
+                rounded="full" 
+                style={{ borderWidth: 1, borderColor: theme.warning }}
+              >
+                <Text variant="caption" weight="bold" color="warningText" style={{ fontSize: 9 }}>
+                  Offline Mode ⚠️
+                </Text>
+              </View>
+            )}
+          </View>
           <Text variant="caption" color="textSecondary">CRM & loyalty points</Text>
         </View>
       </View>

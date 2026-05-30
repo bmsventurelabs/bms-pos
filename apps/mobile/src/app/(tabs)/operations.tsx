@@ -22,6 +22,11 @@ import { BottomSheet } from "@/components/ui/BottomSheet";
 import { Avatar } from "@/components/ui/Avatar";
 import { Input } from "@/components/ui/Input";
 import { CheckoutWizard } from "@/components/CheckoutWizard";
+import { useOfflineQuery } from "@/hooks/useOfflineQuery";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
+import { useConnection } from "@/context/ConnectionContext";
+import { useSync } from "@/context/SyncContext";
+import { setCachedData } from "@/lib/storage";
 
 export default function OperationsScreen() {
   const insets = useSafeAreaInsets();
@@ -30,67 +35,292 @@ export default function OperationsScreen() {
   const { showToast } = useToast();
   const { activeOrg, activeOrgId } = useOrganization();
 
+  // Offline context hooks
+  const { isOnline } = useConnection();
+  const { addOfflineOpToQueue } = useSync();
+
   const businessType = activeOrg?.businessType || "car wash"; // Fallback to car wash for testing
 
-  // --- Convex Hooks for Car Wash Board ---
-  const queueItems = useQuery(
+  // --- SQLite Cache-First queries using useOfflineQuery ---
+  const { data: queueItems } = useOfflineQuery<any[]>(
     api.carWash.listQueue,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:carwash_queue:${activeOrgId}`
   );
   
-  const bays = useQuery(
+  const { data: bays } = useOfflineQuery<any[]>(
     api.carWash.listBays,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:carwash_bays:${activeOrgId}`
   );
 
-  const members = useQuery(
+  const { data: members } = useOfflineQuery<any[]>(
     api.organisations.listMembers,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:members:${activeOrgId}`
   );
 
-  const productsList = useQuery(
+  const { data: productsList } = useOfflineQuery<any[]>(
     api.products.list,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:products:${activeOrgId}`
   );
 
-  const customers = useQuery(
+  const { data: customers } = useOfflineQuery<any[]>(
     api.customers.list,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:customers:${activeOrgId}`
   );
 
   // --- Convex Hooks for Salon Scheduler ---
-  const salonBookings = useQuery(
+  const { data: salonBookings } = useOfflineQuery<any[]>(
     api.salon.listBookings,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:salon_bookings:${activeOrgId}`
   );
 
   // Mutations
-  const addQueueItem = useMutation(api.carWash.addQueueItem);
-  const assignWasherAndBay = useMutation(api.carWash.assignWasherAndBay);
-  const updateStatus = useMutation(api.carWash.updateStatus);
-  const seedBays = useMutation(api.carWash.seedBays);
+  const { mutate: addQueueItem } = useOfflineMutation(api.carWash.addQueueItem, {
+    offlineOp: { type: "car_wash_add", mutationName: "api.carWash.addQueueItem" },
+    onOfflineQueue: async (args) => {
+      const currentQueue = queueItems || [];
+      const localItem = {
+        _id: `offline_vehicle_${Date.now()}`,
+        organisationId: activeOrgId,
+        vehiclePlate: args.vehiclePlate.trim().toUpperCase(),
+        vehicleModel: args.vehicleModel.trim(),
+        productId: args.productId,
+        customerId: args.customerId || undefined,
+        status: "queue",
+        productName: productsList?.find((p: any) => p._id === args.productId)?.name || "Wash Service",
+        productPrice: productsList?.find((p: any) => p._id === args.productId)?.price || 0,
+        customerName: customers?.find((c: any) => c._id === args.customerId)?.name || undefined,
+        washerName: "Unassigned",
+        bayName: "Unassigned",
+        localCreatedAt: Date.now()
+      };
+      await setCachedData(`cache:carwash_queue:${activeOrgId}`, [...currentQueue, localItem]);
+    }
+  });
 
-  const createSalonBooking = useMutation(api.salon.createBooking);
-  const updateSalonBookingStatus = useMutation(api.salon.updateBookingStatus);
-  const assignSalonStylist = useMutation(api.salon.assignStylist);
+  const { mutate: assignWasherAndBay } = useOfflineMutation(api.carWash.assignWasherAndBay, {
+    offlineOp: { type: "car_wash_assign", mutationName: "api.carWash.assignWasherAndBay" },
+    onOfflineQueue: async (args) => {
+      const currentQueue = queueItems || [];
+      const washerUser = members?.find((m: any) => m.userId === args.washerId);
+      const bayItem = bays?.find((b: any) => b._id === args.bayId);
+      
+      const updatedQueue = currentQueue.map((item: any) => {
+        if (item._id === args.queueItemId) {
+          return {
+            ...item,
+            status: "progress",
+            washerId: args.washerId,
+            bayId: args.bayId,
+            washerName: washerUser ? (washerUser.name || `${washerUser.firstName || ""} ${washerUser.lastName || ""}`.trim()) : "Washer",
+            bayName: bayItem?.name || "Bay",
+          };
+        }
+        return item;
+      });
+      await setCachedData(`cache:carwash_queue:${activeOrgId}`, updatedQueue);
+
+      const currentBays = bays || [];
+      const updatedBays = currentBays.map((b: any) => {
+        if (b._id === args.bayId) {
+          return { ...b, status: "occupied" };
+        }
+        return b;
+      });
+      await setCachedData(`cache:carwash_bays:${activeOrgId}`, updatedBays);
+    }
+  });
+
+  const { mutate: updateStatus } = useOfflineMutation(api.carWash.updateStatus, {
+    offlineOp: { type: "car_wash_status", mutationName: "api.carWash.updateStatus" },
+    onOfflineQueue: async (args) => {
+      const currentQueue = queueItems || [];
+      const targetItem = currentQueue.find((item: any) => item._id === args.queueItemId);
+      const updatedQueue = currentQueue.map((item: any) => {
+        if (item._id === args.queueItemId) {
+          return {
+            ...item,
+            status: args.status,
+          };
+        }
+        return item;
+      });
+      await setCachedData(`cache:carwash_queue:${activeOrgId}`, updatedQueue);
+
+      if (targetItem) {
+        if (targetItem.status === "progress" && args.status !== "progress" && targetItem.bayId) {
+          const currentBays = bays || [];
+          const updatedBays = currentBays.map((b: any) => {
+            if (b._id === targetItem.bayId) {
+              return { ...b, status: "free" };
+            }
+            return b;
+          });
+          await setCachedData(`cache:carwash_bays:${activeOrgId}`, updatedBays);
+        }
+
+        if (args.status === "progress" && targetItem.bayId) {
+          const currentBays = bays || [];
+          const updatedBays = currentBays.map((b: any) => {
+            if (b._id === targetItem.bayId) {
+              return { ...b, status: "occupied" };
+            }
+            return b;
+          });
+          await setCachedData(`cache:carwash_bays:${activeOrgId}`, updatedBays);
+        }
+      }
+    }
+  });
+
+  const { mutate: seedBays } = useOfflineMutation(api.carWash.seedBays);
+
+  const { mutate: createSalonBooking } = useOfflineMutation(api.salon.createBooking, {
+    offlineOp: { type: "salon_booking", mutationName: "api.salon.createBooking" },
+    onOfflineQueue: async (args) => {
+      const currentBookings = salonBookings || [];
+      const stylistUser = members?.find((m: any) => m.userId === args.stylistId);
+      
+      const localBooking = {
+        _id: `offline_booking_${Date.now()}`,
+        organisationId: activeOrgId,
+        customerId: args.customerId,
+        productId: args.productId,
+        stylistId: args.stylistId || undefined,
+        bookingTime: args.bookingTime,
+        durationMinutes: args.durationMinutes,
+        status: "pending",
+        notes: args.notes || undefined,
+        customerName: customers?.find((c: any) => c._id === args.customerId)?.name || "Customer",
+        customerPhone: customers?.find((c: any) => c._id === args.customerId)?.phone || "",
+        productName: productsList?.find((p: any) => p._id === args.productId)?.name || "Service",
+        productPrice: productsList?.find((p: any) => p._id === args.productId)?.price || 0,
+        stylistName: stylistUser ? (stylistUser.name || `${stylistUser.firstName || ""} ${stylistUser.lastName || ""}`.trim()) : "Unassigned",
+        localCreatedAt: Date.now()
+      };
+
+      await setCachedData(`cache:salon_bookings:${activeOrgId}`, [...currentBookings, localBooking]);
+    }
+  });
+
+  const { mutate: updateSalonBookingStatus } = useOfflineMutation(api.salon.updateBookingStatus, {
+    offlineOp: { type: "salon_status", mutationName: "api.salon.updateBookingStatus" },
+    onOfflineQueue: async (args) => {
+      const currentBookings = salonBookings || [];
+      const updatedBookings = currentBookings.map((b: any) => {
+        if (b._id === args.bookingId) {
+          return { ...b, status: args.status };
+        }
+        return b;
+      });
+      await setCachedData(`cache:salon_bookings:${activeOrgId}`, updatedBookings);
+    }
+  });
+
+  const { mutate: assignSalonStylist } = useOfflineMutation(api.salon.assignStylist, {
+    offlineOp: { type: "salon_assign", mutationName: "api.salon.assignStylist" },
+    onOfflineQueue: async (args) => {
+      const currentBookings = salonBookings || [];
+      const stylistUser = members?.find((m: any) => m.userId === args.stylistId);
+      const updatedBookings = currentBookings.map((b: any) => {
+        if (b._id === args.bookingId) {
+          return {
+            ...b,
+            stylistId: args.stylistId || undefined,
+            stylistName: stylistUser ? (stylistUser.name || `${stylistUser.firstName || ""} ${stylistUser.lastName || ""}`.trim()) : "Unassigned"
+          };
+        }
+        return b;
+      });
+      await setCachedData(`cache:salon_bookings:${activeOrgId}`, updatedBookings);
+    }
+  });
 
   // --- Convex Hooks for Restaurant ---
-  const restaurantTables = useQuery(
+  const { data: restaurantTables } = useOfflineQuery<any[]>(
     api.restaurant.listTables,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:restaurant_tables:${activeOrgId}`
   );
-  const seedTables = useMutation(api.restaurant.seedTables);
-  const startTab = useMutation(api.restaurant.startTab);
-  const addItemsToTab = useMutation(api.restaurant.addItemsToTab);
-  const updateTableStatus = useMutation(api.restaurant.updateTableStatus);
+  const { mutate: seedTables } = useOfflineMutation(api.restaurant.seedTables);
+  const { mutate: startTab } = useOfflineMutation(api.restaurant.startTab);
+  const { mutate: addItemsToTab } = useOfflineMutation(api.restaurant.addItemsToTab, {
+    offlineOp: { type: "restaurant_add_items", mutationName: "api.restaurant.addItemsToTab" },
+    onOfflineQueue: async (args) => {
+      const currentTables = restaurantTables || [];
+      const updatedTables = currentTables.map((t: any) => {
+        if (t._id === args.tableId) {
+          const existingItems = t.activeOrder?.items || [];
+          const nextItems = [...existingItems];
+          args.items.forEach((item: any) => {
+            const match = nextItems.find((x: any) => x.productId === item.productId);
+            if (match) {
+              match.qty += item.qty;
+            } else {
+              nextItems.push({
+                productId: item.productId,
+                name: item.name,
+                qty: item.qty,
+                price: item.price,
+                cost: item.cost,
+              });
+            }
+          });
+
+          const nextSubtotal = nextItems.reduce((sum, x) => sum + x.price * x.qty, 0);
+          return {
+            ...t,
+            status: "occupied",
+            activeOrder: {
+              ...t.activeOrder,
+              _id: t.activeOrder?._id || `offline_order_${Date.now()}`,
+              organisationId: activeOrgId,
+              tableId: t._id,
+              items: nextItems,
+              subtotal: nextSubtotal,
+              discount: t.activeOrder?.discount || 0,
+              total: nextSubtotal,
+              customerId: args.customerId || undefined,
+              customerName: customers?.find((c: any) => c._id === args.customerId)?.name || undefined,
+            }
+          };
+        }
+        return t;
+      });
+      await setCachedData(`cache:restaurant_tables:${activeOrgId}`, updatedTables);
+    }
+  });
+  const { mutate: updateTableStatus } = useOfflineMutation(api.restaurant.updateTableStatus, {
+    offlineOp: { type: "restaurant_table_status", mutationName: "api.restaurant.updateTableStatus" },
+    onOfflineQueue: async (args) => {
+      const currentTables = restaurantTables || [];
+      const updatedTables = currentTables.map((t: any) => {
+        if (t._id === args.tableId) {
+          return {
+            ...t,
+            status: args.status,
+            activeOrder: args.status === "free" ? undefined : t.activeOrder,
+          };
+        }
+        return t;
+      });
+      await setCachedData(`cache:restaurant_tables:${activeOrgId}`, updatedTables);
+    }
+  });
 
   // --- Convex Hooks for Retail Order Manager ---
-  const ordersList = useQuery(
+  const { data: ordersList } = useOfflineQuery<any[]>(
     api.orders.list,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:orders:${activeOrgId}`
   );
-  const createOnlineOrder = useMutation(api.orders.createOnlineOrder);
-  const updateFulfillmentStatus = useMutation(api.orders.updateFulfillmentStatus);
+  const { mutate: createOnlineOrder } = useOfflineMutation(api.orders.createOnlineOrder);
+  const { mutate: updateFulfillmentStatus } = useOfflineMutation(api.orders.updateFulfillmentStatus);
 
   // --- UI States for Car Wash Workflow ---
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -426,6 +656,16 @@ export default function OperationsScreen() {
     if (businessType === "car wash" && activeOrgId && bays && bays.length === 0) {
       const triggerSeed = async () => {
         try {
+          if (!isOnline) {
+            const defaultBays = [
+              { _id: `local_bay_1_${activeOrgId}`, organisationId: activeOrgId, name: "Bay 1", status: "free" },
+              { _id: `local_bay_2_${activeOrgId}`, organisationId: activeOrgId, name: "Bay 2", status: "free" },
+              { _id: `local_bay_3_${activeOrgId}`, organisationId: activeOrgId, name: "Bay 3", status: "free" },
+            ];
+            await setCachedData(`cache:carwash_bays:${activeOrgId}`, defaultBays);
+            showToast("Initialized standard wash bays locally (operating offline) 🏁", "success");
+            return;
+          }
           await seedBays({ organisationId: activeOrgId as any });
           showToast("Initialized standard wash bays", "success");
         } catch (err: any) {
@@ -434,13 +674,25 @@ export default function OperationsScreen() {
       };
       triggerSeed();
     }
-  }, [businessType, activeOrgId, bays]);
+  }, [businessType, activeOrgId, bays, isOnline]);
 
   // --- Auto-Seed Default Tables on Mount if Empty ---
   useEffect(() => {
     if (businessType === "restaurant" && activeOrgId && restaurantTables && restaurantTables.length === 0) {
       const triggerSeed = async () => {
         try {
+          if (!isOnline) {
+            const defaultTables = Array.from({ length: 8 }, (_, i) => ({
+              _id: `local_table_${i + 1}_${activeOrgId}`,
+              organisationId: activeOrgId,
+              name: `Table ${i + 1}`,
+              status: "free",
+              capacity: 4,
+            }));
+            await setCachedData(`cache:restaurant_tables:${activeOrgId}`, defaultTables);
+            showToast("Initialized standard dining tables locally (operating offline) 🍽️", "success");
+            return;
+          }
           await seedTables({ organisationId: activeOrgId as any });
           showToast("Initialized standard dining tables", "success");
         } catch (err: any) {
@@ -449,7 +701,7 @@ export default function OperationsScreen() {
       };
       triggerSeed();
     }
-  }, [businessType, activeOrgId, restaurantTables]);
+  }, [businessType, activeOrgId, restaurantTables, isOnline]);
 
   const handleRefresh = () => {
     showToast("Operations board is live & syncing in real-time!", "success");
@@ -541,13 +793,47 @@ export default function OperationsScreen() {
 
     setIsSubmitting(true);
     try {
-      await addQueueItem({
+      const payload = {
         organisationId: activeOrgId as any,
         vehiclePlate: vehiclePlate.trim(),
         vehicleModel: vehicleModel.trim(),
         productId: selectedProductId as any,
         customerId: selectedCustomerId as any || undefined,
-      });
+      };
+
+      if (!isOnline) {
+        // Enqueue offline action
+        await addOfflineOpToQueue("car_wash_add", "api.carWash.addQueueItem", payload);
+        
+        // Optimistic local cache update
+        const currentQueue = queueItems || [];
+        const localItem = {
+          _id: `offline_vehicle_${Date.now()}`,
+          organisationId: activeOrgId,
+          vehiclePlate: vehiclePlate.trim().toUpperCase(),
+          vehicleModel: vehicleModel.trim(),
+          productId: selectedProductId,
+          customerId: selectedCustomerId || undefined,
+          status: "queue",
+          productName: productsList?.find(p => p._id === selectedProductId)?.name || "Wash Service",
+          productPrice: productsList?.find(p => p._id === selectedProductId)?.price || 0,
+          customerName: customers?.find(c => c._id === selectedCustomerId)?.name || undefined,
+          washerName: "Unassigned",
+          bayName: "Unassigned",
+          localCreatedAt: Date.now()
+        };
+        await setCachedData(`cache:carwash_queue:${activeOrgId}`, [...currentQueue, localItem]);
+        
+        showToast("Vehicle added to queue locally (operating offline) 🚗", "success");
+        setIsAddModalOpen(false);
+        setVehiclePlate("");
+        setVehicleModel("");
+        setSelectedProductId(null);
+        setSelectedCustomerId(null);
+        return;
+      }
+
+      await addQueueItem(payload);
       showToast("Vehicle added to queue", "success");
       setIsAddModalOpen(false);
       setVehiclePlate("");
@@ -574,12 +860,57 @@ export default function OperationsScreen() {
 
     setIsSubmitting(true);
     try {
-      await assignWasherAndBay({
+      const payload = {
         organisationId: activeOrgId as any,
         queueItemId: selectedQueueItem._id as any,
         washerId: selectedWasherId as any,
         bayId: selectedBayId as any,
-      });
+      };
+
+      if (!isOnline) {
+        // Enqueue offline action
+        await addOfflineOpToQueue("car_wash_assign", "api.carWash.assignWasherAndBay", payload);
+
+        // Optimistic local cache update for queue items
+        const currentQueue = queueItems || [];
+        const washerUser = members?.find(m => m.userId === selectedWasherId);
+        const bayItem = bays?.find(b => b._id === selectedBayId);
+        
+        const updatedQueue = currentQueue.map(item => {
+          if (item._id === selectedQueueItem._id) {
+            return {
+              ...item,
+              status: "progress",
+              washerId: selectedWasherId,
+              bayId: selectedBayId,
+              washerName: washerUser ? (washerUser.name || `${washerUser.firstName || ""} ${washerUser.lastName || ""}`.trim()) : "Washer",
+              bayName: bayItem?.name || "Bay",
+            };
+          }
+          return item;
+        });
+
+        await setCachedData(`cache:carwash_queue:${activeOrgId}`, updatedQueue);
+
+        // Optimistic local cache update for bays
+        const currentBays = bays || [];
+        const updatedBays = currentBays.map(b => {
+          if (b._id === selectedBayId) {
+            return { ...b, status: "occupied" };
+          }
+          return b;
+        });
+        await setCachedData(`cache:carwash_bays:${activeOrgId}`, updatedBays);
+
+        showToast("Wash started locally (operating offline) ⚡", "success");
+        setIsAssignModalOpen(false);
+        setSelectedQueueItem(null);
+        setSelectedWasherId(null);
+        setSelectedBayId(null);
+        return;
+      }
+
+      await assignWasherAndBay(payload);
       showToast("Wash started in assigned bay", "success");
       setIsAssignModalOpen(false);
       setSelectedQueueItem(null);
@@ -597,11 +928,70 @@ export default function OperationsScreen() {
 
     setIsSubmitting(true);
     try {
-      await updateStatus({
+      const payload = {
         organisationId: activeOrgId as any,
         queueItemId: selectedQueueItem._id as any,
         status: newStatus,
-      });
+      };
+
+      if (!isOnline) {
+        // Enqueue offline action
+        await addOfflineOpToQueue("car_wash_status", "api.carWash.updateStatus", payload);
+
+        // Optimistic local cache update for queue items
+        const currentQueue = queueItems || [];
+        const updatedQueue = currentQueue.map(item => {
+          if (item._id === selectedQueueItem._id) {
+            return {
+              ...item,
+              status: newStatus,
+            };
+          }
+          return item;
+        });
+
+        await setCachedData(`cache:carwash_queue:${activeOrgId}`, updatedQueue);
+
+        // If transitioning away from progress, mark the associated bay as free
+        if (selectedQueueItem.status === "progress" && newStatus !== "progress" && selectedQueueItem.bayId) {
+          const currentBays = bays || [];
+          const updatedBays = currentBays.map(b => {
+            if (b._id === selectedQueueItem.bayId) {
+              return { ...b, status: "free" };
+            }
+            return b;
+          });
+          await setCachedData(`cache:carwash_bays:${activeOrgId}`, updatedBays);
+        }
+
+        // If transitioning back into progress, mark the associated bay as occupied
+        if (newStatus === "progress" && selectedQueueItem.bayId) {
+          const currentBays = bays || [];
+          const updatedBays = currentBays.map(b => {
+            if (b._id === selectedQueueItem.bayId) {
+              return { ...b, status: "occupied" };
+            }
+            return b;
+          });
+          await setCachedData(`cache:carwash_bays:${activeOrgId}`, updatedBays);
+        }
+
+        showToast(
+          newStatus === "completed" 
+            ? "Wash marked as completed locally 🏁" 
+            : newStatus === "collected"
+              ? "Vehicle marked as collected locally 👋"
+              : newStatus === "progress"
+                ? "Vehicle marked in progress locally ⚡"
+                : "Vehicle reverted to queue locally ⏳", 
+          "success"
+        );
+        setIsActionModalOpen(false);
+        setSelectedQueueItem(null);
+        return;
+      }
+
+      await updateStatus(payload);
       showToast(
         newStatus === "completed" 
           ? "Wash marked as completed" 
@@ -648,7 +1038,7 @@ export default function OperationsScreen() {
       const bookingTime = new Date(selectedDate);
       bookingTime.setHours(selectedHour, 0, 0, 0);
 
-      await createSalonBooking({
+      const payload = {
         organisationId: activeOrgId as any,
         customerId: bookingCustomerId as any,
         productId: bookingProductId as any,
@@ -656,8 +1046,46 @@ export default function OperationsScreen() {
         bookingTime: bookingTime.getTime(),
         durationMinutes: bookingDuration,
         notes: bookingNotes.trim() || undefined,
-      });
+      };
 
+      if (!isOnline) {
+        // Enqueue offline action
+        await addOfflineOpToQueue("salon_booking", "api.salon.createBooking", payload);
+
+        // Optimistic local cache update
+        const currentBookings = salonBookings || [];
+        const stylistUser = members?.find(m => m.userId === bookingStylistId);
+        
+        const localBooking = {
+          _id: `offline_booking_${Date.now()}`,
+          organisationId: activeOrgId,
+          customerId: bookingCustomerId,
+          productId: bookingProductId,
+          stylistId: bookingStylistId || undefined,
+          bookingTime: bookingTime.getTime(),
+          durationMinutes: bookingDuration,
+          status: "pending",
+          notes: bookingNotes.trim() || undefined,
+          customerName: customers?.find(c => c._id === bookingCustomerId)?.name || "Customer",
+          customerPhone: customers?.find(c => c._id === bookingCustomerId)?.phone || "",
+          productName: productsList?.find(p => p._id === bookingProductId)?.name || "Service",
+          productPrice: productsList?.find(p => p._id === bookingProductId)?.price || 0,
+          stylistName: stylistUser ? (stylistUser.name || `${stylistUser.firstName || ""} ${stylistUser.lastName || ""}`.trim()) : "Unassigned",
+          localCreatedAt: Date.now()
+        };
+
+        await setCachedData(`cache:salon_bookings:${activeOrgId}`, [...currentBookings, localBooking]);
+
+        showToast("Appointment booked locally (operating offline) 🗓️", "success");
+        setIsBookModalOpen(false);
+        setBookingCustomerId(null);
+        setBookingProductId(null);
+        setBookingStylistId(null);
+        setBookingNotes("");
+        return;
+      }
+
+      await createSalonBooking(payload);
       showToast("Appointment successfully booked!", "success");
       setIsBookModalOpen(false);
       setBookingCustomerId(null);
@@ -676,11 +1104,38 @@ export default function OperationsScreen() {
 
     setIsSubmitting(true);
     try {
-      await updateSalonBookingStatus({
+      const payload = {
         organisationId: activeOrgId as any,
         bookingId: selectedBooking._id as any,
         status: newStatus,
-      });
+      };
+
+      if (!isOnline) {
+        // Enqueue offline action
+        await addOfflineOpToQueue("salon_status", "api.salon.updateBookingStatus", payload);
+
+        // Optimistic local cache update
+        const currentBookings = salonBookings || [];
+        const updatedBookings = currentBookings.map(b => {
+          if (b._id === selectedBooking._id) {
+            return { ...b, status: newStatus };
+          }
+          return b;
+        });
+        await setCachedData(`cache:salon_bookings:${activeOrgId}`, updatedBookings);
+
+        showToast(
+          newStatus === "completed" 
+            ? "Styling appointment marked as completed locally 🏁" 
+            : "Appointment cancelled locally ❌", 
+          "success"
+        );
+        setIsBookingActionOpen(false);
+        setSelectedBooking(null);
+        return;
+      }
+
+      await updateSalonBookingStatus(payload);
 
       showToast(
         newStatus === "completed" 
@@ -702,11 +1157,38 @@ export default function OperationsScreen() {
 
     setIsSubmitting(true);
     try {
-      await assignSalonStylist({
+      const payload = {
         organisationId: activeOrgId as any,
         bookingId: selectedBooking._id as any,
         stylistId: stylistId as any || undefined,
-      });
+      };
+
+      if (!isOnline) {
+        // Enqueue offline action
+        await addOfflineOpToQueue("salon_assign", "api.salon.assignStylist", payload);
+
+        // Optimistic local cache update
+        const currentBookings = salonBookings || [];
+        const stylistUser = members?.find(m => m.userId === stylistId);
+        const updatedBookings = currentBookings.map(b => {
+          if (b._id === selectedBooking._id) {
+            return {
+              ...b,
+              stylistId: stylistId || undefined,
+              stylistName: stylistUser ? (stylistUser.name || `${stylistUser.firstName || ""} ${stylistUser.lastName || ""}`.trim()) : "Unassigned"
+            };
+          }
+          return b;
+        });
+        await setCachedData(`cache:salon_bookings:${activeOrgId}`, updatedBookings);
+
+        showToast("Stylist assigned locally (operating offline) 👥", "success");
+        setIsBookingActionOpen(false);
+        setSelectedBooking(null);
+        return;
+      }
+
+      await assignSalonStylist(payload);
 
       showToast("Stylist successfully re-assigned", "success");
       setIsBookingActionOpen(false);
@@ -1581,9 +2063,24 @@ export default function OperationsScreen() {
         border="bottom"
         style={{ height: 60, borderBottomColor: theme.border }}
       >
-        <Text variant="body" weight="bold">
-          {businessType === "retail" ? "Orders" : "Operations Board"}
-        </Text>
+        <View row align="center" gap="sm">
+          <Text variant="body" weight="bold">
+            {businessType === "retail" ? "Orders" : "Operations Board"}
+          </Text>
+          {!isOnline && (
+            <View 
+              bg="warningLight" 
+              paddingX="sm" 
+              paddingY="xs" 
+              rounded="full" 
+              style={{ borderWidth: 1, borderColor: theme.warning }}
+            >
+              <Text variant="caption" weight="bold" color="warningText" style={{ fontSize: 9 }}>
+                Offline Mode ⚠️
+              </Text>
+            </View>
+          )}
+        </View>
         <TouchableOpacity onPress={handleRefresh} style={{ padding: Spacing.xs }}>
           <RefreshCw size={18} color={theme.text} />
         </TouchableOpacity>
@@ -2564,13 +3061,29 @@ export default function OperationsScreen() {
                       size="lg"
                       label={selectedTable.status === "billing" ? "Set Occupied" : "Print Bill / Set Billing"}
                       onPress={async () => {
-                        const newStatus = selectedTable.status === "billing" ? "occupied" : "billing";
+                        const newStatus = (selectedTable.status === "billing" ? "occupied" : "billing") as "free" | "occupied" | "dirty" | "billing";
+                        const payload = {
+                          organisationId: activeOrgId as any,
+                          tableId: selectedTable._id as any,
+                          status: newStatus,
+                        };
                         try {
-                          await updateTableStatus({
-                            organisationId: activeOrgId as any,
-                            tableId: selectedTable._id as any,
-                            status: newStatus,
-                          });
+                          if (!isOnline) {
+                            await addOfflineOpToQueue("restaurant_table_status", "api.restaurant.updateTableStatus", payload);
+                            const currentTables = restaurantTables || [];
+                            const updatedTables = currentTables.map(t => {
+                              if (t._id === selectedTable._id) {
+                                return { ...t, status: newStatus };
+                              }
+                              return t;
+                            });
+                            await setCachedData(`cache:restaurant_tables:${activeOrgId}`, updatedTables);
+                            showToast(`Table status changed to ${newStatus.toUpperCase()} locally 🍽️`, "success");
+                            setIsTableDrawerOpen(false);
+                            setSelectedTable(null);
+                            return;
+                          }
+                          await updateTableStatus(payload);
                           showToast(`Table status changed to ${newStatus.toUpperCase()}`, "success");
                           setIsTableDrawerOpen(false);
                           setSelectedTable(null);
@@ -2798,13 +3311,67 @@ export default function OperationsScreen() {
                 }
 
                 setIsSubmitting(true);
+                const payload = {
+                  organisationId: activeOrgId as any,
+                  tableId: selectedTable._id as any,
+                  items: itemsToAdd,
+                  customerId: draftCustomerId as any || undefined,
+                };
                 try {
-                  await addItemsToTab({
-                    organisationId: activeOrgId as any,
-                    tableId: selectedTable._id as any,
-                    items: itemsToAdd,
-                    customerId: draftCustomerId as any || undefined,
-                  });
+                  if (!isOnline) {
+                    await addOfflineOpToQueue("restaurant_add_items", "api.restaurant.addItemsToTab", payload);
+                    
+                    const currentTables = restaurantTables || [];
+                    const updatedTables = currentTables.map(t => {
+                      if (t._id === selectedTable._id) {
+                        const existingItems = t.activeOrder?.items || [];
+                        const nextItems = [...existingItems];
+                        itemsToAdd.forEach(item => {
+                          const match = nextItems.find(x => x.productId === item.productId);
+                          if (match) {
+                            match.qty += item.qty;
+                          } else {
+                            nextItems.push({
+                              productId: item.productId,
+                              name: item.name,
+                              qty: item.qty,
+                              price: item.price,
+                              cost: item.cost,
+                            });
+                          }
+                        });
+
+                        const nextSubtotal = nextItems.reduce((sum, x) => sum + x.price * x.qty, 0);
+                        return {
+                          ...t,
+                          status: "occupied",
+                          activeOrder: {
+                            _id: t.activeOrder?._id || `offline_order_${Date.now()}`,
+                            organisationId: activeOrgId,
+                            tableId: t._id,
+                            items: nextItems,
+                            subtotal: nextSubtotal,
+                            discount: t.activeOrder?.discount || 0,
+                            total: nextSubtotal,
+                            customerId: draftCustomerId || undefined,
+                            customerName: customers?.find(c => c._id === draftCustomerId)?.name || undefined,
+                          }
+                        };
+                      }
+                      return t;
+                    });
+                    await setCachedData(`cache:restaurant_tables:${activeOrgId}`, updatedTables);
+                    
+                    showToast("Dining tab updated locally (operating offline) 🍽️", "success");
+                    setIsAddItemsOpen(false);
+                    setIsTableDrawerOpen(false);
+                    setDraftOrderItems({});
+                    setDraftCustomerId(null);
+                    setSelectedTable(null);
+                    return;
+                  }
+
+                  await addItemsToTab(payload);
                   showToast("Dining tab updated! Items sent to kitchen.", "success");
                   setIsAddItemsOpen(false);
                   setIsTableDrawerOpen(false);
@@ -2870,12 +3437,29 @@ export default function OperationsScreen() {
                 loading={isSubmitting}
                 onPress={async () => {
                   setIsSubmitting(true);
+                  const payload = {
+                    organisationId: activeOrgId as any,
+                    tableId: selectedTable._id as any,
+                    status: "free" as const,
+                  };
                   try {
-                    await updateTableStatus({
-                      organisationId: activeOrgId as any,
-                      tableId: selectedTable._id as any,
-                      status: "free",
-                    });
+                    if (!isOnline) {
+                      await addOfflineOpToQueue("restaurant_table_status", "api.restaurant.updateTableStatus", payload);
+                      const currentTables = restaurantTables || [];
+                      const updatedTables = currentTables.map(t => {
+                        if (t._id === selectedTable._id) {
+                          return { ...t, status: "free", activeOrder: null };
+                        }
+                        return t;
+                      });
+                      await setCachedData(`cache:restaurant_tables:${activeOrgId}`, updatedTables);
+                      showToast("Table status manually set to Vacant locally 🍽️", "success");
+                      setIsStatusSheetOpen(false);
+                      setIsTableDrawerOpen(false);
+                      setSelectedTable(null);
+                      return;
+                    }
+                    await updateTableStatus(payload);
                     showToast("Table status manually set to Vacant", "success");
                     setIsStatusSheetOpen(false);
                     setIsTableDrawerOpen(false);
@@ -2897,12 +3481,29 @@ export default function OperationsScreen() {
                 loading={isSubmitting}
                 onPress={async () => {
                   setIsSubmitting(true);
+                  const payload = {
+                    organisationId: activeOrgId as any,
+                    tableId: selectedTable._id as any,
+                    status: "dirty" as const,
+                  };
                   try {
-                    await updateTableStatus({
-                      organisationId: activeOrgId as any,
-                      tableId: selectedTable._id as any,
-                      status: "dirty",
-                    });
+                    if (!isOnline) {
+                      await addOfflineOpToQueue("restaurant_table_status", "api.restaurant.updateTableStatus", payload);
+                      const currentTables = restaurantTables || [];
+                      const updatedTables = currentTables.map(t => {
+                        if (t._id === selectedTable._id) {
+                          return { ...t, status: "dirty", activeOrder: null };
+                        }
+                        return t;
+                      });
+                      await setCachedData(`cache:restaurant_tables:${activeOrgId}`, updatedTables);
+                      showToast("Table status manually set to Dirty locally 🍽️", "success");
+                      setIsStatusSheetOpen(false);
+                      setIsTableDrawerOpen(false);
+                      setSelectedTable(null);
+                      return;
+                    }
+                    await updateTableStatus(payload);
                     showToast("Table status manually set to Dirty", "success");
                     setIsStatusSheetOpen(false);
                     setIsTableDrawerOpen(false);

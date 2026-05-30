@@ -67,6 +67,7 @@ export const create = mutation({
     name: v.string(),
     phone: v.optional(v.string()),
     email: v.optional(v.string()),
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -89,7 +90,8 @@ export const create = mutation({
         .unique();
 
       if (existing) {
-        throw new Error("A customer with this phone number already exists in this organisation");
+        // Resolve creational conflict by returning existing customer ID rather than throwing
+        return existing._id;
       }
     }
 
@@ -103,6 +105,7 @@ export const create = mutation({
       cashbackBalance: 0,
       creditLimit: 0,
       creditBalance: 0,
+      lastModified: args.localCreatedAt || Date.now(),
     });
 
     return customerId;
@@ -118,6 +121,7 @@ export const updateCreditLimit = mutation({
     organisationId: v.id("organisations"),
     customerId: v.id("customers"),
     creditLimit: v.number(),
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -137,8 +141,15 @@ export const updateCreditLimit = mutation({
       throw new Error("Credit limit cannot be negative");
     }
 
+    // LWW check: if server has a newer modification, skip our older offline update
+    if (args.localCreatedAt && customer.lastModified && customer.lastModified > args.localCreatedAt) {
+      console.log(`[LWW Reconciler] Skipping updateCreditLimit on customer ${args.customerId} due to newer server state.`);
+      return args.customerId;
+    }
+
     await ctx.db.patch(args.customerId, {
       creditLimit: args.creditLimit,
+      lastModified: args.localCreatedAt || Date.now(),
     });
 
     return args.customerId;
@@ -154,6 +165,7 @@ export const recordPayment = mutation({
     organisationId: v.id("organisations"),
     customerId: v.id("customers"),
     amount: v.number(),
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -176,8 +188,14 @@ export const recordPayment = mutation({
     const currentDebt = customer.creditBalance || 0;
     const newDebt = Math.max(0, currentDebt - args.amount);
 
+    const nextTimestamp = Math.max(
+      customer.lastModified || 0,
+      args.localCreatedAt || Date.now()
+    );
+
     await ctx.db.patch(args.customerId, {
       creditBalance: newDebt,
+      lastModified: nextTimestamp,
     });
 
     return args.customerId;
@@ -193,6 +211,7 @@ export const adjustDebt = mutation({
     organisationId: v.id("organisations"),
     customerId: v.id("customers"),
     amount: v.number(),
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -216,8 +235,14 @@ export const adjustDebt = mutation({
       throw new Error(`Transaction exceeds credit limit of R${limit.toFixed(2)}`);
     }
 
+    const nextTimestamp = Math.max(
+      customer.lastModified || 0,
+      args.localCreatedAt || Date.now()
+    );
+
     await ctx.db.patch(args.customerId, {
       creditBalance: newDebt,
+      lastModified: nextTimestamp,
     });
 
     return args.customerId;

@@ -3,7 +3,8 @@ import { StyleSheet, ScrollView, TouchableOpacity, Platform, Alert } from "react
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery } from "convex/react";
-import { Building, User, Lock, Sliders, Settings, Award, UserCheck, ArrowLeft, LogOut, Plus, Check } from "lucide-react-native";
+import { Building, User, Lock, Sliders, Settings, Award, UserCheck, ArrowLeft, LogOut, Plus, Check, ShieldCheck, X, WifiOff } from "lucide-react-native";
+import { useConnection } from "../context/ConnectionContext";
 
 // UI System Components & Theme
 import { View } from "@/components/ui/View";
@@ -16,6 +17,10 @@ import { Spacing, Radius } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
 import { api } from "../../../../convex/_generated/api";
 import { useAuthActions } from "@convex-dev/auth/react";
+import { useSecurity } from "@/context/SecurityContext";
+import { BottomSheet } from "@/components/ui/BottomSheet";
+import { Input } from "@/components/ui/Input";
+import { Button } from "@/components/ui/Button";
 
 export default function SettingsScreen() {
   const router = useRouter();
@@ -25,18 +30,77 @@ export default function SettingsScreen() {
   const { showToast } = useToast();
   const { activeOrg, memberships, setActiveOrgId } = useOrganization();
 
+  // Connection persistent states
+  const { isManualOffline, setIsManualOffline } = useConnection();
+
+  // Security Lock context & setup wizard states
+  const { hasPinSet, lockTimeout, setupPin, clearPin, updateLockTimeout, verifyPin, signOutAndClear } = useSecurity();
+  const [securitySheetOpen, setSecuritySheetOpen] = useState(false);
+  const [pinStep, setPinStep] = useState<"menu" | "setup" | "confirm" | "remove">("menu");
+  const [tempPin, setTempPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [removeVerifyPin, setRemoveVerifyPin] = useState("");
+  const [securityError, setSecurityError] = useState("");
+
+  const handleOpenSecuritySheet = () => {
+    setPinStep("menu");
+    setTempPin("");
+    setConfirmPin("");
+    setRemoveVerifyPin("");
+    setSecurityError("");
+    setSecuritySheetOpen(true);
+  };
+
+  const handlePinSetup = () => {
+    if (tempPin.length !== 4 || isNaN(Number(tempPin))) {
+      setSecurityError("PIN must be a 4-digit number");
+      return;
+    }
+    setSecurityError("");
+    setPinStep("confirm");
+  };
+
+  const handlePinConfirm = async () => {
+    if (confirmPin !== tempPin) {
+      setSecurityError("PINs do not match");
+      return;
+    }
+    try {
+      await setupPin(confirmPin);
+      showToast("Security PIN established successfully!", "success");
+      setSecuritySheetOpen(false);
+    } catch (e: any) {
+      setSecurityError(e.message || "Failed to set PIN");
+    }
+  };
+
+  const handlePinRemove = async () => {
+    const isValid = await verifyPin(removeVerifyPin);
+    if (!isValid) {
+      setSecurityError("Incorrect verification PIN");
+      return;
+    }
+    try {
+      await clearPin();
+      showToast("Terminal PIN Lock disabled.", "success");
+      setSecuritySheetOpen(false);
+    } catch (e: any) {
+      setSecurityError(e.message || "Failed to disable PIN");
+    }
+  };
+
   // Query authenticated cashier details
   const user = useQuery(api.users.viewer);
   
   // Auth state & logout triggers
-  const { signOut } = useAuthActions();
   const [isLoggingOut, setIsLoggingOut] = useState(false);
 
   const handleSignOut = async () => {
     setIsLoggingOut(true);
     try {
-      await signOut();
+      await signOutAndClear();
       showToast("Signed out successfully", "success");
+      router.replace("/auth" as any);
     } catch (err: any) {
       showToast("Failed to sign out", "error");
     } finally {
@@ -88,6 +152,27 @@ export default function SettingsScreen() {
       iconLeft: <Sliders size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/preferences" as any);
+      },
+    },
+    {
+      key: "security",
+      label: "Terminal Security Lock",
+      iconLeft: <ShieldCheck size={20} color={theme.textSecondary} />,
+      onPress: handleOpenSecuritySheet,
+    },
+    {
+      key: "offline",
+      label: `Force Offline Mode: ${isManualOffline ? "ACTIVE ⚠️" : "DISABLED"}`,
+      iconLeft: <WifiOff size={20} color={isManualOffline ? theme.warning : theme.textSecondary} />,
+      onPress: async () => {
+        const nextState = !isManualOffline;
+        await setIsManualOffline(nextState);
+        showToast(
+          nextState 
+            ? "POS operating in forced offline mode. All actions saved locally. ⚠️" 
+            : "Live online connection re-enabled. Syncing changes... ⚡",
+          nextState ? "info" : "success"
+        );
       },
     },
     {
@@ -379,6 +464,250 @@ export default function SettingsScreen() {
           </Card>
         </View>
       </ScrollView>
+
+      {/* 6. TERMINAL SECURITY CONFIGURATION BOTTOM SHEET */}
+      <BottomSheet
+        isOpen={securitySheetOpen}
+        onClose={() => setSecuritySheetOpen(false)}
+        snapPoints={["45%", "85%"]}
+      >
+        <View flex style={{ paddingBottom: Spacing.md }}>
+          {/* Header block */}
+          <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
+            <View>
+              <Text variant="body" weight="bold">Terminal Security Lock</Text>
+              <Text variant="caption" color="textSecondary">Banking-grade local passcode security</Text>
+            </View>
+            <TouchableOpacity 
+              activeOpacity={0.7}
+              onPress={() => setSecuritySheetOpen(false)}
+              style={{ 
+                backgroundColor: theme.panel, 
+                width: 32, 
+                height: 32, 
+                borderRadius: Radius.full, 
+                alignItems: "center", 
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: theme.border
+              }}
+            >
+              <X size={16} color={theme.text} />
+            </TouchableOpacity>
+          </View>
+
+          {/* STEP 1: Main Config Menu */}
+          {pinStep === "menu" && (
+            <View flex style={{ gap: Spacing.md }}>
+              {!hasPinSet ? (
+                <View gap="md" style={{ paddingVertical: Spacing.sm }}>
+                  <Text variant="bodySm" color="textSecondary" style={{ lineHeight: 20 }}>
+                    Configure a high-security 4-digit PIN lock on this local POS terminal to protect customer CRM accounts, catalog prices, and transaction records from unauthorized eyes.
+                  </Text>
+                  <Button
+                    size="lg"
+                    variant="solid"
+                    color="primary"
+                    iconLeft={<ShieldCheck size={18} color="white" />}
+                    label="Setup Security PIN Lock"
+                    onPress={() => {
+                      setTempPin("");
+                      setSecurityError("");
+                      setPinStep("setup");
+                    }}
+                    style={{ borderRadius: Radius.xl, height: 48, marginTop: Spacing.sm }}
+                  />
+                </View>
+              ) : (
+                <View gap="md">
+                  <Text variant="bodySm" weight="bold" color="textSecondary">Auto-Lock Idle Interval Timeout</Text>
+                  <View gap="xs">
+                    {[
+                      { label: "Immediately (10 seconds - Testing)", val: 10 },
+                      { label: "5 Minutes", val: 300 },
+                      { label: "15 Minutes", val: 900 },
+                      { label: "30 Minutes", val: 1800 },
+                      { label: "1 Hour", val: 3600 },
+                    ].map((opt) => {
+                      const isActive = lockTimeout === opt.val;
+                      return (
+                        <TouchableOpacity
+                          key={opt.val}
+                          activeOpacity={0.7}
+                          onPress={async () => {
+                            await updateLockTimeout(opt.val);
+                            showToast(`Auto-lock interval set to ${opt.label.split("(")[0].trim()}`, "success");
+                          }}
+                          style={{
+                            flexDirection: "row",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            paddingVertical: Spacing.md,
+                            paddingHorizontal: Spacing.md,
+                            borderRadius: Radius.xl,
+                            backgroundColor: isActive ? theme.primaryLight : theme.panel,
+                            borderWidth: 1,
+                            borderColor: isActive ? theme.primary : theme.border,
+                          }}
+                        >
+                          <Text variant="bodySm" weight="semibold" style={{ color: isActive ? theme.primaryText : theme.text }}>
+                            {opt.label}
+                          </Text>
+                          {isActive && <Check size={16} color={theme.primary} strokeWidth={3} />}
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
+
+                  <Button
+                    size="md"
+                    variant="soft"
+                    color="error"
+                    label="Disable Security PIN Lock"
+                    onPress={() => {
+                      setRemoveVerifyPin("");
+                      setSecurityError("");
+                      setPinStep("remove");
+                    }}
+                    style={{ borderRadius: Radius.xl, height: 44 }}
+                  />
+                </View>
+              )}
+            </View>
+          )}
+
+          {/* STEP 2: PIN Setup */}
+          {pinStep === "setup" && (
+            <View gap="md">
+              <Text variant="bodySm" color="textSecondary" style={{ lineHeight: 20 }}>
+                Choose a 4-digit security PIN to mask and lock the POS dashboard.
+              </Text>
+              <Input
+                label="Enter 4-Digit Passcode"
+                placeholder="••••"
+                secureTextEntry={true}
+                keyboardType="numeric"
+                maxLength={4}
+                value={tempPin}
+                onChangeText={(val) => {
+                  setTempPin(val);
+                  if (securityError) setSecurityError("");
+                }}
+                error={securityError}
+                autoFocus={true}
+              />
+              <View row gap="sm" style={{ marginTop: Spacing.sm }}>
+                <Button
+                  size="md"
+                  variant="ghost"
+                  color="neutral"
+                  label="Back"
+                  onPress={() => setPinStep("menu")}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  size="md"
+                  variant="solid"
+                  color="primary"
+                  label="Next"
+                  disabled={tempPin.length !== 4}
+                  onPress={handlePinSetup}
+                  style={{ flex: 2, borderRadius: Radius.xl }}
+                />
+              </View>
+            </View>
+          )}
+
+          {/* STEP 3: PIN Confirm */}
+          {pinStep === "confirm" && (
+            <View gap="md">
+              <Text variant="bodySm" color="textSecondary" style={{ lineHeight: 20 }}>
+                Type the 4-digit passcode again to verify correct input.
+              </Text>
+              <Input
+                label="Confirm 4-Digit Passcode"
+                placeholder="••••"
+                secureTextEntry={true}
+                keyboardType="numeric"
+                maxLength={4}
+                value={confirmPin}
+                onChangeText={(val) => {
+                  setConfirmPin(val);
+                  if (securityError) setSecurityError("");
+                }}
+                error={securityError}
+                autoFocus={true}
+              />
+              <View row gap="sm" style={{ marginTop: Spacing.sm }}>
+                <Button
+                  size="md"
+                  variant="ghost"
+                  color="neutral"
+                  label="Back"
+                  onPress={() => {
+                    setConfirmPin("");
+                    setPinStep("setup");
+                  }}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  size="md"
+                  variant="solid"
+                  color="success"
+                  label="Confirm & Activate"
+                  disabled={confirmPin.length !== 4}
+                  onPress={handlePinConfirm}
+                  style={{ flex: 2, borderRadius: Radius.xl }}
+                />
+              </View>
+            </View>
+          )}
+
+          {/* STEP 4: Disable / Remove PIN */}
+          {pinStep === "remove" && (
+            <View gap="md">
+              <Text variant="bodySm" color="textSecondary" style={{ lineHeight: 20 }}>
+                Enter the current 4-digit passcode to verify lock removal.
+              </Text>
+              <Input
+                label="Current Terminal Passcode"
+                placeholder="••••"
+                secureTextEntry={true}
+                keyboardType="numeric"
+                maxLength={4}
+                value={removeVerifyPin}
+                onChangeText={(val) => {
+                  setRemoveVerifyPin(val);
+                  if (securityError) setSecurityError("");
+                }}
+                error={securityError}
+                autoFocus={true}
+              />
+              <View row gap="sm" style={{ marginTop: Spacing.sm }}>
+                <Button
+                  size="md"
+                  variant="ghost"
+                  color="neutral"
+                  label="Back"
+                  onPress={() => setPinStep("menu")}
+                  style={{ flex: 1 }}
+                />
+                <Button
+                  size="md"
+                  variant="solid"
+                  color="error"
+                  label="Verify & Disable"
+                  disabled={removeVerifyPin.length !== 4}
+                  onPress={handlePinRemove}
+                  style={{ flex: 2, borderRadius: Radius.xl }}
+                />
+              </View>
+            </View>
+          )}
+        </View>
+      </BottomSheet>
     </View>
   );
 }

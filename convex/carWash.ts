@@ -88,6 +88,7 @@ export const addQueueItem = mutation({
     vehicleModel: v.string(),
     productId: v.id("products"),
     customerId: v.optional(v.id("customers")),
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -102,6 +103,7 @@ export const addQueueItem = mutation({
       productId: args.productId,
       customerId: args.customerId,
       status: "queue",
+      lastModified: args.localCreatedAt || Date.now(),
     });
 
     return id;
@@ -117,6 +119,7 @@ export const assignWasherAndBay = mutation({
     queueItemId: v.id("carWashQueue"),
     washerId: v.id("users"),
     bayId: v.id("carWashBays"),
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -135,11 +138,18 @@ export const assignWasherAndBay = mutation({
       throw new Error("Bay not found");
     }
 
+    // LWW check: if a newer update exists, skip older offline action
+    if (args.localCreatedAt && item.lastModified && item.lastModified > args.localCreatedAt) {
+      console.log(`[LWW Reconciler] Skipping assignWasherAndBay on queueItem ${args.queueItemId} due to newer server state.`);
+      return args.queueItemId;
+    }
+
     // Update item status and assignments
     await ctx.db.patch(args.queueItemId, {
       washerId: args.washerId,
       bayId: args.bayId,
       status: "progress",
+      lastModified: args.localCreatedAt || Date.now(),
     });
 
     // Mark bay as occupied
@@ -159,6 +169,7 @@ export const updateStatus = mutation({
     organisationId: v.id("organisations"),
     queueItemId: v.id("carWashQueue"),
     status: v.union(v.literal("queue"), v.literal("progress"), v.literal("completed"), v.literal("collected")),
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -171,11 +182,18 @@ export const updateStatus = mutation({
       throw new Error("Queue item not found");
     }
 
+    // LWW check: if a newer update exists, skip older offline action
+    if (args.localCreatedAt && item.lastModified && item.lastModified > args.localCreatedAt) {
+      console.log(`[LWW Reconciler] Skipping updateStatus on queueItem ${args.queueItemId} due to newer server state.`);
+      return args.queueItemId;
+    }
+
     const previousStatus = item.status;
     const previousBayId = item.bayId;
 
     await ctx.db.patch(args.queueItemId, {
       status: args.status,
+      lastModified: args.localCreatedAt || Date.now(),
     });
 
     // If moving out of progress, free up the bay

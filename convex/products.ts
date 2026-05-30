@@ -59,6 +59,7 @@ export const create = mutation({
     qtyAvailable: v.optional(v.number()),
     type: v.union(v.literal("product"), v.literal("service")),
     addons: v.optional(v.array(v.string())),
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -69,6 +70,21 @@ export const create = mutation({
     // Verify membership
     await checkMembership(ctx, userId, args.organisationId);
 
+    // Check if duplicate product exists by name inside the same organisation
+    const existing = await ctx.db
+      .query("products")
+      .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
+      .collect();
+
+    const duplicate = existing.find(
+      (p) => p.name.trim().toLowerCase() === args.name.trim().toLowerCase()
+    );
+
+    if (duplicate) {
+      // Resolve creational conflict by returning existing product ID rather than throwing/duplicating
+      return duplicate._id;
+    }
+
     const productId = await ctx.db.insert("products", {
       organisationId: args.organisationId,
       name: args.name.trim(),
@@ -78,6 +94,7 @@ export const create = mutation({
       qtyAvailable: args.type === "product" && args.qtyAvailable !== undefined ? args.qtyAvailable : undefined,
       type: args.type,
       addons: args.addons,
+      lastModified: args.localCreatedAt || Date.now(),
     });
 
     return productId;
@@ -99,6 +116,7 @@ export const update = mutation({
     qtyAvailable: v.optional(v.number()),
     type: v.union(v.literal("product"), v.literal("service")),
     addons: v.optional(v.array(v.string())),
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -114,6 +132,12 @@ export const update = mutation({
       throw new Error("Product not found in this organisation");
     }
 
+    // LWW check: if server has a newer modification, skip our older offline update
+    if (args.localCreatedAt && product.lastModified && product.lastModified > args.localCreatedAt) {
+      console.log(`[LWW Reconciler] Skipping update on product ${args.productId} due to newer server state.`);
+      return args.productId;
+    }
+
     await ctx.db.patch(args.productId, {
       name: args.name.trim(),
       description: args.description?.trim() || undefined,
@@ -122,6 +146,7 @@ export const update = mutation({
       qtyAvailable: args.type === "product" && args.qtyAvailable !== undefined ? args.qtyAvailable : undefined,
       type: args.type,
       addons: args.addons,
+      lastModified: args.localCreatedAt || Date.now(),
     });
 
     return args.productId;

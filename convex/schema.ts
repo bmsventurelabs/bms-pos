@@ -50,6 +50,7 @@ export default defineSchema({
     qtyAvailable: v.optional(v.number()),
     type: v.optional(v.union(v.literal("product"), v.literal("service"))),
     addons: v.optional(v.array(v.string())),
+    lastModified: v.optional(v.number()),
   })
     .index("by_organisation_id", ["organisationId"]),
   members: defineTable({
@@ -81,6 +82,7 @@ export default defineSchema({
     cashbackBalance: v.optional(v.number()),
     creditLimit: v.optional(v.number()),
     creditBalance: v.optional(v.number()),
+    lastModified: v.optional(v.number()),
   })
     .index("by_organisation_id", ["organisationId"])
     .index("by_phone", ["phone"])
@@ -131,6 +133,7 @@ export default defineSchema({
     status: v.union(v.literal("queue"), v.literal("progress"), v.literal("completed"), v.literal("collected")),
     orderId: v.optional(v.id("orders")),
     customerId: v.optional(v.id("customers")),
+    lastModified: v.optional(v.number()),
   })
     .index("by_organisation_id", ["organisationId"])
     .index("by_status", ["status"])
@@ -152,6 +155,7 @@ export default defineSchema({
     status: v.string(),
     notes: v.optional(v.string()),
     orderId: v.optional(v.id("orders")),
+    lastModified: v.optional(v.number()),
   })
     .index("by_organisation_id", ["organisationId"])
     .index("by_organisation_id_and_stylist_id", ["organisationId", "stylistId"]),
@@ -160,6 +164,7 @@ export default defineSchema({
     name: v.string(),
     status: v.union(v.literal("free"), v.literal("occupied"), v.literal("dirty"), v.literal("billing")),
     activeOrderId: v.optional(v.id("orders")),
+    lastModified: v.optional(v.number()),
   })
     .index("by_organisation_id", ["organisationId"]),
 });

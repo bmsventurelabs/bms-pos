@@ -277,6 +277,7 @@ export const updateTableStatus = mutation({
     organisationId: v.id("organisations"),
     tableId: v.id("restaurantTables"),
     status: v.union(v.literal("free"), v.literal("occupied"), v.literal("dirty"), v.literal("billing")),
+    localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -289,7 +290,16 @@ export const updateTableStatus = mutation({
       throw new Error("Table not found");
     }
 
-    const patchData: any = { status: args.status };
+    // LWW check: skip older offline updates if a newer change has occurred on the server
+    if (args.localCreatedAt && table.lastModified && table.lastModified > args.localCreatedAt) {
+      console.log(`[LWW Reconciler] Skipping updateTableStatus on table ${args.tableId} due to newer server state.`);
+      return args.tableId;
+    }
+
+    const patchData: any = { 
+      status: args.status,
+      lastModified: args.localCreatedAt || Date.now(),
+    };
     
     if (args.status === "free") {
       patchData.activeOrderId = undefined;
