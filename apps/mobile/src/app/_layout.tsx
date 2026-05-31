@@ -12,6 +12,7 @@ import { ConnectionProvider } from "../context/ConnectionContext";
 import { SyncProvider } from "../context/SyncContext";
 import { SecurityProvider, useSecurity } from "../context/SecurityContext";
 import { LockScreen } from "../components/LockScreen";
+import { BottomSheetProvider } from "../context/BottomSheetContext";
 
 // Suppress runtime auth/Convex warnings from cluttering development screen with yellow-boxes or red-boxes
 LogBox.ignoreLogs([
@@ -83,7 +84,9 @@ export default function RootLayout() {
               <ConnectionProvider>
                 <SyncProvider>
                   <SecurityProvider>
-                    <RootLayoutContent />
+                    <BottomSheetProvider>
+                      <RootLayoutContent />
+                    </BottomSheetProvider>
                   </SecurityProvider>
                 </SyncProvider>
               </ConnectionProvider>
@@ -94,5 +97,6 @@ export default function RootLayout() {
     </GestureHandlerRootView>
   );
 }
+
 
 

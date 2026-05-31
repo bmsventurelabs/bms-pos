@@ -1,8 +1,7 @@
 import React, { useState, useEffect } from "react";
-import { StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Modal, KeyboardAvoidingView, Platform, Pressable } from "react-native";
+import { StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Modal, KeyboardAvoidingView, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Search, Plus, Filter, Tag, X, Percent, DollarSign, Sparkles, Save, Trash2, Clock, Layers } from "lucide-react-native";
-import { useQuery, useMutation } from "convex/react";
+import { Search, Plus, Tag, X, Save, Trash2, Clock, Layers, TrendingUp, Archive, RefreshCw } from "lucide-react-native";
 import { useOfflineQuery } from "@/hooks/useOfflineQuery";
 import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { useConnection } from "@/context/ConnectionContext";
@@ -20,7 +19,7 @@ import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
 import { api } from "../../../../../convex/_generated/api";
-import { BottomSheet } from "@/components/ui/BottomSheet";
+import { Tabs } from "@/components/ui/Tabs";
 
 interface Product {
   _id: string;
@@ -34,6 +33,15 @@ interface Product {
   qtyAvailable?: number;
   type?: "product" | "service";
   addons?: string[];
+  archived?: boolean;
+  stockHistory?: Array<{
+    type: "addition" | "subtraction" | "correction";
+    amount: number;
+    prevQty: number;
+    newQty: number;
+    timestamp: number;
+    reason?: string;
+  }>;
 }
 
 export default function CatalogScreen() {
@@ -70,6 +78,8 @@ export default function CatalogScreen() {
         qtyAvailable: args.qtyAvailable,
         type: args.type,
         addons: args.addons,
+        archived: args.archived || false,
+        stockHistory: args.stockHistory || [],
         _creationTime: Date.now(),
       } as unknown as Product;
       await setCachedData(`cache:products:${activeOrgId}`, [...currentProducts, localProduct]);
@@ -91,6 +101,8 @@ export default function CatalogScreen() {
             qtyAvailable: args.qtyAvailable,
             type: args.type,
             addons: args.addons,
+            archived: args.archived,
+            stockHistory: args.stockHistory,
           };
         }
         return p;
@@ -103,7 +115,12 @@ export default function CatalogScreen() {
     offlineOp: { type: "product_delete", mutationName: "api.products.remove" },
     onOfflineQueue: async (args) => {
       const currentProducts = productsList || [];
-      const updatedProducts = currentProducts.filter(p => p._id !== args.productId);
+      const updatedProducts = currentProducts.map(p => {
+        if (p._id === args.productId) {
+          return { ...p, archived: true };
+        }
+        return p;
+      });
       await setCachedData(`cache:products:${activeOrgId}`, updatedProducts);
     }
   });
@@ -111,10 +128,12 @@ export default function CatalogScreen() {
   // Tab State
   const [activeTab, setActiveTab] = useState<"products" | "services">("products");
   const [searchQuery, setSearchQuery] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
 
   // Sub-modal overlay states
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Product | null>(null);
+  const [activeModalTab, setActiveModalTab] = useState<"general" | "pricing" | "stock">("general");
 
   // Form Fields State
   const [name, setName] = useState("");
@@ -122,9 +141,19 @@ export default function CatalogScreen() {
   const [price, setPrice] = useState("");
   const [cost, setCost] = useState("0");
   const [qtyAvailable, setQtyAvailable] = useState("");
-  const [addonsText, setAddonsText] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
+
+  // Modifiers Added One-by-One State
+  const [addons, setAddons] = useState<string[]>([]);
+  const [newAddon, setNewAddon] = useState("");
+
+  // Stock History popup and log states
+  const [stockHistory, setStockHistory] = useState<any[]>([]);
+  const [adjustmentPopupOpen, setAdjustmentPopupOpen] = useState(false);
+  const [adjustmentType, setAdjustmentType] = useState<"addition" | "subtraction" | "correction">("addition");
+  const [adjustmentQty, setAdjustmentQty] = useState("");
+  const [adjustmentReason, setAdjustmentReason] = useState("");
 
   // Real-time calculation state derived from price and cost inputs
   const [calculatedProfit, setCalculatedProfit] = useState(0);
@@ -147,9 +176,13 @@ export default function CatalogScreen() {
     setPrice("");
     setCost("0");
     setQtyAvailable("");
-    setAddonsText("");
+    setAddons([]);
+    setNewAddon("");
+    setStockHistory([]);
+    setAdjustmentPopupOpen(false);
     setErrors({});
     setEditingItem(null);
+    setActiveModalTab("general");
   };
 
   const handleOpenAdd = () => {
@@ -164,7 +197,10 @@ export default function CatalogScreen() {
     setPrice(String(item.price));
     setCost(item.cost !== undefined ? String(item.cost) : "0");
     setQtyAvailable(item.qtyAvailable !== undefined ? String(item.qtyAvailable) : "");
-    setAddonsText(item.addons ? item.addons.join(", ") : "");
+    setAddons(item.addons || []);
+    setNewAddon("");
+    setStockHistory(item.stockHistory || []);
+    setAdjustmentPopupOpen(false);
     setErrors({});
     setModalOpen(true);
   };
@@ -203,11 +239,6 @@ export default function CatalogScreen() {
       return;
     }
 
-    // Parse modifiers (split by comma and trim whitespaces)
-    const addonsArray = addonsText.trim()
-      ? addonsText.split(",").map(a => a.trim()).filter(a => a.length > 0)
-      : undefined;
-
     setErrors({});
     setIsSubmitting(true);
 
@@ -220,7 +251,9 @@ export default function CatalogScreen() {
         cost: costNum,
         qtyAvailable: activeTab === "products" ? (qtyNum ?? 0) : undefined,
         type: (activeTab === "products" ? "product" : "service") as "product" | "service",
-        addons: addonsArray,
+        addons: addons.length > 0 ? addons : undefined,
+        stockHistory: activeTab === "products" ? stockHistory : undefined,
+        archived: editingItem ? editingItem.archived : false,
       };
 
       if (editingItem) {
@@ -240,7 +273,8 @@ export default function CatalogScreen() {
                 cost: costNum,
                 qtyAvailable: activeTab === "products" ? (qtyNum ?? 0) : undefined,
                 type: activeTab === "products" ? "product" : "service",
-                addons: addonsArray,
+                addons: addons.length > 0 ? addons : undefined,
+                stockHistory: activeTab === "products" ? stockHistory : undefined,
               };
             }
             return p;
@@ -261,7 +295,9 @@ export default function CatalogScreen() {
           cost: costNum,
           qtyAvailable: activeTab === "products" ? (qtyNum ?? 0) : undefined,
           type: activeTab === "products" ? "product" : "service",
-          addons: addonsArray,
+          addons: addons.length > 0 ? addons : undefined,
+          stockHistory: activeTab === "products" ? stockHistory : undefined,
+          archived: editingItem.archived,
         });
         if (res !== "queued_offline") {
           showToast(`${name} updated successfully`, "success");
@@ -284,7 +320,9 @@ export default function CatalogScreen() {
             cost: costNum,
             qtyAvailable: activeTab === "products" ? (qtyNum ?? 0) : undefined,
             type: activeTab === "products" ? "product" : "service",
-            addons: addonsArray,
+            addons: addons.length > 0 ? addons : undefined,
+            stockHistory: activeTab === "products" ? stockHistory : undefined,
+            archived: false,
             _creationTime: Date.now(),
           };
           await setCachedData(`cache:products:${activeOrgId}`, [...currentProducts, localProduct]);
@@ -321,10 +359,15 @@ export default function CatalogScreen() {
         await addOfflineOpToQueue("product_delete", "api.products.remove", payload);
         
         const currentProducts = productsList || [];
-        const updatedProducts = currentProducts.filter(p => p._id !== editingItem._id);
+        const updatedProducts = currentProducts.map(p => {
+          if (p._id === editingItem._id) {
+            return { ...p, archived: true };
+          }
+          return p;
+        });
         await setCachedData(`cache:products:${activeOrgId}`, updatedProducts);
         
-        showToast(`${name} deleted from catalogue locally (operating offline) 📦`, "success");
+        showToast(`${name} archived locally (operating offline) 📦`, "success");
         setModalOpen(false);
         resetForm();
         return;
@@ -335,23 +378,83 @@ export default function CatalogScreen() {
         productId: editingItem._id as any,
       });
       if (res !== "queued_offline") {
-        showToast(`${name} deleted from catalogue`, "success");
+        showToast(`${name} archived successfully`, "success");
       }
       setModalOpen(false);
       resetForm();
     } catch (err: any) {
-      showToast(err.message || "Failed to delete item", "error");
+      showToast(err.message || "Failed to archive item", "error");
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Filter listings based on active tab and search query
+  const handleUnarchiveItem = async () => {
+    if (!editingItem || !activeOrgId) return;
+
+    setIsSubmitting(true);
+    try {
+      if (!isOnline) {
+        const payload = {
+          organisationId: activeOrgId as any,
+          productId: editingItem._id as any,
+          name: name.trim(),
+          description: description.trim() || undefined,
+          price: parseFloat(price) || 0,
+          cost: parseFloat(cost) || 0,
+          qtyAvailable: activeTab === "products" ? (parseInt(qtyAvailable) || 0) : undefined,
+          type: activeTab === "products" ? "product" : "service",
+          addons: addons.length > 0 ? addons : undefined,
+          stockHistory: activeTab === "products" ? stockHistory : undefined,
+          archived: false,
+        };
+        await addOfflineOpToQueue("product_update", "api.products.update", payload);
+        
+        const currentProducts = productsList || [];
+        const updatedProducts = currentProducts.map(p => {
+          if (p._id === editingItem._id) {
+            return { ...p, archived: false };
+          }
+          return p;
+        });
+        await setCachedData(`cache:products:${activeOrgId}`, updatedProducts);
+        
+        showToast(`${name} restored locally (operating offline) 📦`, "success");
+        setModalOpen(false);
+        resetForm();
+        return;
+      }
+
+      await updateProduct({
+        organisationId: activeOrgId as any,
+        productId: editingItem._id as any,
+        name: name.trim(),
+        description: description.trim() || undefined,
+        price: parseFloat(price) || 0,
+        cost: parseFloat(cost) || 0,
+        qtyAvailable: activeTab === "products" ? (parseInt(qtyAvailable) || 0) : undefined,
+        type: activeTab === "products" ? "product" : "service",
+        addons: addons.length > 0 ? addons : undefined,
+        stockHistory: activeTab === "products" ? stockHistory : undefined,
+        archived: false,
+      });
+      showToast(`${name} restored successfully`, "success");
+      setModalOpen(false);
+      resetForm();
+    } catch (err: any) {
+      showToast(err.message || "Failed to restore item", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Filter listings based on active tab, search query, and archive toggle
   const filteredItems = productsList?.filter(item => {
     const typeMatch = (item.type || "product") === (activeTab === "products" ? "product" : "service");
     const searchMatch = item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       (item.description && item.description.toLowerCase().includes(searchQuery.toLowerCase()));
-    return typeMatch && searchMatch;
+    const archiveMatch = showArchived ? true : !item.archived;
+    return typeMatch && searchMatch && archiveMatch;
   });
 
   return (
@@ -439,6 +542,40 @@ export default function CatalogScreen() {
         </View>
       </View>
 
+      {/* 3b. Archived Items Toggle */}
+      <View paddingX="lg" style={{ marginTop: Spacing.sm }} row align="center" justify="space-between">
+        <Text variant="caption" color="textSecondary" weight="medium">
+          Filter: active items only
+        </Text>
+        <TouchableOpacity
+          activeOpacity={0.8}
+          onPress={() => setShowArchived(!showArchived)}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: Spacing.xs,
+            paddingHorizontal: Spacing.sm,
+            paddingVertical: 6,
+            borderRadius: Radius.lg,
+            borderWidth: 1,
+            borderColor: showArchived ? theme.primary : theme.border,
+            backgroundColor: showArchived ? theme.primaryLight : theme.panel,
+          }}
+        >
+          <Archive size={12} color={showArchived ? theme.primaryText : theme.textMuted} />
+          <Text 
+            variant="caption" 
+            weight="bold" 
+            style={{ 
+              color: showArchived ? theme.primaryText : theme.textSecondary,
+              fontSize: 11
+            }}
+          >
+            {showArchived ? "Archived Shown" : "Show Archived"}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
       {/* 4. Scrollable Catalogue Grid */}
       <ScrollView 
         showsVerticalScrollIndicator={false}
@@ -460,8 +597,6 @@ export default function CatalogScreen() {
           filteredItems?.map((item) => {
             const cost = item.cost || 0;
             const price = item.price || 0;
-            const profit = price - cost;
-            const margin = price > 0 ? (profit / price) * 100 : 0;
             const isLowStock = activeTab === "products" && (item.qtyAvailable || 0) < 5;
 
             return (
@@ -478,7 +613,8 @@ export default function CatalogScreen() {
                       borderColor: theme.border, 
                       backgroundColor: theme.surface,
                       borderRadius: Radius.xl,
-                      padding: Spacing.md
+                      padding: Spacing.md,
+                      opacity: item.archived ? 0.6 : 1,
                     }
                   ]}
                 >
@@ -498,7 +634,13 @@ export default function CatalogScreen() {
                   </View>
                   
                   <View row justify="space-between" align="center" style={{ marginTop: Spacing.sm }}>
-                    {activeTab === "products" ? (
+                    {item.archived ? (
+                      <View bg="panel" rounded="full" paddingX="md" paddingY="xs" style={{ backgroundColor: theme.errorLight }}>
+                        <Text variant="caption" color="error" weight="bold" style={{ fontSize: 9 }}>
+                          ARCHIVED
+                        </Text>
+                      </View>
+                    ) : activeTab === "products" ? (
                       <View 
                         row 
                         align="center" 
@@ -541,24 +683,20 @@ export default function CatalogScreen() {
         )}
       </ScrollView>
 
-      {/* Add / Edit Item sub-modal Overlay Sheet using native Gorhom BottomSheet */}
-      <BottomSheet
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        snapPoints={["65%", "95%"]}
+      {/* Add / Edit Item sub-modal Overlay using React Native Modal with solid Tabs */}
+      <Modal
+        visible={modalOpen}
+        animationType="slide"
+        transparent={false}
+        presentationStyle="pageSheet"
+        onRequestClose={() => setModalOpen(false)}
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === "ios" ? "padding" : "height"}
-          style={{ width: "100%", flex: 1 }}
-        >
+        <View flex style={{ backgroundColor: theme.background, padding: Spacing.lg }}>
           {/* Header */}
           <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
             <View>
-              <Text variant="body" weight="bold">
+              <Text variant="h3" weight="bold">
                 {editingItem ? "Edit Catalog Item" : "Create Catalog Record"}
-              </Text>
-              <Text variant="caption" color="textSecondary">
-                Configure price and margin details
               </Text>
             </View>
             <TouchableOpacity 
@@ -579,123 +717,272 @@ export default function CatalogScreen() {
             </TouchableOpacity>
           </View>
 
-          <ScrollView 
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl + 40 }}
-            keyboardShouldPersistTaps="handled"
+          {/* Form Tabs Navigation (Without signs/icons in tabs) */}
+          <View style={{ marginBottom: Spacing.md }}>
+            <Tabs
+              tabs={[
+                { key: "general", label: "General" },
+                { key: "pricing", label: "Pricing" },
+                ...(activeTab === "products" 
+                  ? [{ key: "stock", label: "Inventory" }] 
+                  : [])
+              ]}
+              activeTab={activeModalTab}
+              onChange={(key) => setActiveModalTab(key as any)}
+              variant="solid"
+            />
+          </View>
+
+          <KeyboardAvoidingView
+            behavior={Platform.OS === "ios" ? "padding" : "height"}
+            style={{ flex: 1 }}
           >
-            <Input
-              label="Catalogue Item Name"
-              placeholder="e.g. Spaza Bread or Hair Wash"
-              value={name}
-              onChangeText={(val) => {
-                setName(val);
-                if (errors.name) setErrors(prev => ({ ...prev, name: "" }));
-              }}
-              error={errors.name}
-              autoFocus={true}
-            />
-
-            <Input
-              label="Description / Category Details"
-              placeholder="e.g. Fresh daily white bread loaf"
-              value={description}
-              onChangeText={setDescription}
-            />
-
-            {/* Price and Cost input block */}
-            <View row gap="sm" style={{ width: "100%" }}>
-              <Input
-                label="Supply Cost (Supplier)"
-                placeholder="80"
-                value={cost}
-                onChangeText={(val) => {
-                  setCost(val);
-                  if (errors.cost) setErrors(prev => ({ ...prev, cost: "" }));
-                }}
-                error={errors.cost}
-                keyboardType="numeric"
-                iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
-                containerStyle={{ flex: 1 }}
-              />
-              <Input
-                label="Selling Price (POS)"
-                placeholder="100"
-                value={price}
-                onChangeText={(val) => {
-                  setPrice(val);
-                  if (errors.price) setErrors(prev => ({ ...prev, price: "" }));
-                }}
-                error={errors.price}
-                keyboardType="numeric"
-                iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
-                containerStyle={{ flex: 1 }}
-              />
-            </View>
-
-            {/* Conditionally rendered Product inventory fields */}
-            {activeTab === "products" && (
-              <View row gap="sm" style={{ width: "100%" }}>
-                <Input
-                  label="Active Stock Available"
-                  placeholder="e.g. 24"
-                  value={qtyAvailable}
-                  onChangeText={(val) => {
-                    setQtyAvailable(val);
-                    if (errors.qtyAvailable) setErrors(prev => ({ ...prev, qtyAvailable: "" }));
-                  }}
-                  error={errors.qtyAvailable}
-                  keyboardType="numeric"
-                  containerStyle={{ flex: 1 }}
-                />
-                <Input
-                  label="Low Stock Warning Limit"
-                  placeholder="5"
-                  defaultValue="5"
-                  keyboardType="numeric"
-                  containerStyle={{ flex: 1 }}
-                  helperText="Pill tag flashes red if below limit"
-                />
-              </View>
-            )}
-
-            {/* Addon Modifier items */}
-            <Input
-              label="Addon Modifier Items (comma-separated)"
-              placeholder="e.g. Tire Shine (+R20), Wax Extra (+R50)"
-              value={addonsText}
-              onChangeText={setAddonsText}
-              helperText="Extra services attached to customer checkouts"
-              iconLeft={<Layers size={14} color={theme.textMuted} />}
-            />
-
-            {/* Real-time Margin Calculator Card */}
-            <Card 
-              border={false}
-              style={{
-                padding: Spacing.md,
-                borderRadius: Radius.xl,
-                backgroundColor: calculatedProfit >= 0 
-                  ? (isDark ? "#0A2F1D" : "#ECFDF5") 
-                  : (isDark ? "#3F1D1D" : "#FEF2F2"),
-                gap: Spacing.xs
-              }}
+            <ScrollView 
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl }}
+              keyboardShouldPersistTaps="handled"
             >
-              <View row align="center" gap="sm">
-                <Text style={{ fontSize: 18 }}>💰</Text>
-                <Text variant="bodySm" weight="bold" color={calculatedProfit >= 0 ? "successText" : "error"}>
-                  {calculatedProfit >= 0 
-                    ? `You make R ${calculatedProfit.toFixed(2)} profit! (${calculatedMargin.toFixed(0)}% profit margin)`
-                    : `Selling at a loss of R ${Math.abs(calculatedProfit).toFixed(2)}`}
-                </Text>
-              </View>
-              <Text variant="caption" color="textSecondary" style={{ marginLeft: 26, fontSize: 11 }}>
-                Based on supply cost of R {parseFloat(cost) || 0} and retail price of R {parseFloat(price) || 0}.
-              </Text>
-            </Card>
+              {activeModalTab === "general" && (
+                <View gap="md">
+                  <Input
+                    label="Catalogue Item Name"
+                    placeholder="e.g. Spaza Bread or Hair Wash"
+                    value={name}
+                    onChangeText={(val) => {
+                      setName(val);
+                      if (errors.name) setErrors(prev => ({ ...prev, name: "" }));
+                    }}
+                    error={errors.name}
+                    autoFocus={true}
+                  />
 
-            {/* Action button blocks */}
-            <View gap="sm" style={{ marginTop: Spacing.md }}>
+                  <Input
+                    label="Description / Category Details"
+                    placeholder="e.g. Fresh daily white bread loaf"
+                    value={description}
+                    onChangeText={setDescription}
+                    multiline={true}
+                    numberOfLines={3}
+                  />
+
+                  {/* Add-on Modifiers (One-by-One Addition Flow) */}
+                  <View gap="xs" style={{ marginTop: Spacing.xs }}>
+                    <Text variant="bodySm" weight="medium" color="textSecondary">Addon Modifiers</Text>
+                    
+                    {addons.length > 0 ? (
+                      <View row style={{ flexWrap: "wrap", gap: Spacing.xs, marginVertical: Spacing.xs }}>
+                        {addons.map((addon, index) => (
+                          <View 
+                            key={index} 
+                            row 
+                            align="center" 
+                            rounded="full" 
+                            paddingX="sm" 
+                            paddingY="xs"
+                            style={{ 
+                              borderWidth: 1, 
+                              borderColor: theme.border, 
+                              backgroundColor: theme.panel,
+                              gap: 6
+                            }}
+                          >
+                            <Text variant="caption" color="text" style={{ fontSize: 11 }}>{addon}</Text>
+                            <TouchableOpacity onPress={() => setAddons(addons.filter((_, idx) => idx !== index))}>
+                              <X size={12} color={theme.error} />
+                            </TouchableOpacity>
+                          </View>
+                        ))}
+                      </View>
+                    ) : (
+                      <Text variant="caption" color="textMuted" style={{ marginVertical: Spacing.xs }}>
+                        No modifiers configured yet. Add them one by one below.
+                      </Text>
+                    )}
+
+                    <View row gap="sm" align="center" style={{ width: "100%", marginTop: Spacing.xs }}>
+                      <Input
+                        placeholder="e.g. Tire Shine (+R20)"
+                        value={newAddon}
+                        onChangeText={setNewAddon}
+                        containerStyle={{ flex: 1 }}
+                      />
+                      <Button
+                        variant="soft"
+                        color="primary"
+                        label="Add"
+                        onPress={() => {
+                          if (newAddon.trim()) {
+                            setAddons([...addons, newAddon.trim()]);
+                            setNewAddon("");
+                          }
+                        }}
+                        style={{ height: 48, borderRadius: Radius["2xl"] }}
+                      />
+                    </View>
+                  </View>
+                </View>
+              )}
+
+              {activeModalTab === "pricing" && (
+                <View gap="md">
+                  {/* Pricing inputs on their own separate lines */}
+                  <Input
+                    label="Supply Cost (Supplier)"
+                    placeholder="80"
+                    value={cost}
+                    onChangeText={(val) => {
+                      setCost(val);
+                      if (errors.cost) setErrors(prev => ({ ...prev, cost: "" }));
+                    }}
+                    error={errors.cost}
+                    keyboardType="numeric"
+                    iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
+                  />
+                  <Input
+                    label="Selling Price (POS)"
+                    placeholder="100"
+                    value={price}
+                    onChangeText={(val) => {
+                      setPrice(val);
+                      if (errors.price) setErrors(prev => ({ ...prev, price: "" }));
+                    }}
+                    error={errors.price}
+                    keyboardType="numeric"
+                    iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
+                  />
+
+                  {/* Real-time Margin Calculator Card (No Emoji, Lucid Icon, No Subtitle) */}
+                  <Card 
+                    border={false}
+                    style={{
+                      padding: Spacing.md,
+                      borderRadius: Radius.xl,
+                      backgroundColor: calculatedProfit >= 0 
+                        ? (isDark ? "#0A2F1D" : "#ECFDF5") 
+                        : (isDark ? "#3F1D1D" : "#FEF2F2"),
+                      gap: Spacing.xs,
+                      marginTop: Spacing.md
+                    }}
+                  >
+                    <View row align="center" gap="sm">
+                      <TrendingUp size={20} color={calculatedProfit >= 0 ? theme.successText : theme.error} />
+                      <Text variant="bodySm" weight="bold" color={calculatedProfit >= 0 ? "successText" : "error"}>
+                        {calculatedProfit >= 0 
+                          ? `You make R ${calculatedProfit.toFixed(2)} profit! (${calculatedMargin.toFixed(0)}% profit margin)`
+                          : `Selling at a loss of R ${Math.abs(calculatedProfit).toFixed(2)}`}
+                      </Text>
+                    </View>
+                  </Card>
+                </View>
+              )}
+
+              {activeModalTab === "stock" && activeTab === "products" && (
+                <View gap="md">
+                  <Card border style={{ padding: Spacing.md, borderRadius: Radius.xl, backgroundColor: theme.surface, gap: Spacing.sm }}>
+                    <View row align="center" justify="space-between">
+                      <Text variant="bodySm" weight="bold">Stock Status</Text>
+                      <View 
+                        row 
+                        align="center" 
+                        paddingX="md" 
+                        paddingY="xs" 
+                        rounded="full" 
+                        style={{ backgroundColor: (parseInt(qtyAvailable) || 0) < 5 ? theme.errorLight : theme.successLight }}
+                      >
+                        <Text 
+                          variant="caption" 
+                          weight="bold" 
+                          style={{ 
+                            color: (parseInt(qtyAvailable) || 0) < 5 ? theme.error : theme.successText, 
+                            fontSize: 11, 
+                          }}
+                        >
+                          Current Stock Level: {qtyAvailable || "0"}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
+
+                    <Button
+                      variant="solid"
+                      color="primary"
+                      label="Record Stock Adjustment"
+                      onPress={() => {
+                        setAdjustmentQty("");
+                        setAdjustmentReason("");
+                        setAdjustmentType("addition");
+                        setAdjustmentPopupOpen(true);
+                      }}
+                      style={{ borderRadius: Radius.xl, height: 44 }}
+                    />
+                  </Card>
+
+                  {/* Chronological stock adjustment timeline ledger */}
+                  <Card border style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.sm, backgroundColor: theme.surface }}>
+                    <Text variant="bodySm" weight="bold">Stock Adjustment History</Text>
+                    <View style={{ height: 1, backgroundColor: theme.border }} />
+                    {!stockHistory || stockHistory.length === 0 ? (
+                      <View centered style={{ paddingVertical: Spacing.md }}>
+                        <Clock size={24} color={theme.textMuted} />
+                        <Text variant="caption" color="textMuted" style={{ marginTop: Spacing.xs }}>
+                          No stock adjustments registered yet.
+                        </Text>
+                      </View>
+                    ) : (
+                      stockHistory.slice().reverse().map((log: any, index: number) => {
+                        let typeColor: "successText" | "error" | "textMuted" = "successText";
+                        let prefix = "";
+                        if (log.type === "addition") {
+                          typeColor = "successText";
+                          prefix = "+";
+                        } else if (log.type === "subtraction") {
+                          typeColor = "error";
+                          prefix = "-";
+                        } else {
+                          typeColor = "textMuted";
+                        }
+
+                        return (
+                          <View 
+                            key={index} 
+                            style={{ 
+                              borderBottomWidth: index === stockHistory.length - 1 ? 0 : 1, 
+                              borderBottomColor: theme.border, 
+                              paddingBottom: index === stockHistory.length - 1 ? 0 : Spacing.sm, 
+                              marginBottom: index === stockHistory.length - 1 ? 0 : Spacing.sm 
+                            }}
+                          >
+                            <View row justify="space-between" align="center">
+                              <View row align="center" gap="xs">
+                                <Text variant="bodySm" weight="bold" style={{ color: typeColor }}>
+                                  {log.type === "correction" ? "PHYSICAL CORRECTION" : log.type.toUpperCase()}
+                                </Text>
+                                {log.reason ? <Text variant="caption" color="textMuted">({log.reason})</Text> : null}
+                              </View>
+                              <Text variant="bodySm" weight="bold" style={{ color: typeColor }}>
+                                {prefix}{log.amount} items
+                              </Text>
+                            </View>
+                            <View row justify="space-between" align="center" style={{ marginTop: 2 }}>
+                              <Text variant="caption" color="textSecondary">
+                                {new Date(log.timestamp).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}
+                              </Text>
+                              <Text variant="caption" color="textMuted">
+                                Level: {log.prevQty} → {log.newQty}
+                              </Text>
+                            </View>
+                          </View>
+                        );
+                      })
+                    )}
+                  </Card>
+                </View>
+              )}
+            </ScrollView>
+
+            {/* Persistent Footer Actions */}
+            <View gap="sm" style={{ paddingVertical: Spacing.md, borderTopWidth: 0.5, borderTopColor: theme.border }}>
               <Button
                 size="lg"
                 variant="solid"
@@ -708,21 +995,172 @@ export default function CatalogScreen() {
               />
 
               {editingItem && (
-                <Button
-                  size="lg"
-                  variant="soft"
-                  color="error"
-                  loading={isSubmitting}
-                  iconLeft={<Trash2 size={18} color={theme.error} />}
-                  label="Delete Item from Catalogue"
-                  onPress={handleRemoveItem}
-                  style={{ borderRadius: Radius.xl, height: 48 }}
-                />
+                editingItem.archived ? (
+                  <Button
+                    size="lg"
+                    variant="soft"
+                    color="success"
+                    loading={isSubmitting}
+                    iconLeft={<RefreshCw size={18} color={theme.success} />}
+                    label="Unarchive / Restore Item"
+                    onPress={handleUnarchiveItem}
+                    style={{ borderRadius: Radius.xl, height: 48 }}
+                  />
+                ) : (
+                  <Button
+                    size="lg"
+                    variant="soft"
+                    color="error"
+                    loading={isSubmitting}
+                    iconLeft={<Archive size={18} color={theme.error} />}
+                    label="Archive Item from Catalogue"
+                    onPress={handleRemoveItem}
+                    style={{ borderRadius: Radius.xl, height: 48 }}
+                  />
+                )
               )}
             </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </BottomSheet>
+          </KeyboardAvoidingView>
+        </View>
+
+        {/* Stock Adjustment Popup Modal */}
+        <Modal
+          visible={adjustmentPopupOpen}
+          animationType="fade"
+          transparent={true}
+          onRequestClose={() => setAdjustmentPopupOpen(false)}
+        >
+          <View 
+            flex 
+            centered 
+            style={{ 
+              backgroundColor: "rgba(0,0,0,0.5)", 
+              padding: Spacing.lg 
+            }}
+          >
+            <Card 
+              border 
+              style={{ 
+                width: "100%", 
+                maxWidth: 380, 
+                padding: Spacing.lg, 
+                borderColor: theme.border,
+                backgroundColor: theme.background,
+                gap: Spacing.md
+              }}
+            >
+              {/* PopUp Header */}
+              <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
+                <Text variant="body" weight="bold">Record Stock Adjustment</Text>
+                <TouchableOpacity onPress={() => setAdjustmentPopupOpen(false)}>
+                  <X size={16} color={theme.textMuted} />
+                </TouchableOpacity>
+              </View>
+
+              {/* Selection buttons */}
+              <View gap="sm">
+                <Text variant="bodySm" weight="medium" color="textSecondary">Adjustment Method</Text>
+                <View row gap="xs" style={{ width: "100%" }}>
+                  {(["addition", "subtraction", "correction"] as const).map((method) => (
+                    <TouchableOpacity
+                      key={method}
+                      activeOpacity={0.8}
+                      onPress={() => setAdjustmentType(method)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: Spacing.sm,
+                        alignItems: "center",
+                        borderRadius: Radius.lg,
+                        borderWidth: 1.5,
+                        borderColor: adjustmentType === method ? theme.primary : theme.border,
+                        backgroundColor: adjustmentType === method ? theme.primaryLight : theme.panel
+                      }}
+                    >
+                      <Text 
+                        variant="caption" 
+                        weight="bold" 
+                        style={{ 
+                          color: adjustmentType === method ? theme.primaryText : theme.textSecondary,
+                          fontSize: 11
+                        }}
+                      >
+                        {method === "addition" ? "Restock (+)" 
+                          : method === "subtraction" ? "Shrinkage (-)" 
+                          : "Correction (=)"}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              </View>
+
+              {/* Input fields */}
+              <View gap="md">
+                <Input
+                  label="Adjustment Quantity"
+                  placeholder="e.g. 10"
+                  value={adjustmentQty}
+                  onChangeText={setAdjustmentQty}
+                  keyboardType="numeric"
+                  autoFocus={true}
+                />
+                <Input
+                  label="Reason / Reference (Optional)"
+                  placeholder="e.g. Supplier delivery or damage"
+                  value={adjustmentReason}
+                  onChangeText={setAdjustmentReason}
+                />
+              </View>
+
+              {/* Action Buttons */}
+              <View row gap="sm" style={{ width: "100%", marginTop: Spacing.sm }}>
+                <Button
+                  variant="soft"
+                  color="neutral"
+                  label="Cancel"
+                  style={{ flex: 1, borderRadius: Radius.xl }}
+                  onPress={() => setAdjustmentPopupOpen(false)}
+                />
+                <Button
+                  variant="solid"
+                  color="primary"
+                  label="Apply"
+                  style={{ flex: 2, borderRadius: Radius.xl }}
+                  onPress={() => {
+                    const amount = parseInt(adjustmentQty);
+                    if (isNaN(amount) || amount <= 0) {
+                      showToast("Please enter a valid quantity", "error");
+                      return;
+                    }
+                    const currentQty = parseInt(qtyAvailable) || 0;
+                    let newQty = currentQty;
+                    if (adjustmentType === "addition") {
+                      newQty = currentQty + amount;
+                    } else if (adjustmentType === "subtraction") {
+                      newQty = Math.max(0, currentQty - amount);
+                    } else {
+                      newQty = amount;
+                    }
+
+                    const log = {
+                      type: adjustmentType,
+                      amount: amount,
+                      prevQty: currentQty,
+                      newQty: newQty,
+                      timestamp: Date.now(),
+                      reason: adjustmentReason.trim() || undefined,
+                    };
+
+                    setQtyAvailable(String(newQty));
+                    setStockHistory([...stockHistory, log]);
+                    setAdjustmentPopupOpen(false);
+                    showToast("Stock adjustment applied", "success");
+                  }}
+                />
+              </View>
+            </Card>
+          </View>
+        </Modal>
+      </Modal>
     </View>
   );
 }
@@ -736,39 +1174,6 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 2 },
     elevation: 1,
-  },
-  fab: {
-    position: "absolute",
-    bottom: Spacing.xl,
-    right: Spacing.xl,
-    width: 56,
-    height: 56,
-    borderRadius: Radius.full,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowOpacity: 0.3,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 5,
-    zIndex: 10,
-  },
-  modalOverlay: {
-    flex: 1,
-    justifyContent: "flex-end",
-    backgroundColor: "rgba(0, 0, 0, 0.4)",
-  },
-  backdrop: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  keyboardView: {
-    width: "100%",
-  },
-  modalContent: {
-    width: "100%",
-    borderTopLeftRadius: Radius["2xl"],
-    borderTopRightRadius: Radius["2xl"],
-    padding: Spacing.lg,
-    maxHeight: "90%",
   },
   calculatorCard: {
     padding: Spacing.md,

@@ -57,6 +57,7 @@ export interface OfflineOp {
     | "car_wash_status" 
     | "salon_booking" 
     | "customer_create" 
+    | "customer_update"
     | "customer_credit_limit" 
     | "customer_repay" 
     | "customer_charge"
@@ -99,6 +100,7 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const updateStatus = useMutation(api.carWash.updateStatus);
   const createSalonBooking = useMutation(api.salon.createBooking);
   const createCustomer = useMutation(api.customers.create);
+  const updateCustomer = useMutation(api.customers.update);
   const updateCreditLimit = useMutation(api.customers.updateCreditLimit);
   const recordPayment = useMutation(api.customers.recordPayment);
   const adjustDebt = useMutation(api.customers.adjustDebt);
@@ -187,6 +189,8 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return createSalonBooking(convexPayload);
         case "customer_create":
           return createCustomer(convexPayload);
+        case "customer_update":
+          return updateCustomer(convexPayload);
         case "customer_credit_limit":
           return updateCreditLimit(convexPayload);
         case "customer_repay":
@@ -273,6 +277,36 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
             // Update local customers cache
             if (activeOrgId) {
               await updateLocalCacheId(`cache:customers:${activeOrgId}`, tempCustomerId, resultId);
+            }
+          } else if (op.type === "car_wash_add" && op.payload.tempId && resultId) {
+            const tempId = op.payload.tempId;
+            console.log(`[Sync Engine] Translating car wash tempId ${tempId} -> ${resultId}`);
+
+            // Replace in remaining operations in the queue
+            for (let j = i + 1; j < opsToSync.length; j++) {
+              opsToSync[j].payload = deepReplaceValue(opsToSync[j].payload, tempId, resultId);
+            }
+            // Replace in orders
+            currentOrders = deepReplaceValue(currentOrders, tempId, resultId);
+
+            // Update local car wash queue cache
+            if (activeOrgId) {
+              await updateLocalCacheId(`cache:carwash_queue:${activeOrgId}`, tempId, resultId);
+            }
+          } else if (op.type === "salon_booking" && op.payload.tempId && resultId) {
+            const tempId = op.payload.tempId;
+            console.log(`[Sync Engine] Translating salon booking tempId ${tempId} -> ${resultId}`);
+
+            // Replace in remaining operations in the queue
+            for (let j = i + 1; j < opsToSync.length; j++) {
+              opsToSync[j].payload = deepReplaceValue(opsToSync[j].payload, tempId, resultId);
+            }
+            // Replace in orders
+            currentOrders = deepReplaceValue(currentOrders, tempId, resultId);
+
+            // Update local salon bookings cache
+            if (activeOrgId) {
+              await updateLocalCacheId(`cache:salon_bookings:${activeOrgId}`, tempId, resultId);
             }
           }
         } catch (error: any) {

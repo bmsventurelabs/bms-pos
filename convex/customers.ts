@@ -53,7 +53,23 @@ export const list = query({
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
       .collect();
 
-    return customers;
+    const resolved = [];
+    for (const c of customers) {
+      let imageSignedUrl = undefined;
+      if (c.imageUrl) {
+        if (c.imageUrl.startsWith("http")) {
+          imageSignedUrl = c.imageUrl;
+        } else {
+          imageSignedUrl = (await ctx.storage.getUrl(c.imageUrl)) || undefined;
+        }
+      }
+      resolved.push({
+        ...c,
+        imageSignedUrl,
+      });
+    }
+
+    return resolved;
   },
 });
 
@@ -147,9 +163,27 @@ export const updateCreditLimit = mutation({
       return args.customerId;
     }
 
+    const prevLimit = customer.creditLimit || 0;
+
     await ctx.db.patch(args.customerId, {
       creditLimit: args.creditLimit,
       lastModified: args.localCreatedAt || Date.now(),
+    });
+
+    // Insert credit audit record
+    const cashierUser = await ctx.db.get(userId);
+    const cashierName = cashierUser ? (cashierUser.name || `${cashierUser.firstName || ""} ${cashierUser.lastName || ""}`.trim() || "Cashier") : "System";
+    
+    await ctx.db.insert("customerCreditTransactions", {
+      organisationId: args.organisationId,
+      customerId: args.customerId,
+      type: "limit_change",
+      amount: args.creditLimit,
+      previousBalance: prevLimit,
+      newBalance: args.creditLimit,
+      cashierId: userId,
+      cashierName,
+      timestamp: Date.now(),
     });
 
     return args.customerId;
@@ -196,6 +230,22 @@ export const recordPayment = mutation({
     await ctx.db.patch(args.customerId, {
       creditBalance: newDebt,
       lastModified: nextTimestamp,
+    });
+
+    // Insert credit audit record
+    const cashierUser = await ctx.db.get(userId);
+    const cashierName = cashierUser ? (cashierUser.name || `${cashierUser.firstName || ""} ${cashierUser.lastName || ""}`.trim() || "Cashier") : "System";
+
+    await ctx.db.insert("customerCreditTransactions", {
+      organisationId: args.organisationId,
+      customerId: args.customerId,
+      type: "repayment",
+      amount: args.amount,
+      previousBalance: currentDebt,
+      newBalance: newDebt,
+      cashierId: userId,
+      cashierName,
+      timestamp: Date.now(),
     });
 
     return args.customerId;
@@ -245,6 +295,110 @@ export const adjustDebt = mutation({
       lastModified: nextTimestamp,
     });
 
+    // Insert credit audit record
+    const cashierUser = await ctx.db.get(userId);
+    const cashierName = cashierUser ? (cashierUser.name || `${cashierUser.firstName || ""} ${cashierUser.lastName || ""}`.trim() || "Cashier") : "System";
+
+    await ctx.db.insert("customerCreditTransactions", {
+      organisationId: args.organisationId,
+      customerId: args.customerId,
+      type: args.amount > 0 ? "charge" : "repayment",
+      amount: Math.abs(args.amount),
+      previousBalance: currentDebt,
+      newBalance: newDebt,
+      cashierId: userId,
+      cashierName,
+      timestamp: Date.now(),
+    });
+
     return args.customerId;
+  },
+});
+
+/**
+ * Updates customer profile fields.
+ */
+export const update = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    customerId: v.id("customers"),
+    name: v.string(),
+    phone: v.optional(v.string()),
+    email: v.optional(v.string()),
+    imageUrl: v.optional(v.string()),
+    vehicles: v.optional(
+      v.array(
+        v.object({
+          plate: v.string(),
+          model: v.string(),
+        })
+      )
+    ),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      throw new Error("Unauthenticated");
+    }
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const customer = await ctx.db.get(args.customerId);
+    if (!customer || customer.organisationId !== args.organisationId) {
+      throw new Error("Customer not found");
+    }
+
+    const normalizedPhone = args.phone ? normalizePhone(args.phone) : undefined;
+
+    // Check duplicate phone if changed
+    if (normalizedPhone && normalizedPhone !== customer.phone) {
+      const existing = await ctx.db
+        .query("customers")
+        .withIndex("by_organisation_id_and_phone", (q) =>
+          q.eq("organisationId", args.organisationId).eq("phone", normalizedPhone)
+        )
+        .unique();
+      if (existing) {
+        throw new Error("A customer with this phone number already exists in this business");
+      }
+    }
+
+    await ctx.db.patch(args.customerId, {
+      name: args.name.trim(),
+      phone: normalizedPhone,
+      email: args.email?.trim() || undefined,
+      imageUrl: args.imageUrl,
+      vehicles: args.vehicles,
+      lastModified: Date.now(),
+    });
+
+    return args.customerId;
+  },
+});
+
+/**
+ * Lists credit audit transaction logs for a customer.
+ */
+export const listCreditTransactions = query({
+  args: {
+    organisationId: v.id("organisations"),
+    customerId: v.id("customers"),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const customer = await ctx.db.get(args.customerId);
+    if (!customer || customer.organisationId !== args.organisationId) {
+      return [];
+    }
+
+    return await ctx.db
+      .query("customerCreditTransactions")
+      .withIndex("by_customer_id", (q) => q.eq("customerId", args.customerId))
+      .order("desc")
+      .collect();
   },
 });

@@ -7,14 +7,14 @@ import schema from "./schema";
 const modules = import.meta.glob("./**/*.ts");
 
 test("POS Reconciliation: Customer Deduplication", async () => {
-  const t = convexTest(schema, modules);
+  let t = convexTest(schema, modules);
 
   // Authenticate as a user
   const user = await t.run(async (ctx) => {
     const userId = await ctx.db.insert("users", { name: "Cashier" });
     return userId;
   });
-  t.as(user);
+  t = t.withIdentity({ subject: user }) as any;
 
   // Create an organisation
   const orgId = await t.mutation(api.organisations.create, {
@@ -46,12 +46,12 @@ test("POS Reconciliation: Customer Deduplication", async () => {
 });
 
 test("POS Reconciliation: Product Deduplication", async () => {
-  const t = convexTest(schema, modules);
+  let t = convexTest(schema, modules);
 
   const user = await t.run(async (ctx) => {
     return await ctx.db.insert("users", { name: "Cashier" });
   });
-  t.as(user);
+  t = t.withIdentity({ subject: user }) as any;
 
   const orgId = await t.mutation(api.organisations.create, {
     name: "Deli shop",
@@ -79,12 +79,12 @@ test("POS Reconciliation: Product Deduplication", async () => {
 });
 
 test("POS Reconciliation: LWW Conflict Check (Customers)", async () => {
-  const t = convexTest(schema, modules);
+  let t = convexTest(schema, modules);
 
   const user = await t.run(async (ctx) => {
     return await ctx.db.insert("users", { name: "Admin" });
   });
-  t.as(user);
+  t = t.withIdentity({ subject: user }) as any;
 
   const orgId = await t.mutation(api.organisations.create, {
     name: "Deli shop",
@@ -95,6 +95,7 @@ test("POS Reconciliation: LWW Conflict Check (Customers)", async () => {
     organisationId: orgId,
     name: "David Ndlovu",
     phone: "0711223344",
+    localCreatedAt: 10,
   });
 
   // 1. Apply a live update on the server (simulating online change at t = 100)
@@ -121,12 +122,12 @@ test("POS Reconciliation: LWW Conflict Check (Customers)", async () => {
 });
 
 test("POS Reconciliation: LWW Conflict Check (Restaurant Tables)", async () => {
-  const t = convexTest(schema, modules);
+  let t = convexTest(schema, modules);
 
   const user = await t.run(async (ctx) => {
     return await ctx.db.insert("users", { name: "Cashier" });
   });
-  t.as(user);
+  t = t.withIdentity({ subject: user }) as any;
 
   const orgId = await t.mutation(api.organisations.create, {
     name: "Restaurant",
@@ -171,12 +172,12 @@ test("POS Reconciliation: LWW Conflict Check (Restaurant Tables)", async () => {
 });
 
 test("POS Reconciliation: Delta Balance Accumulation", async () => {
-  const t = convexTest(schema, modules);
+  let t = convexTest(schema, modules);
 
   const user = await t.run(async (ctx) => {
     return await ctx.db.insert("users", { name: "Cashier" });
   });
-  t.as(user);
+  t = t.withIdentity({ subject: user }) as any;
 
   const orgId = await t.mutation(api.organisations.create, {
     name: "Store",
@@ -187,6 +188,7 @@ test("POS Reconciliation: Delta Balance Accumulation", async () => {
     organisationId: orgId,
     name: "David",
     phone: "0711223344",
+    localCreatedAt: 10,
   });
 
   // Set credit limit
@@ -194,6 +196,7 @@ test("POS Reconciliation: Delta Balance Accumulation", async () => {
     organisationId: orgId,
     customerId: custId,
     creditLimit: 1000,
+    localCreatedAt: 20,
   });
 
   // Simulator A adjusts debt (+R200)

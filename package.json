@@ -12,8 +12,11 @@
     "clean": "turbo clean"
   },
   "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
     "convex": "^1.11.0",
-    "turbo": "^2.0.4"
+    "convex-test": "^0.0.53",
+    "turbo": "^2.0.4",
+    "vitest": "^4.1.7"
   },
   "dependencies": {
     "@auth/core": "^0.37.0",

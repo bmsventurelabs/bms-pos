@@ -60,6 +60,19 @@ export const create = mutation({
     type: v.union(v.literal("product"), v.literal("service")),
     addons: v.optional(v.array(v.string())),
     localCreatedAt: v.optional(v.number()),
+    archived: v.optional(v.boolean()),
+    stockHistory: v.optional(
+      v.array(
+        v.object({
+          type: v.union(v.literal("addition"), v.literal("subtraction"), v.literal("correction")),
+          amount: v.number(),
+          prevQty: v.number(),
+          newQty: v.number(),
+          timestamp: v.number(),
+          reason: v.optional(v.string()),
+        })
+      )
+    ),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -95,6 +108,8 @@ export const create = mutation({
       type: args.type,
       addons: args.addons,
       lastModified: args.localCreatedAt || Date.now(),
+      archived: args.archived || false,
+      stockHistory: args.stockHistory || [],
     });
 
     return productId;
@@ -117,6 +132,19 @@ export const update = mutation({
     type: v.union(v.literal("product"), v.literal("service")),
     addons: v.optional(v.array(v.string())),
     localCreatedAt: v.optional(v.number()),
+    archived: v.optional(v.boolean()),
+    stockHistory: v.optional(
+      v.array(
+        v.object({
+          type: v.union(v.literal("addition"), v.literal("subtraction"), v.literal("correction")),
+          amount: v.number(),
+          prevQty: v.number(),
+          newQty: v.number(),
+          timestamp: v.number(),
+          reason: v.optional(v.string()),
+        })
+      )
+    ),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -147,6 +175,8 @@ export const update = mutation({
       type: args.type,
       addons: args.addons,
       lastModified: args.localCreatedAt || Date.now(),
+      archived: args.archived,
+      stockHistory: args.stockHistory,
     });
 
     return args.productId;
@@ -176,7 +206,8 @@ export const remove = mutation({
       throw new Error("Product not found in this organisation");
     }
 
-    await ctx.db.delete(args.productId);
+    // Archive the product instead of deleting it completely
+    await ctx.db.patch(args.productId, { archived: true });
     return args.productId;
   },
 });

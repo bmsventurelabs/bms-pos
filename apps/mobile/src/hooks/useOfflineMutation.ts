@@ -109,7 +109,7 @@ export function useOfflineMutation<Args extends Record<string, any>, Result = an
 
       // ── Layer 2: Fire with timeout race ───────────────────────────
       try {
-        const { tempId, tempCustomerId, localCreatedAt, ...convexArgs } = finalArgs;
+        const { tempId, tempCustomerId, ...convexArgs } = finalArgs;
         const result = await Promise.race([
           rawMutate(convexArgs as any) as Promise<Result>,
           new Promise<never>((_, reject) =>

@@ -74,6 +74,17 @@ export const create = mutation({
     changeGiven: v.number(),
     status: v.union(v.literal("paid"), v.literal("refunded")),
     localCreatedAt: v.number(),
+    payments: v.optional(
+      v.array(
+        v.object({
+          method: v.union(v.literal("cash"), v.literal("card"), v.literal("eft"), v.literal("credit_wallet")),
+          amount: v.number(),
+        })
+      )
+    ),
+    loyaltyDiscount: v.optional(v.number()),
+    loyaltyPointsRedeemed: v.optional(v.number()),
+    cashbackRedeemed: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -118,6 +129,48 @@ export const create = mutation({
       });
     }
 
+    // Process payments and loyalty updates if customer is linked
+    if (args.customerId) {
+      const customer = await ctx.db.get(args.customerId);
+      if (!customer || customer.organisationId !== args.organisationId) {
+        throw new Error("Customer not found in this organisation");
+      }
+
+      // 1. Process credit wallet payment (increase outstanding credit balance/debt)
+      if (args.payments) {
+        const creditWalletPayment = args.payments.find((p) => p.method === "credit_wallet");
+        if (creditWalletPayment && creditWalletPayment.amount > 0) {
+          const currentDebt = customer.creditBalance || 0;
+          const newDebt = currentDebt + creditWalletPayment.amount;
+          const limit = customer.creditLimit || 0;
+
+          if (newDebt > limit) {
+            throw new Error(`Transaction exceeds credit limit of R${limit.toFixed(2)}`);
+          }
+
+          await ctx.db.patch(args.customerId, {
+            creditBalance: newDebt,
+            lastModified: Date.now(),
+          });
+        }
+      }
+
+      // 2. Deduct loyalty points/cashback redeemed
+      if (args.loyaltyPointsRedeemed && args.loyaltyPointsRedeemed > 0) {
+        const currentPoints = customer.loyaltyPoints || 0;
+        await ctx.db.patch(args.customerId, {
+          loyaltyPoints: Math.max(0, currentPoints - args.loyaltyPointsRedeemed),
+        });
+      }
+
+      if (args.cashbackRedeemed && args.cashbackRedeemed > 0) {
+        const currentCashback = customer.cashbackBalance || 0;
+        await ctx.db.patch(args.customerId, {
+          cashbackBalance: Math.max(0, currentCashback - args.cashbackRedeemed),
+        });
+      }
+    }
+
     // Insert order record
     const orderId = await ctx.db.insert("orders", {
       organisationId: args.organisationId,
@@ -132,30 +185,55 @@ export const create = mutation({
       changeGiven: args.changeGiven,
       status: args.status,
       localCreatedAt: args.localCreatedAt,
+      payments: args.payments,
+      loyaltyDiscount: args.loyaltyDiscount,
+      loyaltyPointsRedeemed: args.loyaltyPointsRedeemed,
+      cashbackRedeemed: args.cashbackRedeemed,
     });
 
-    // Handle loyalty point mechanics if loyalty rewards are active and customer is specified
-    if (args.customerId && args.paymentMethod !== "loyalty") {
+    // Handle loyalty point mechanics (earning points/stamps on direct payments portion)
+    if (args.customerId) {
       const customer = await ctx.db.get(args.customerId);
       const org = await ctx.db.get(args.organisationId);
-      
-      if (customer && org && org.loyaltyType === "points") {
-        // Calculate points based on ratio e.g. R10 = 1 point, so points = total * ratio
-        const ratio = org.loyaltyPointsRatio || 1;
-        const earnedPoints = Math.floor(args.total * ratio);
-        
-        if (earnedPoints > 0) {
-          const currentPoints = customer.loyaltyPoints || 0;
-          await ctx.db.patch(args.customerId, {
-            loyaltyPoints: currentPoints + earnedPoints,
-          });
+
+      if (customer && org) {
+        // Calculate eligible spending amount (cash/card/eft portion only)
+        let eligibleSpend = args.total;
+        if (args.payments) {
+          eligibleSpend = args.payments
+            .filter((p) => p.method === "cash" || p.method === "card" || p.method === "eft")
+            .reduce((sum, p) => sum + p.amount, 0);
+        } else if (args.paymentMethod === "loyalty") {
+          eligibleSpend = 0; // single loyalty payment does not earn loyalty points
         }
-      } else if (customer && org && org.loyaltyType === "stamps") {
-        // Increment stamp count
-        const currentStamps = customer.loyaltyStamps || 0;
-        await ctx.db.patch(args.customerId, {
-          loyaltyStamps: currentStamps + 1,
-        });
+
+        if (eligibleSpend > 0) {
+          if (org.loyaltyType === "points") {
+            const ratio = org.loyaltyPointsRatio || 1;
+            const earnedPoints = Math.floor(eligibleSpend * ratio);
+
+            if (earnedPoints > 0) {
+              const currentPoints = customer.loyaltyPoints || 0;
+              await ctx.db.patch(args.customerId, {
+                loyaltyPoints: currentPoints + earnedPoints,
+              });
+            }
+          } else if (org.loyaltyType === "stamps") {
+            const currentStamps = customer.loyaltyStamps || 0;
+            await ctx.db.patch(args.customerId, {
+              loyaltyStamps: currentStamps + 1,
+            });
+          } else if (org.loyaltyType === "cashback") {
+            const rate = org.loyaltyCashbackRate || 0;
+            const earnedCashback = eligibleSpend * (rate / 100);
+            if (earnedCashback > 0) {
+              const currentCashback = customer.cashbackBalance || 0;
+              await ctx.db.patch(args.customerId, {
+                cashbackBalance: currentCashback + earnedCashback,
+              });
+            }
+          }
+        }
       }
     }
 

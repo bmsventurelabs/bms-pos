@@ -51,6 +51,19 @@ export default defineSchema({
     type: v.optional(v.union(v.literal("product"), v.literal("service"))),
     addons: v.optional(v.array(v.string())),
     lastModified: v.optional(v.number()),
+    archived: v.optional(v.boolean()),
+    stockHistory: v.optional(
+      v.array(
+        v.object({
+          type: v.union(v.literal("addition"), v.literal("subtraction"), v.literal("correction")),
+          amount: v.number(),
+          prevQty: v.number(),
+          newQty: v.number(),
+          timestamp: v.number(),
+          reason: v.optional(v.string()),
+        })
+      )
+    ),
   })
     .index("by_organisation_id", ["organisationId"]),
   members: defineTable({
@@ -83,10 +96,32 @@ export default defineSchema({
     creditLimit: v.optional(v.number()),
     creditBalance: v.optional(v.number()),
     lastModified: v.optional(v.number()),
+    imageUrl: v.optional(v.string()),
+    vehicles: v.optional(
+      v.array(
+        v.object({
+          plate: v.string(),
+          model: v.string(),
+        })
+      )
+    ),
   })
     .index("by_organisation_id", ["organisationId"])
     .index("by_phone", ["phone"])
     .index("by_organisation_id_and_phone", ["organisationId", "phone"]),
+  customerCreditTransactions: defineTable({
+    organisationId: v.id("organisations"),
+    customerId: v.id("customers"),
+    type: v.union(v.literal("charge"), v.literal("repayment"), v.literal("limit_change")),
+    amount: v.number(),
+    previousBalance: v.number(),
+    newBalance: v.number(),
+    cashierId: v.id("users"),
+    cashierName: v.string(),
+    timestamp: v.number(),
+  })
+    .index("by_customer_id", ["customerId"])
+    .index("by_organisation_id", ["organisationId"]),
   orders: defineTable({
     organisationId: v.id("organisations"),
     customerId: v.optional(v.id("customers")),
@@ -111,6 +146,17 @@ export default defineSchema({
     changeGiven: v.number(),
     status: v.union(v.literal("paid"), v.literal("refunded"), v.literal("open")),
     localCreatedAt: v.number(),
+    payments: v.optional(
+      v.array(
+        v.object({
+          method: v.union(v.literal("cash"), v.literal("card"), v.literal("eft"), v.literal("credit_wallet")),
+          amount: v.number(),
+        })
+      )
+    ),
+    loyaltyDiscount: v.optional(v.number()),
+    loyaltyPointsRedeemed: v.optional(v.number()),
+    cashbackRedeemed: v.optional(v.number()),
     orderSource: v.optional(
       v.union(v.literal("whatsapp"), v.literal("ecommerce"), v.literal("marketplace"), v.literal("pos"))
     ),

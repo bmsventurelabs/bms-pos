@@ -708,7 +708,7 @@ export default function OperationsScreen() {
   };
 
   // --- Filter services from products catalog ---
-  const services = productsList?.filter(p => p.type === "service") || [];
+  const services = productsList?.filter(p => p.type === "service" && !p.archived) || [];
 
   // --- Kanban Column lane item grouping ---
   const queueList = queueItems?.filter(item => item.status === "queue") || [];
@@ -793,12 +793,14 @@ export default function OperationsScreen() {
 
     setIsSubmitting(true);
     try {
+      const tempId = `offline_vehicle_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
       const payload = {
         organisationId: activeOrgId as any,
         vehiclePlate: vehiclePlate.trim(),
         vehicleModel: vehicleModel.trim(),
         productId: selectedProductId as any,
         customerId: selectedCustomerId as any || undefined,
+        tempId,
       };
 
       if (!isOnline) {
@@ -808,7 +810,7 @@ export default function OperationsScreen() {
         // Optimistic local cache update
         const currentQueue = queueItems || [];
         const localItem = {
-          _id: `offline_vehicle_${Date.now()}`,
+          _id: tempId,
           organisationId: activeOrgId,
           vehiclePlate: vehiclePlate.trim().toUpperCase(),
           vehicleModel: vehicleModel.trim(),
@@ -1038,6 +1040,7 @@ export default function OperationsScreen() {
       const bookingTime = new Date(selectedDate);
       bookingTime.setHours(selectedHour, 0, 0, 0);
 
+      const tempId = `offline_booking_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
       const payload = {
         organisationId: activeOrgId as any,
         customerId: bookingCustomerId as any,
@@ -1046,6 +1049,7 @@ export default function OperationsScreen() {
         bookingTime: bookingTime.getTime(),
         durationMinutes: bookingDuration,
         notes: bookingNotes.trim() || undefined,
+        tempId,
       };
 
       if (!isOnline) {
@@ -1057,7 +1061,7 @@ export default function OperationsScreen() {
         const stylistUser = members?.find(m => m.userId === bookingStylistId);
         
         const localBooking = {
-          _id: `offline_booking_${Date.now()}`,
+          _id: tempId,
           organisationId: activeOrgId,
           customerId: bookingCustomerId,
           productId: bookingProductId,
@@ -2192,6 +2196,50 @@ export default function OperationsScreen() {
                 </Text>
               </View>
             )}
+
+            {/* Choose Customer's Linked Vehicles Quick-Fill Section */}
+            {selectedCustomerId && (
+              (() => {
+                const selectedCustObj = customers?.find((c: any) => c._id === selectedCustomerId);
+                const linkedVehicles = selectedCustObj?.vehicles || [];
+                if (linkedVehicles.length === 0) return null;
+
+                return (
+                  <View gap="xs" style={{ marginTop: Spacing.xs }}>
+                    <Text variant="caption" weight="bold" color="textSecondary">Select Customer's Vehicle:</Text>
+                    <ScrollView 
+                      horizontal 
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{ gap: Spacing.xs, paddingVertical: Spacing.xs }}
+                    >
+                      {linkedVehicles.map((v: any, index: number) => (
+                        <TouchableOpacity
+                          key={index}
+                          activeOpacity={0.8}
+                          onPress={() => {
+                            setVehiclePlate(v.plate);
+                            setVehicleModel(v.model);
+                            showToast(`Vehicle ${v.plate} auto-selected!`, "info");
+                          }}
+                          style={{
+                            paddingHorizontal: Spacing.md,
+                            paddingVertical: Spacing.sm,
+                            borderRadius: Radius.xl,
+                            borderWidth: 1.5,
+                            borderColor: vehiclePlate.toUpperCase() === v.plate.toUpperCase() ? theme.primary : theme.border,
+                            backgroundColor: vehiclePlate.toUpperCase() === v.plate.toUpperCase() ? theme.primaryLight : theme.panel,
+                          }}
+                        >
+                          <Text variant="caption" weight="bold" color={vehiclePlate.toUpperCase() === v.plate.toUpperCase() ? "primaryText" : "textSecondary"}>
+                            🚗 {v.plate} ({v.model})
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </ScrollView>
+                  </View>
+                );
+              })()
+            )}
           </View>
 
           {/* Service Selector Chips */}
@@ -3223,7 +3271,7 @@ export default function OperationsScreen() {
             ) : (
               <ScrollView style={{ flex: 1, maxHeight: 300 }} showsVerticalScrollIndicator={false}>
                 <View gap="sm">
-                  {productsList.map((prod: any) => {
+                  {productsList.filter((p: any) => !p.archived).map((prod: any) => {
                     const qty = draftOrderItems[prod._id] || 0;
                     return (
                       <Card key={prod._id} border style={{ padding: Spacing.md, borderColor: theme.border }}>
@@ -3705,7 +3753,7 @@ export default function OperationsScreen() {
             <Text variant="bodySm" weight="bold">Select Products</Text>
             {productsList && productsList.length > 0 ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.xs, paddingVertical: 4 }}>
-                {productsList.map((prod: any) => {
+                {productsList.filter((p: any) => !p.archived).map((prod: any) => {
                   const qty = simItems[prod._id] || 0;
                   return (
                     <TouchableOpacity

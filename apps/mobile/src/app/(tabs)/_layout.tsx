@@ -4,6 +4,38 @@ import { Platform } from "react-native";
 import { useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
+import { useBottomSheetContext } from "@/context/BottomSheetContext";
+import { BottomTabBar } from "@react-navigation/bottom-tabs";
+import Animated, { useAnimatedStyle, withTiming } from "react-native-reanimated";
+
+function AnimatedTabBar(props: any) {
+  const { isAnySheetOpen } = useBottomSheetContext();
+
+  const animatedStyle = useAnimatedStyle(() => {
+    const tabHeight = Platform.OS === "ios" ? 88 : 64;
+    return {
+      height: withTiming(isAnySheetOpen ? 0 : tabHeight, {
+        duration: 250,
+      }),
+      opacity: withTiming(isAnySheetOpen ? 0 : 1, {
+        duration: 200,
+      }),
+      transform: [
+        {
+          translateY: withTiming(isAnySheetOpen ? tabHeight : 0, {
+            duration: 250,
+          }),
+        },
+      ],
+    };
+  });
+
+  return (
+    <Animated.View style={[animatedStyle, { overflow: "hidden", backgroundColor: "#080C14" }]}>
+      <BottomTabBar {...props} />
+    </Animated.View>
+  );
+}
 
 export default function TabsLayout() {
   const theme = useThemeColors();
@@ -30,6 +62,7 @@ export default function TabsLayout() {
 
   return (
     <Tabs
+      tabBar={(props) => <AnimatedTabBar {...props} />}
       screenOptions={{
         headerShown: false,
         tabBarActiveTintColor: "#00B4F0",   // Bright neon sky cyan for active focus

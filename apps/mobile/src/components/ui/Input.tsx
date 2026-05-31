@@ -58,13 +58,15 @@ export const Input: React.FC<InputProps> = ({
 
   const wrapperStyle: ViewStyle = {
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: rest.multiline ? "flex-start" : "center",
     borderWidth: error ? 0 : (focused ? 1.5 : 1),
     borderColor: borderCol,
     borderRadius: Radius["2xl"], // Highly rounded startup inputs
     backgroundColor: error ? theme.errorLight : theme.panel, // Clean light red or light grey background
     paddingHorizontal: 20,
-    height: 48,
+    height: rest.multiline ? undefined : 48,
+    minHeight: rest.multiline ? 80 : undefined,
+    paddingVertical: rest.multiline ? Spacing.sm : 0,
     gap: Spacing.sm,
   };
 
@@ -72,7 +74,8 @@ export const Input: React.FC<InputProps> = ({
     flex: 1,
     color: theme.text,
     fontSize: 15,
-    paddingVertical: Spacing.sm,
+    paddingVertical: rest.multiline ? 0 : Spacing.sm,
+    textAlignVertical: rest.multiline ? "top" : "center",
     ...Platform.select({
       web: {
         outlineStyle: "none",

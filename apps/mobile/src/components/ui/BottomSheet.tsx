@@ -3,6 +3,7 @@ import { StyleSheet, ViewStyle, Platform, Modal, Pressable } from "react-native"
 import { useThemeColors } from "./theme-provider";
 import { Radius, Spacing, Shadows } from "./theme";
 import { View } from "./View";
+import { useBottomSheetContext } from "../../context/BottomSheetContext";
 
 // Dynamically import @gorhom/bottom-sheet components only on Native systems to prevent Web warnings/crashes
 let GorhomBottomSheet: any = null;
@@ -37,20 +38,31 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 }) => {
   const theme = useThemeColors();
   const sheetRef = useRef<any>(null);
+  const { setSheetOpen } = useBottomSheetContext();
+  const sheetId = useRef(Math.random().toString(36).substring(7)).current;
+
+  // Track bottom sheet state globally to hide bottom navigation
+  useEffect(() => {
+    setSheetOpen(sheetId, isOpen);
+    return () => {
+      setSheetOpen(sheetId, false);
+    };
+  }, [isOpen, sheetId, setSheetOpen]);
 
   // Setup default snap points if none provided
   const finalSnapPoints = useMemo(() => snapPoints || ["25%", "50%", "85%"], [snapPoints]);
+  const targetIndex = useMemo(() => finalSnapPoints.length > 1 ? 1 : 0, [finalSnapPoints]);
 
   // Sync open state with Gorhom bottom sheet on native platforms
   useEffect(() => {
     if (Platform.OS !== "web" && sheetRef.current) {
       if (isOpen) {
-        sheetRef.current.snapToIndex(1);
+        sheetRef.current.snapToIndex(targetIndex);
       } else {
         sheetRef.current.close();
       }
     }
-  }, [isOpen]);
+  }, [isOpen, targetIndex]);
 
   const handleSheetChanges = useCallback(
     (index: number) => {
@@ -110,11 +122,13 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     );
   }
 
+  const ContentContainer = BottomSheetView || View;
+
   // 📱 2. High-Performance Native Gorhom Bottom Sheet
   return (
     <GorhomBottomSheet
       ref={sheetRef}
-      index={isOpen ? 1 : -1}
+      index={isOpen ? targetIndex : -1}
       snapPoints={finalSnapPoints}
       onChange={handleSheetChanges}
       enablePanDownToClose
@@ -132,7 +146,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         height: 4.5,
       }}
     >
-      <BottomSheetView
+      <ContentContainer
         style={[
           styles.contentContainer,
           {
@@ -142,7 +156,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         ]}
       >
         {children}
-      </BottomSheetView>
+      </ContentContainer>
     </GorhomBottomSheet>
   );
 };
@@ -158,7 +172,7 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingHorizontal: Spacing.lg,
     paddingTop: Spacing.xs,
-    paddingBottom: Spacing.xl * 1.5,
+    paddingBottom: Platform.OS === "ios" ? Spacing.lg : Spacing.md,
   },
   // Web Fallback Layout Styles
   webOverlay: {
@@ -176,7 +190,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 0,
     paddingHorizontal: Spacing.lg,
     paddingTop: Spacing.xs,
-    paddingBottom: Spacing.xl * 1.5,
+    paddingBottom: Platform.OS === "ios" ? Spacing.lg : Spacing.md,
   },
   webHandleContainer: {
     alignItems: "center",

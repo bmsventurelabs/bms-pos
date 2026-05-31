@@ -96,15 +96,32 @@ export const addQueueItem = mutation({
 
     await checkMembership(ctx, userId, args.organisationId);
 
+    const plateClean = args.vehiclePlate.trim().toUpperCase();
+    const modelClean = args.vehicleModel.trim();
+
     const id = await ctx.db.insert("carWashQueue", {
       organisationId: args.organisationId,
-      vehiclePlate: args.vehiclePlate.trim().toUpperCase(),
-      vehicleModel: args.vehicleModel.trim(),
+      vehiclePlate: plateClean,
+      vehicleModel: modelClean,
       productId: args.productId,
       customerId: args.customerId,
       status: "queue",
       lastModified: args.localCreatedAt || Date.now(),
     });
+
+    // Auto-link vehicle to customer profile if attached
+    if (args.customerId) {
+      const customer = await ctx.db.get(args.customerId);
+      if (customer) {
+        const currentVehicles = customer.vehicles || [];
+        const exists = currentVehicles.some(v => v.plate.toUpperCase() === plateClean);
+        if (!exists) {
+          await ctx.db.patch(args.customerId, {
+            vehicles: [...currentVehicles, { plate: plateClean, model: modelClean }],
+          });
+        }
+      }
+    }
 
     return id;
   },
