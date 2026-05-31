@@ -119,3 +119,9 @@ import { Avatar } from "@/components/ui/Avatar";
 - **Build all workspace targets**: `pnpm build`
 - **Lint all workspaces**: `pnpm lint`
 - **Clean builds and caches**: `pnpm clean`
+
+---
+
+## 📄 Author
+
+**BMS Venture Labs (Pty) Ltd**

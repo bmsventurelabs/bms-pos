@@ -1,12 +1,13 @@
 {
   "name": "bms-pos",
+  "author": "BMS Venture Labs (Pty) Ltd",
   "private": true,
   "packageManager": "pnpm@9.1.4",
   "scripts": {
     "build": "turbo build",
     "dev": "turbo dev",
-    "dev:mobile": "pnpm --filter mobile start",
-    "dev:mobile:clear": "pnpm --filter mobile start -- --clear",
+    "dev:mobile": "pnpm --filter bms-pos-mobile start",
+    "dev:mobile:clear": "pnpm --filter bms-pos-mobile start -- --clear",
     "lint": "turbo lint",
     "clean": "turbo clean"
   },

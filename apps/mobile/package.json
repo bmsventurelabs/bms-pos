@@ -1,7 +1,8 @@
 {
-  "name": "mobile",
+  "name": "bms-pos-mobile",
   "main": "expo-router/entry",
   "version": "1.0.0",
+  "author": "BMS Venture Labs (Pty) Ltd",
   "dependencies": {
     "@convex-dev/auth": "^0.0.92",
     "@expo/ui": "~55.0.17",
