@@ -114,7 +114,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Absolute positioning above device bottom tab/system safe areas
   const toastStyle: ViewStyle = {
     position: "absolute",
-    bottom: insets.bottom + Spacing.lg + 10,
+    bottom: insets.bottom + Spacing.lg + (Platform.OS === "ios" ? 76 : 60) + 12,
     left: Spacing.lg,
     right: Spacing.lg,
     alignSelf: "center",

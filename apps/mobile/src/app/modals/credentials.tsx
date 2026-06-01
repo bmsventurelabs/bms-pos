@@ -1,76 +1,135 @@
 import React, { useState } from "react";
-import { StyleSheet, ScrollView, TouchableOpacity, Platform, Keyboard } from "react-native";
+import { StyleSheet, ScrollView, TouchableOpacity, Keyboard } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { useMutation, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { useOfflineMutation } from "@/hooks/useOfflineMutation";
-import { X, Lock, Check } from "lucide-react-native";
+import { X, Smartphone, ArrowRight, Check } from "lucide-react-native";
+import { getFriendlyErrorMessage } from "@/lib/errors";
 
 // UI System Components
 import { View } from "@/components/ui/View";
 import { Text } from "@/components/ui/Text";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
+import { PhoneInput } from "@/components/ui/PhoneInput";
 import { OtpInput } from "@/components/ui/OtpInput";
 import { useToast } from "@/components/ui/Toast";
 import { useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
 import { api } from "../../../../../convex/_generated/api";
 
-export default function CredentialsModal() {
+export default function PhoneChangerModal() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
   const theme = useThemeColors();
   const { showToast } = useToast();
 
   // Queries & Mutations
   const user = useQuery(api.users.viewer);
-  const { mutate: updatePin } = useOfflineMutation(api.users.updatePin);
+  const { mutate: requestPhoneChange } = useOfflineMutation(api.users.requestPhoneChange);
+  const { mutate: verifyCurrentPhoneCode } = useOfflineMutation(api.users.verifyCurrentPhoneCode);
+  const { mutate: verifyPhoneChange } = useOfflineMutation(api.users.verifyPhoneChange);
 
   // Local Form State
-  const [pin, setPin] = useState("");
-  const [confirmPin, setConfirmPin] = useState("");
-  const [step, setStep] = useState<"new" | "confirm">("new");
-  const [isSaving, setIsSaving] = useState(false);
+  const [phoneFormatted, setPhoneFormatted] = useState("");
+  const [phoneRaw, setPhoneRaw] = useState("");
+  const [countryCode, setCountryCode] = useState("+27");
+
+  const [currentCode, setCurrentCode] = useState("");
+  const [newCode, setNewCode] = useState("");
+  const [step, setStep] = useState<"new" | "verify_current" | "verify_new">("new");
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
 
-  const handleNextStep = () => {
-    if (pin.length !== 4) {
-      setError("Please input a complete 4-digit PIN");
-      showToast("PIN must be exactly 4 digits", "error");
-      return;
-    }
-    setError("");
-    setStep("confirm");
+  const getE164Number = () => {
+    if (!phoneRaw) return "";
+    if (phoneRaw.startsWith("+")) return phoneRaw;
+    const cleaned = phoneRaw.replace(/^0+/, "");
+    return `${countryCode}${cleaned}`;
   };
 
-  const handleSavePin = async (confirmedPinCode: string) => {
-    if (pin !== confirmedPinCode) {
-      setError("PIN codes do not match. Please try again.");
-      showToast("PIN confirmation failed", "error");
-      setConfirmPin("");
-      setStep("new");
+  const handleRequestCodes = async () => {
+    if (!phoneRaw || phoneRaw.length < 9) {
+      setError("Please enter a valid mobile number.");
       return;
     }
 
     setError("");
-    setIsSaving(true);
+    setIsSubmitting(true);
     Keyboard.dismiss();
 
     try {
-      await updatePin({ pin });
-      showToast("POS checkout PIN updated successfully!", "success");
+      const formattedNumber = getE164Number();
+      await requestPhoneChange({ newPhone: formattedNumber });
+      showToast("Verification codes sent successfully!", "success");
+      setStep("verify_current");
+    } catch (err: any) {
+      const friendly = getFriendlyErrorMessage(err);
+      setError(friendly);
+      showToast(friendly, "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleVerifyCurrent = async () => {
+    if (currentCode.length !== 6) {
+      setError("Please enter the complete 6-digit code.");
+      return;
+    }
+
+    setError("");
+    setIsSubmitting(true);
+    Keyboard.dismiss();
+
+    try {
+      await verifyCurrentPhoneCode({ currentCode });
+      setStep("verify_new");
+    } catch (err: any) {
+      const friendly = getFriendlyErrorMessage(err);
+      setError(friendly);
+      showToast(friendly, "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleVerifyNew = async () => {
+    if (newCode.length !== 6) {
+      setError("Please enter the complete 6-digit code.");
+      return;
+    }
+
+    setError("");
+    setIsSubmitting(true);
+    Keyboard.dismiss();
+
+    try {
+      await verifyPhoneChange({
+        currentCode,
+        newCode,
+      });
+      showToast("Phone number updated successfully!", "success");
       router.back();
     } catch (err: any) {
-      showToast(err.message || "Failed to update security PIN", "error");
+      const friendly = getFriendlyErrorMessage(err);
+      setError(friendly);
+      showToast(friendly, "error");
     } finally {
-      setIsSaving(false);
+      setIsSubmitting(false);
     }
+  };
+
+  // Helper to mask existing number (e.g. +27712345678 -> +27******678)
+  const maskPhoneNumber = (num?: string) => {
+    if (!num) return "your current number";
+    if (num.length < 7) return num;
+    return `${num.slice(0, 3)}******${num.slice(-3)}`;
   };
 
   return (
     <View flex bg="background" style={{ paddingTop: Spacing.md }}>
-      {/* Header bar */}
+      {/* Header bar - No subtitles */}
       <View 
         row 
         align="center" 
@@ -81,8 +140,7 @@ export default function CredentialsModal() {
         style={{ height: 60, borderBottomColor: theme.border }}
       >
         <View>
-          <Text variant="h3" weight="bold">POS Credentials</Text>
-          <Text variant="caption" color="textSecondary">Secure terminal authorization PIN</Text>
+          <Text variant="h3" weight="bold">Change Phone Number</Text>
         </View>
         <TouchableOpacity 
           activeOpacity={0.7}
@@ -107,85 +165,130 @@ export default function CredentialsModal() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ padding: Spacing.lg, gap: Spacing.lg }}
       >
-        {/* Lock Info Box */}
-        <Card border style={{ padding: Spacing.lg, gap: Spacing.sm, borderColor: theme.border }}>
+        {/* Info Banner */}
+        <Card border style={{ padding: Spacing.md, gap: Spacing.sm, borderColor: theme.border }}>
           <View row align="center" gap="sm">
-            <Lock size={20} color={theme.primary} />
-            <Text variant="body" weight="bold">Checkout Security PIN</Text>
+            <Smartphone size={18} color={theme.primary} />
+            <Text variant="body" weight="bold">Verification Required</Text>
           </View>
           <Text variant="bodySm" color="textSecondary">
-            Your security PIN is required to complete cash register checkouts, handle sales refunds, and access staff payouts reporting ledger.
+            To change your phone number, verification codes will be sent to both your current number and your new number.
           </Text>
         </Card>
 
-        {/* Input step */}
-        {step === "new" ? (
-          <View gap="lg" style={{ marginTop: Spacing.md }}>
-            <View>
-              <Text variant="body" weight="bold">Create New POS PIN</Text>
-              <Text variant="caption" color="textSecondary">Type in a new 4-digit code below</Text>
-            </View>
-
-            <OtpInput
-              length={4}
-              value={pin}
-              onChangeText={(text) => {
-                setPin(text);
+        {/* Multi-Step Forms */}
+        {step === "new" && (
+          <View gap="md" style={{ marginTop: Spacing.xs }}>
+            <PhoneInput
+              label="New Phone Number"
+              value={phoneFormatted}
+              onChangeText={(formatted, raw, country) => {
+                setPhoneFormatted(formatted);
+                setPhoneRaw(raw);
+                setCountryCode(country.code);
                 if (error) setError("");
               }}
               error={error}
-              helperText="Only numerical digits are allowed"
+              autoFocus
             />
 
             <Button
               size="lg"
               variant="solid"
               color="primary"
-              label="Confirm PIN Code"
-              onPress={handleNextStep}
-              style={{ marginTop: Spacing.md, borderRadius: Radius.xl, height: 48 }}
+              loading={isSubmitting}
+              iconRight={<ArrowRight size={18} color="white" />}
+              label="Send Verification Codes"
+              onPress={handleRequestCodes}
+              style={{ marginTop: Spacing.xs, borderRadius: Radius.xl, height: 48 }}
             />
           </View>
-        ) : (
-          <View gap="lg" style={{ marginTop: Spacing.md }}>
-            <View>
-              <Text variant="body" weight="bold">Confirm PIN Code</Text>
-              <Text variant="caption" color="textSecondary">Re-enter the 4-digit code to confirm</Text>
+        )}
+
+        {step === "verify_current" && (
+          <View gap="md" style={{ marginTop: Spacing.xs }}>
+            <View style={{ alignItems: "center", marginBottom: Spacing.sm }}>
+              <Text variant="body" weight="bold">Verify Current Phone</Text>
+              <Text variant="caption" color="textSecondary" style={{ marginTop: 4, textAlign: "center" }}>
+                Enter the 6-digit code sent to {maskPhoneNumber(user?.phone)}
+              </Text>
             </View>
 
-            <OtpInput
-              length={4}
-              value={confirmPin}
-              onChangeText={(text) => {
-                setConfirmPin(text);
-                if (error) setError("");
-              }}
-              onComplete={handleSavePin}
-              error={error}
-              helperText="Re-type code to secure your session"
-            />
+            <View centered style={{ width: "100%", paddingHorizontal: Spacing.md }}>
+              <OtpInput
+                length={6}
+                value={currentCode}
+                onChangeText={(text) => {
+                  setCurrentCode(text);
+                  if (error) setError("");
+                }}
+                error={error}
+              />
+            </View>
 
             <View row gap="sm" style={{ marginTop: Spacing.md }}>
               <Button
                 size="lg"
                 variant="soft"
                 color="neutral"
-                label="Go Back"
-                onPress={() => {
-                  setConfirmPin("");
-                  setStep("new");
+                label="Back"
+                onPress={() => setStep("new")}
+                style={{ flex: 1, borderRadius: Radius.xl, height: 48 }}
+              />
+              <Button
+                size="lg"
+                variant="solid"
+                color="primary"
+                loading={isSubmitting}
+                disabled={currentCode.length !== 6}
+                label="Next"
+                onPress={handleVerifyCurrent}
+                style={{ flex: 2, borderRadius: Radius.xl, height: 48 }}
+              />
+            </View>
+          </View>
+        )}
+
+        {step === "verify_new" && (
+          <View gap="md" style={{ marginTop: Spacing.xs }}>
+            <View style={{ alignItems: "center", marginBottom: Spacing.sm }}>
+              <Text variant="body" weight="bold">Verify New Phone</Text>
+              <Text variant="caption" color="textSecondary" style={{ marginTop: 4, textAlign: "center" }}>
+                Enter the 6-digit code sent to {phoneFormatted}
+              </Text>
+            </View>
+
+            <View centered style={{ width: "100%", paddingHorizontal: Spacing.md }}>
+              <OtpInput
+                length={6}
+                value={newCode}
+                onChangeText={(text) => {
+                  setNewCode(text);
+                  if (error) setError("");
                 }}
+                error={error}
+              />
+            </View>
+
+            <View row gap="sm" style={{ marginTop: Spacing.md }}>
+              <Button
+                size="lg"
+                variant="soft"
+                color="neutral"
+                label="Back"
+                onPress={() => setStep("verify_current")}
                 style={{ flex: 1, borderRadius: Radius.xl, height: 48 }}
               />
               <Button
                 size="lg"
                 variant="solid"
                 color="success"
-                loading={isSaving}
-                iconLeft={<Check size={18} color={theme.white} />}
-                label="Save Secure PIN"
-                onPress={() => handleSavePin(confirmPin)}
-                style={{ flex: 1, borderRadius: Radius.xl, height: 48 }}
+                loading={isSubmitting}
+                disabled={newCode.length !== 6}
+                iconLeft={<Check size={18} color="white" />}
+                label="Verify & Change"
+                onPress={handleVerifyNew}
+                style={{ flex: 2, borderRadius: Radius.xl, height: 48 }}
               />
             </View>
           </View>
@@ -194,3 +297,5 @@ export default function CredentialsModal() {
     </View>
   );
 }
+
+const styles = StyleSheet.create({});

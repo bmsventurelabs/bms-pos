@@ -67,7 +67,9 @@ export interface OfflineOp {
     | "salon_assign"
     | "product_create"
     | "product_update"
-    | "product_delete";
+    | "product_delete"
+    | "expense_create"
+    | "category_create";
   mutationName: string;
   payload: any;
   localCreatedAt: number;
@@ -117,6 +119,10 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const createProduct = useMutation(api.products.create);
   const updateProduct = useMutation(api.products.update);
   const removeProduct = useMutation(api.products.remove);
+
+  // Expense/Category mutations
+  const createExpense = useMutation(api.expenses.createExpense);
+  const createCategory = useMutation(api.expenses.createCategory);
 
   const cacheKey = activeOrgId ? `offline_orders:${activeOrgId}` : "";
   const opsCacheKey = activeOrgId ? `offline_ops:${activeOrgId}` : "";
@@ -215,6 +221,12 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const { localCreatedAt, ...deletePayload } = convexPayload;
           return removeProduct(deletePayload);
         }
+        case "expense_create":
+          return createExpense(convexPayload);
+        case "category_create": {
+          const { tempId: unusedTempId, ...categoryPayload } = convexPayload;
+          return createCategory(categoryPayload);
+        }
         default:
           throw new Error(`Unsupported mutation type: ${type}`);
       }
@@ -307,6 +319,19 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
             // Update local salon bookings cache
             if (activeOrgId) {
               await updateLocalCacheId(`cache:salon_bookings:${activeOrgId}`, tempId, resultId);
+            }
+          } else if (op.type === "category_create" && op.payload.tempId && resultId) {
+            const tempId = op.payload.tempId;
+            console.log(`[Sync Engine] Translating category tempId ${tempId} -> ${resultId}`);
+
+            // Replace in remaining operations in the queue
+            for (let j = i + 1; j < opsToSync.length; j++) {
+              opsToSync[j].payload = deepReplaceValue(opsToSync[j].payload, tempId, resultId);
+            }
+
+            // Update local categories cache
+            if (activeOrgId) {
+              await updateLocalCacheId(`cache:expense_categories:${activeOrgId}`, tempId, resultId);
             }
           }
         } catch (error: any) {

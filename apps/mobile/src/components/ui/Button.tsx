@@ -131,6 +131,7 @@ export const Button: React.FC<ButtonProps> = ({
             <Text
               variant={txtVariant}
               weight={txtWeight}
+              numberOfLines={1}
               style={[
                 { color: textColor, lineHeight: undefined },
                 labelStyle

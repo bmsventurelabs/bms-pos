@@ -1,743 +1,1116 @@
-import React, { useState, useEffect } from "react";
-import { StyleSheet, TouchableOpacity, ScrollView, Platform, Vibration, TextInput, ActivityIndicator, Image, Dimensions } from "react-native";
+import React, { useState, useMemo } from "react";
+import { formatPhoneNumber, formatCurrency } from "@/lib/formatters";
+import { StyleSheet, ScrollView, TouchableOpacity, Platform, ActivityIndicator, KeyboardAvoidingView, Modal, Image as RNImage } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useQuery } from "convex/react";
-import { Settings, Search, X, Check, ShoppingCart, Trash2, ChevronUp, Sparkles, Layers, Info, Package } from "lucide-react-native";
+import { useRouter } from "expo-router";
+import { useQuery, useMutation } from "convex/react";
+import { useOfflineQuery } from "@/hooks/useOfflineQuery";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
+import { useConnection } from "@/context/ConnectionContext";
+import { useSync } from "@/context/SyncContext";
+import { setCachedData } from "@/lib/storage";
+import { X, UserPlus, User, Search, Phone, Mail, Coins, Ticket, Sparkles, CreditCard, Save, Plus, ArrowUpRight, Camera, Edit2, Trash2, Clock, History, ChevronRight, RefreshCw, Settings } from "lucide-react-native";
+import * as ImagePicker from "expo-image-picker";
 
-// UI System Components
 import { View } from "@/components/ui/View";
 import { Text } from "@/components/ui/Text";
 import { Card } from "@/components/ui/Card";
-import { Avatar } from "@/components/ui/Avatar";
+import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { Avatar } from "@/components/ui/Avatar";
 import { useToast } from "@/components/ui/Toast";
-import { BottomSheet } from "@/components/ui/BottomSheet";
-import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
-import { Spacing, Radius, Shadows } from "@/components/ui/theme";
+import { useThemeColors, useTheme } from "@/components/ui/theme-provider";
+import { Spacing, Radius } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
-import { useRouter } from "expo-router";
 import { api } from "../../../../../convex/_generated/api";
-import { CheckoutWizard } from "@/components/CheckoutWizard";
-import { useOfflineQuery } from "@/hooks/useOfflineQuery";
-import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
+import { Tabs } from "@/components/ui/Tabs";
+import { PhoneInput } from "@/components/ui/PhoneInput";
+import { RegisterCustomerModal } from "@/components/RegisterCustomerModal";
 
-interface Product {
+interface Customer {
   _id: string;
   _creationTime: number;
   organisationId: string;
   name: string;
-  description?: string;
+  phone?: string;
+  email?: string;
+  loyaltyPoints?: number;
+  loyaltyStamps?: number;
+  cashbackBalance?: number;
+  creditLimit?: number;
+  creditBalance?: number;
   imageUrl?: string;
-  price: number;
-  cost?: number;
-  qtyAvailable?: number;
-  type?: "product" | "service";
-  addons?: string[];
-  archived?: boolean;
+  imageSignedUrl?: string;
+  vehicles?: { plate: string; model: string }[];
 }
 
-interface CartItem {
-  product: Product;
-  qty: number;
-  selectedAddons: string[];
-  pricePaid: number; // base price + selected addons cost
-}
-
-export default function PosHome() {
+export default function CustomersScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const theme = useThemeColors();
   const { isDark } = useTheme();
   const { showToast } = useToast();
+  
+  const { isOnline } = useConnection();
+  const { addOfflineOpToQueue, offlineQueue, offlineOpsQueue, triggerManualSync } = useSync();
+  const pendingCount = (offlineQueue?.length || 0) + (offlineOpsQueue?.length || 0);
+  
+  const { activeOrgId, activeOrg } = useOrganization();
 
-  const SCREEN_HEIGHT = Dimensions.get("window").height;
-  const addonSheetHeight = SCREEN_HEIGHT * 0.52;
-
-  // Queries & Context
-  const user = useQuery(api.users.viewer);
-  const { activeOrg, activeOrgId } = useOrganization();
-
-  // Fetch catalogue list from Convex with offline AsyncStorage cache fallback
-  const { data: productsList, isOfflineData: isProductsOffline } = useOfflineQuery<Product[]>(
-    api.products.list,
+  const { data: customerList } = useOfflineQuery<Customer[]>(
+    api.customers.list,
     activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
-    `cache:products:${activeOrgId}`
+    `cache:customers:${activeOrgId}`
   );
 
-  // Search & Segment Tab State
-  const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<"products" | "services">("products");
+  const orgDetails = useQuery(
+    api.organisations.get,
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+  );
 
-  // Cart State
-  const [cart, setCart] = useState<CartItem[]>([]);
+  const ordersList = useQuery(
+    api.orders.list,
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+  );
 
-  // Modals / Bottom Sheets Control
-  const [addonSheetOpen, setAddonSheetOpen] = useState(false);
-  const [selectedService, setSelectedService] = useState<Product | null>(null);
-  const [selectedAddons, setSelectedAddons] = useState<string[]>([]);
+  const generateUploadUrl = useMutation(api.organisations.generateUploadUrl);
 
-  const [checkoutWizardOpen, setCheckoutWizardOpen] = useState(false);
-
-  // User details
-  const firstName = user?.firstName || "";
-  const lastName = user?.lastName || "";
-  const fullName = firstName && lastName ? `${firstName} ${lastName}` : (user?.name || "Cashier");
-
-  const getRoleBadgeStyle = (role: string) => {
-    switch (role) {
-      case "owner":
-        return { bg: "warningLight", text: "warningText", label: "Owner" };
-      case "admin":
-        return { bg: "primaryLight", text: "primaryText", label: "Admin" };
-      case "cashier":
-        return { bg: "successLight", text: "successText", label: "Cashier" };
-      default:
-        return { bg: "neutralLight", text: "textSecondary", label: "Member" };
+  const { mutate: createCustomer } = useOfflineMutation(api.customers.create, {
+    offlineOp: { type: "customer_create", mutationName: "api.customers.create" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customerList || [];
+      const localCustomer = {
+        _id: args.tempCustomerId || `offline_cust_${Date.now()}`,
+        _creationTime: Date.now(),
+        organisationId: activeOrgId as string,
+        name: args.name,
+        phone: args.phone,
+        email: args.email,
+        loyaltyPoints: 0,
+        loyaltyStamps: 0,
+        cashbackBalance: 0,
+        creditLimit: 0,
+        creditBalance: 0,
+      } as unknown as Customer;
+      await setCachedData(`cache:customers:${activeOrgId}`, [...currentCustomers, localCustomer]);
     }
-  };
-
-  const roleStyle = getRoleBadgeStyle(activeOrg?.role || "member");
-
-  // Vibration / Haptic Feedback Helper
-  const triggerHaptic = () => {
-    try {
-      // Vibration completely disabled as requested
-      // Vibration.vibrate(Platform.OS === "ios" ? 10 : 25);
-    } catch (e) {
-      // Safe fallback on Web / non-supported environments
-    }
-  };
-
-  // Helper to parse addon price from string, e.g., "Tire Shine (+R20)" -> 20
-  const parseAddonPrice = (addon: string): number => {
-    const match = addon.match(/\+R?\s*(\d+(\.\d+)?)/i);
-    return match ? parseFloat(match[1]) : 0;
-  };
-
-  // Cart Management Functions
-  const addToCart = (product: Product, chosenAddons: string[] = [], customPrice?: number) => {
-    triggerHaptic();
-
-    // Determine target price (base price + sum of selected addons)
-    const finalPrice = customPrice !== undefined
-      ? customPrice
-      : (product.price + chosenAddons.reduce((sum, addon) => sum + parseAddonPrice(addon), 0));
-
-    setCart(prev => {
-      // Check if exact same item with exact same addons already exists in cart
-      const existingIndex = prev.findIndex(item =>
-        item.product._id === product._id &&
-        JSON.stringify(item.selectedAddons.sort()) === JSON.stringify(chosenAddons.sort())
-      );
-
-      if (existingIndex > -1) {
-        const nextCart = [...prev];
-        nextCart[existingIndex].qty += 1;
-        return nextCart;
-      } else {
-        return [...prev, { product, qty: 1, selectedAddons: chosenAddons, pricePaid: finalPrice }];
-      }
-    });
-  };
-
-  const removeFromCart = (productId: string, chosenAddons: string[] = []) => {
-    triggerHaptic();
-    setCart(prev => {
-      const existingIndex = prev.findIndex(item =>
-        item.product._id === productId &&
-        JSON.stringify(item.selectedAddons.sort()) === JSON.stringify(chosenAddons.sort())
-      );
-
-      if (existingIndex > -1) {
-        const nextCart = [...prev];
-        if (nextCart[existingIndex].qty > 1) {
-          nextCart[existingIndex].qty -= 1;
-        } else {
-          nextCart.splice(existingIndex, 1);
-        }
-        return nextCart;
-      }
-      return prev;
-    });
-  };
-
-  const deleteFromCart = (productId: string, chosenAddons: string[] = []) => {
-    triggerHaptic();
-    setCart(prev =>
-      prev.filter(item =>
-        !(item.product._id === productId &&
-          JSON.stringify(item.selectedAddons.sort()) === JSON.stringify(chosenAddons.sort()))
-      )
-    );
-  };
-
-  const clearCart = () => {
-    triggerHaptic();
-    setCart([]);
-    showToast("Cart cleared successfully", "info");
-  };
-
-
-
-  const handleCheckoutComplete = () => {
-    setCart([]);
-    setCheckoutWizardOpen(false);
-  };
-
-  // Addon sheet selection logic
-  const handleLongPressService = (service: Product) => {
-    if (service.addons && service.addons.length > 0) {
-      triggerHaptic();
-      setSelectedService(service);
-      setSelectedAddons([]);
-      setAddonSheetOpen(true);
-    } else {
-      // Fallback if no addons configured
-      addToCart(service);
-    }
-  };
-
-  const toggleAddonSelection = (addon: string) => {
-    triggerHaptic();
-    setSelectedAddons(prev =>
-      prev.includes(addon) ? prev.filter(a => a !== addon) : [...prev, addon]
-    );
-  };
-
-  const handleSaveAddonsSelection = () => {
-    if (!selectedService) return;
-
-    const calculatedPrice = selectedService.price + selectedAddons.reduce((sum, a) => sum + parseAddonPrice(a), 0);
-    addToCart(selectedService, selectedAddons, calculatedPrice);
-    setAddonSheetOpen(false);
-    setSelectedService(null);
-  };
-
-  // Derive aggregates
-  const cartCount = cart.reduce((sum, item) => sum + item.qty, 0);
-  const cartTotal = cart.reduce((sum, item) => sum + (item.pricePaid * item.qty), 0);
-
-  // Filter listings based on active register tab and search query (and exclude archived items)
-  const filteredCatalogItems = productsList?.filter(item => {
-    const typeMatch = (item.type || "product") === (activeTab === "products" ? "product" : "service");
-    const searchMatch = item.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (item.description && item.description.toLowerCase().includes(searchQuery.toLowerCase()));
-    const activeMatch = !item.archived;
-    return typeMatch && searchMatch && activeMatch;
   });
 
+  const { mutate: updateCustomer } = useOfflineMutation(api.customers.update, {
+    offlineOp: { type: "customer_update", mutationName: "api.customers.update" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customerList || [];
+      const updatedCustomers = currentCustomers.map(c => {
+        if (c._id === args.customerId) {
+          return { ...c, name: args.name, phone: args.phone, email: args.email, imageUrl: args.imageUrl, vehicles: args.vehicles };
+        }
+        return c;
+      }) as unknown as Customer[];
+      await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+      setSelectedCustomer(prev => prev ? { ...prev, name: args.name, phone: args.phone, email: args.email, imageUrl: args.imageUrl, vehicles: args.vehicles } : null);
+    }
+  });
+
+  const { mutate: updateCreditLimit } = useOfflineMutation(api.customers.updateCreditLimit, {
+    offlineOp: { type: "customer_credit_limit", mutationName: "api.customers.updateCreditLimit" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customerList || [];
+      const updatedCustomers = currentCustomers.map(c => {
+        if (c._id === args.customerId) return { ...c, creditLimit: args.creditLimit };
+        return c;
+      }) as unknown as Customer[];
+      await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+      setSelectedCustomer(prev => prev ? { ...prev, creditLimit: args.creditLimit } : null);
+    }
+  });
+
+  const { mutate: recordPayment } = useOfflineMutation(api.customers.recordPayment, {
+    offlineOp: { type: "customer_repay", mutationName: "api.customers.recordPayment" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customerList || [];
+      const targetCustomer = currentCustomers.find(c => c._id === args.customerId);
+      if (targetCustomer) {
+        const currentDebt = targetCustomer.creditBalance || 0;
+        const newDebt = Math.max(0, currentDebt - args.amount);
+        const updatedCustomers = currentCustomers.map(c => {
+          if (c._id === args.customerId) return { ...c, creditBalance: newDebt };
+          return c;
+        }) as unknown as Customer[];
+        await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+        setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+      }
+    }
+  });
+
+  const { mutate: adjustDebt } = useOfflineMutation(api.customers.adjustDebt, {
+    offlineOp: { type: "customer_charge", mutationName: "api.customers.adjustDebt" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customerList || [];
+      const targetCustomer = currentCustomers.find(c => c._id === args.customerId);
+      if (targetCustomer) {
+        const currentDebt = targetCustomer.creditBalance || 0;
+        const newDebt = currentDebt + args.amount;
+        const updatedCustomers = currentCustomers.map(c => {
+          if (c._id === args.customerId) return { ...c, creditBalance: newDebt };
+          return c;
+        }) as unknown as Customer[];
+        await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+        setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+      }
+    }
+  });
+
+  const [addModalOpen, setAddModalOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const [detailsModalOpen, setDetailsModalOpen] = useState(false);
+  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
+  const [vehiclePopupOpen, setVehiclePopupOpen] = useState(false);
+
+  const [editName, setEditName] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editRawPhone, setEditRawPhone] = useState("");
+  const [editSelectedCountry, setEditSelectedCountry] = useState<any>({ code: "+27", flag: "🇿🇦", name: "South Africa" });
+  const [editEmail, setEditEmail] = useState("");
+  const [editImageUrl, setEditImageUrl] = useState("");
+  const [editPreviewUri, setEditPreviewUri] = useState<string | null>(null);
+  const [editVehicles, setEditVehicles] = useState<{ plate: string; model: string }[]>([]);
+  const [isUploading, setIsUploading] = useState(false);
+  const [editErrors, setEditErrors] = useState<Record<string, string>>({});
+  const [vehiclePlateInput, setVehiclePlateInput] = useState("");
+  const [vehicleModelInput, setVehicleModelInput] = useState("");
+
+  const [creditPopupOpen, setCreditPopupOpen] = useState(false);
+  const [creditPopupType, setCreditPopupType] = useState<"charge" | "repayment" | "limit">("repayment");
+  const [creditPopupAmount, setCreditPopupAmount] = useState("");
+  const [isCreditPopupSubmitting, setIsCreditPopupSubmitting] = useState(false);
+
+  const creditTransactions = useQuery(
+    api.customers.listCreditTransactions,
+    activeOrgId && selectedCustomer ? { organisationId: activeOrgId as any, customerId: selectedCustomer._id as any } : "skip" as any
+  );
+
+  const customerOrders = useMemo(() => {
+    if (!selectedCustomer) return [];
+    return (ordersList || []).filter((o: any) => o.customerId === selectedCustomer._id);
+  }, [ordersList, selectedCustomer]);
+
+  const [activeDetailsTab, setActiveDetailsTab] = useState<"loyalty" | "orders" | "book" | "vehicles" | "info">("loyalty");
+
+  const handleOpenAdd = () => {
+    setAddModalOpen(true);
+  };
+
+  const handleCreateCustomer = async (nameVal: string, phoneClean: string | undefined) => {
+    if (!activeOrgId) {
+      showToast("No active organisation selected", "error");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const tempCustomerId = `offline_cust_${Date.now()}`;
+      const payload = {
+        organisationId: activeOrgId as any,
+        name: nameVal,
+        phone: phoneClean,
+        tempCustomerId,
+      };
+
+      if (!isOnline) {
+        await addOfflineOpToQueue("customer_create", "api.customers.create", payload);
+
+        const currentCustomers = customerList || [];
+        const localCustomer = {
+          _id: tempCustomerId,
+          _creationTime: Date.now(),
+          organisationId: activeOrgId,
+          name: nameVal,
+          phone: phoneClean,
+          loyaltyPoints: 0,
+          loyaltyStamps: 0,
+          cashbackBalance: 0,
+          creditLimit: 0,
+          creditBalance: 0,
+        } as Customer;
+
+        await setCachedData(`cache:customers:${activeOrgId}`, [...currentCustomers, localCustomer]);
+        showToast(`Customer registered locally (offline) 👥`, "success");
+        setAddModalOpen(false);
+        handleOpenDetails(localCustomer);
+        return;
+      }
+
+      const res = await createCustomer(payload);
+      if (res !== "queued_offline" && typeof res === "string") {
+        showToast(`Customer registered successfully`, "success");
+        const localCustomer = {
+          _id: res,
+          _creationTime: Date.now(),
+          organisationId: activeOrgId,
+          name: nameVal,
+          phone: phoneClean,
+          loyaltyPoints: 0,
+          loyaltyStamps: 0,
+          cashbackBalance: 0,
+          creditLimit: 0,
+          creditBalance: 0,
+        } as Customer;
+        setAddModalOpen(false);
+        handleOpenDetails(localCustomer);
+      }
+    } catch (err: any) {
+      showToast(err.message || "Failed to register customer", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleOpenDetails = (customer: Customer) => {
+    setSelectedCustomer(customer);
+    setEditName(customer.name);
+    const ph = customer.phone || "";
+    if (ph.startsWith("+27")) {
+      setEditPhone("0" + ph.slice(3));
+      setEditRawPhone(ph.slice(3));
+    } else {
+      setEditPhone(ph);
+      setEditRawPhone(ph);
+    }
+    setEditEmail(customer.email || "");
+    setEditImageUrl(customer.imageUrl || "");
+    setEditPreviewUri(customer.imageSignedUrl || null);
+    setEditVehicles(customer.vehicles || []);
+    setEditErrors({});
+    setActiveDetailsTab("loyalty");
+    setDetailsModalOpen(true);
+  };
+
+  const handleCloseDetails = () => {
+    setDetailsModalOpen(false);
+    setSelectedCustomer(null);
+  };
+
+  const handleEditCustomer = async () => {
+    if (!selectedCustomer || !activeOrgId) return;
+
+    const nextErrors: Record<string, string> = {};
+    if (!editName.trim()) nextErrors.name = "Customer name is required";
+    if (editRawPhone.trim() && editRawPhone.trim().length < 9) nextErrors.phone = "Invalid phone number";
+    if (editEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editEmail.trim())) nextErrors.email = "Invalid email format";
+
+    if (Object.keys(nextErrors).length > 0) {
+      setEditErrors(nextErrors);
+      showToast("Please fix the validation errors", "error");
+      return;
+    }
+
+    setEditErrors({});
+    setIsSubmitting(true);
+
+    try {
+      const cleanRawPhone = editRawPhone.trim();
+      const phoneClean = cleanRawPhone
+        ? (cleanRawPhone.startsWith("0") ? `${editSelectedCountry.code}${cleanRawPhone.slice(1)}` : `${editSelectedCountry.code}${cleanRawPhone}`)
+        : undefined;
+
+      const payload = {
+        organisationId: activeOrgId as any,
+        customerId: selectedCustomer._id as any,
+        name: editName.trim(),
+        phone: phoneClean,
+        email: editEmail.trim() || undefined,
+        imageUrl: editImageUrl || undefined,
+        vehicles: editVehicles,
+      };
+
+      if (!isOnline) {
+        await addOfflineOpToQueue("customer_update", "api.customers.update", payload);
+        const currentCustomers = customerList || [];
+        const updatedCustomers = currentCustomers.map(c => {
+          if (c._id === selectedCustomer._id) return { ...c, name: editName.trim(), phone: phoneClean, email: editEmail.trim() || undefined, imageUrl: editImageUrl || undefined, vehicles: editVehicles, imageSignedUrl: editPreviewUri || undefined };
+          return c;
+        });
+        await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+        setSelectedCustomer(prev => prev ? { ...prev, name: editName.trim(), phone: phoneClean, email: editEmail.trim() || undefined, imageUrl: editImageUrl || undefined, vehicles: editVehicles, imageSignedUrl: editPreviewUri || undefined } : null);
+        showToast("Customer profile updated locally", "success");
+      } else {
+        await updateCustomer(payload);
+        setSelectedCustomer(prev => prev ? { ...prev, name: editName.trim(), phone: phoneClean, email: editEmail.trim() || undefined, imageUrl: editImageUrl || undefined, vehicles: editVehicles, imageSignedUrl: editPreviewUri || undefined } : null);
+        showToast("Customer profile updated successfully", "success");
+      }
+    } catch (e: any) {
+      showToast(e.message || "Failed to update profile", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleSubmitCreditPopup = async () => {
+    if (!selectedCustomer || !activeOrgId) return;
+
+    const amountNum = parseFloat(creditPopupAmount);
+    if (isNaN(amountNum) || (creditPopupType !== "limit" && amountNum <= 0) || (creditPopupType === "limit" && amountNum < 0)) {
+      showToast("Please enter a valid amount", "error");
+      return;
+    }
+
+    setIsCreditPopupSubmitting(true);
+    try {
+      if (creditPopupType === "limit") {
+        const payload = { organisationId: activeOrgId as any, customerId: selectedCustomer._id as any, creditLimit: amountNum };
+        if (!isOnline) {
+          await addOfflineOpToQueue("customer_credit_limit", "api.customers.updateCreditLimit", payload);
+          const currentCustomers = customerList || [];
+          const updatedCustomers = currentCustomers.map(c => c._id === selectedCustomer._id ? { ...c, creditLimit: amountNum } : c);
+          await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+          setSelectedCustomer(prev => prev ? { ...prev, creditLimit: amountNum } : null);
+          showToast(`Credit limit updated locally to R${amountNum.toFixed(2)}`, "success");
+        } else {
+          await updateCreditLimit(payload);
+          setSelectedCustomer(prev => prev ? { ...prev, creditLimit: amountNum } : null);
+          showToast(`Credit limit updated to R${amountNum.toFixed(2)}`, "success");
+        }
+      } else if (creditPopupType === "repayment") {
+        const payload = { organisationId: activeOrgId as any, customerId: selectedCustomer._id as any, amount: amountNum };
+        const currentDebt = selectedCustomer.creditBalance || 0;
+        const newDebt = Math.max(0, currentDebt - amountNum);
+        if (!isOnline) {
+          await addOfflineOpToQueue("customer_repay", "api.customers.recordPayment", payload);
+          const currentCustomers = customerList || [];
+          const updatedCustomers = currentCustomers.map(c => c._id === selectedCustomer._id ? { ...c, creditBalance: newDebt } : c);
+          await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+          setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+          showToast(`Payment of R${amountNum.toFixed(2)} recorded locally`, "success");
+        } else {
+          await recordPayment(payload);
+          setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+          showToast(`Payment of R${amountNum.toFixed(2)} recorded successfully`, "success");
+        }
+      } else if (creditPopupType === "charge") {
+        const currentDebt = selectedCustomer.creditBalance || 0;
+        const newDebt = currentDebt + amountNum;
+        const limit = selectedCustomer.creditLimit || 0;
+        if (newDebt > limit) {
+          showToast(`Transaction denied: Credit limit of R${limit.toFixed(2)} exceeded`, "error");
+          setIsCreditPopupSubmitting(false);
+          return;
+        }
+        const payload = { organisationId: activeOrgId as any, customerId: selectedCustomer._id as any, amount: amountNum };
+        if (!isOnline) {
+          await addOfflineOpToQueue("customer_charge", "api.customers.adjustDebt", payload);
+          const currentCustomers = customerList || [];
+          const updatedCustomers = currentCustomers.map(c => c._id === selectedCustomer._id ? { ...c, creditBalance: newDebt } : c);
+          await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+          setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+          showToast(`R${amountNum.toFixed(2)} credit purchase recorded locally`, "success");
+        } else {
+          await adjustDebt(payload);
+          setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+          showToast(`R${amountNum.toFixed(2)} credit purchase recorded!`, "success");
+        }
+      }
+      setCreditPopupOpen(false);
+      setCreditPopupAmount("");
+    } catch (e: any) {
+      showToast(e.message || "Action failed", "error");
+    } finally {
+      setIsCreditPopupSubmitting(false);
+    }
+  };
+
+  const selectCustomerPhoto = async () => {
+    try {
+      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permissionResult.granted) {
+        showToast("Permission to access gallery is required", "error");
+        return;
+      }
+      setIsUploading(true);
+      const pickerResult = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+      if (pickerResult.canceled) {
+        setIsUploading(false);
+        return;
+      }
+      const selectedUri = pickerResult.assets[0].uri;
+      const uploadUrl = await generateUploadUrl();
+      const response = await fetch(selectedUri);
+      const blob = await response.blob();
+      const uploadResponse = await fetch(uploadUrl, {
+        method: "POST",
+        headers: { "Content-Type": blob.type || "image/jpeg" },
+        body: blob,
+      });
+      if (!uploadResponse.ok) throw new Error("Upload failed");
+      const { storageId } = await uploadResponse.json();
+      setEditImageUrl(storageId);
+      setEditPreviewUri(selectedUri);
+      showToast("Profile photo selected successfully!", "success");
+    } catch (e: any) {
+      console.warn("Upload profile photo error:", e);
+      showToast("Failed to upload profile photo", "error");
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const saveVehiclesDirectly = async (updatedVehicles: { plate: string; model: string }[]) => {
+    if (!selectedCustomer || !activeOrgId) return;
+    setIsSubmitting(true);
+    try {
+      const cleanRawPhone = editRawPhone.trim();
+      const phoneClean = cleanRawPhone
+        ? (cleanRawPhone.startsWith("0") ? `${editSelectedCountry.code}${cleanRawPhone.slice(1)}` : `${editSelectedCountry.code}${cleanRawPhone}`)
+        : undefined;
+
+      const payload = {
+        organisationId: activeOrgId as any,
+        customerId: selectedCustomer._id as any,
+        name: editName.trim(),
+        phone: phoneClean,
+        email: editEmail.trim() || undefined,
+        imageUrl: editImageUrl || undefined,
+        vehicles: updatedVehicles,
+      };
+
+      if (!isOnline) {
+        await addOfflineOpToQueue("customer_update", "api.customers.update", payload);
+        const currentCustomers = customerList || [];
+        const updatedCustomers = currentCustomers.map(c => c._id === selectedCustomer._id ? { ...c, vehicles: updatedVehicles } : c);
+        await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+        setSelectedCustomer(prev => prev ? { ...prev, vehicles: updatedVehicles } : null);
+        showToast("Vehicles list updated locally", "success");
+      } else {
+        await updateCustomer(payload);
+        setSelectedCustomer(prev => prev ? { ...prev, vehicles: updatedVehicles } : null);
+        showToast("Vehicles list updated successfully", "success");
+      }
+    } catch (e: any) {
+      showToast(e.message || "Failed to update vehicles list", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleRemoveVehicleFromCustomer = async (plate: string) => {
+    const updated = editVehicles.filter(v => v.plate.toUpperCase() !== plate.toUpperCase());
+    setEditVehicles(updated);
+    await saveVehiclesDirectly(updated);
+  };
+
+  const filteredCustomers = customerList?.filter(c => 
+    c.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
+    (c.phone && c.phone.includes(searchQuery))
+  );
+
+  if (customerList === undefined) {
+    return (
+      <View flex bg="background" centered gap="md" style={{ paddingTop: insets.top }}>
+        <ActivityIndicator size="large" color={theme.primary} />
+        <Text variant="bodySm" color="textSecondary" weight="medium">
+          Loading customers database...
+        </Text>
+      </View>
+    );
+  }
+
   return (
-    <View flex bg="background" style={{ paddingTop: insets.top }}>
-      {/* 1. Sticky Navigation Header */}
-      <View
-        row
-        align="center"
-        justify="space-between"
-        paddingX="lg"
+    <View flex bg="background" style={{ paddingTop: Platform.OS === "ios" ? insets.top : Spacing.md }}>
+      {/* Header */}
+      <View 
+        row 
+        align="center" 
+        justify="space-between" 
+        paddingX="lg" 
         paddingY="sm"
         border="bottom"
         style={{ height: 56, borderBottomColor: theme.border }}
       >
-        <View row align="center" gap="sm">
-          {activeOrg?.logoUrl ? (
-            <Image
-              source={{ uri: activeOrg.logoUrl }}
-              style={{ width: 34, height: 34, borderRadius: Radius.lg }}
-              resizeMode="cover"
-            />
-          ) : (
-            <View
-              centered
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: Radius.lg,
-                backgroundColor: theme.primary
-              }}
-            >
-              <Text variant="body" weight="bold" color="white">
-                {(activeOrg?.name || "B").charAt(0).toUpperCase()}
-              </Text>
-            </View>
-          )}
-          <View style={{ gap: 0 }}>
-            <Text variant="bodySm" weight="bold" color="text">
-              {activeOrg?.name || "BMS POS"}
-            </Text>
-            <Text variant="caption" color="textSecondary" style={{ fontSize: 11, marginTop: -1 }}>
-              {firstName ? `${firstName.charAt(0)}.` : ""} {lastName || "Cashier"}
-            </Text>
-          </View>
-        </View>
+        <Text variant="h3" weight="bold">Customers</Text>
 
-        <TouchableOpacity
-          activeOpacity={0.7}
-          onPress={() => router.push("/settings" as any)}
-          style={{
-            backgroundColor: theme.panel,
-            width: 34,
-            height: 34,
-            borderRadius: Radius.full,
-            alignItems: "center",
-            justifyContent: "center",
-            borderWidth: 1,
-            borderColor: theme.border
-          }}
-        >
-          <Settings size={18} color={theme.text} />
-        </TouchableOpacity>
+        <View row align="center" gap="sm">
+          <Button 
+            variant="solid" 
+            size="sm" 
+            iconLeft={<Plus size={14} color="white" />}
+            label="Add Customer"
+            onPress={handleOpenAdd}
+            style={{ borderRadius: Radius.full, height: 32 }}
+          />
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={triggerManualSync}
+            style={{
+              backgroundColor: theme.primaryLight,
+              width: 34, height: 34,
+              borderRadius: Radius.full,
+              alignItems: "center", justifyContent: "center",
+              borderWidth: 1, borderColor: theme.primary,
+              position: "relative"
+            }}
+          >
+            <RefreshCw size={16} color={theme.primary} />
+            {pendingCount > 0 && (
+              <View centered style={{ position: "absolute", top: -2, right: -2, backgroundColor: theme.error, borderRadius: 8, width: 16, height: 16 }}>
+                <Text variant="caption" color="white" weight="bold" style={{ fontSize: 8 }}>{pendingCount}</Text>
+              </View>
+            )}
+          </TouchableOpacity>
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={() => router.push("/settings" as any)}
+            style={{
+              backgroundColor: theme.black, width: 34, height: 34,
+              borderRadius: Radius.full,
+              alignItems: "center", justifyContent: "center",
+              borderWidth: 1, borderColor: theme.black
+            }}
+          >
+            <Settings size={18} color={theme.white} />
+          </TouchableOpacity>
+        </View>
       </View>
 
-      <ScrollView
-        keyboardShouldPersistTaps="handled"
+      {/* Search */}
+      <View paddingX="lg" style={{ marginTop: Spacing.md }}>
+        <Input
+          placeholder="Search customer by name or phone..."
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          iconLeft={<Search size={16} color={theme.textMuted} />}
+        />
+      </View>
+
+      {/* Customer List */}
+      <ScrollView 
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{
-          padding: Spacing.lg,
-          gap: Spacing.lg,
-          paddingBottom: cartCount > 0 ? 100 : Spacing.xl
-        }}
+        contentContainerStyle={{ paddingBottom: Spacing.xl + 80 }}
+        style={{ flex: 1 }}
       >
-
-        {/* 4. Search and Filter Bar */}
-        <View
-          row
-          align="center"
-          bg="panel"
-          rounded="full"
-          paddingX="md"
-          style={{ height: 48, borderWidth: 1, borderColor: theme.border }}
-        >
-          <Search size={18} color={theme.textMuted} style={{ marginRight: Spacing.sm }} />
-          <TextInput
-            placeholder={activeTab === "products" ? "Search items to sell..." : "Search services..."}
-            placeholderTextColor={theme.textMuted}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            style={{ flex: 1, color: theme.text, fontSize: 14 }}
-          />
-          {searchQuery ? (
-            <TouchableOpacity onPress={() => setSearchQuery("")}>
-              <X size={16} color={theme.textMuted} style={{ padding: 4 }} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        {/* 5. Segmented Register Tabs */}
-        <View row bg="panel" rounded="full" padding="xs" style={{ width: "100%", height: 44 }}>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            style={{
-              flex: 1,
-              borderRadius: Radius.full,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: activeTab === "products" ? theme.surface : "transparent"
-            }}
-            onPress={() => setActiveTab("products")}
-          >
-            <Text variant="bodySm" weight="bold" color={activeTab === "products" ? "primaryText" : "textSecondary"}>
-              Products
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            activeOpacity={0.8}
-            style={{
-              flex: 1,
-              borderRadius: Radius.full,
-              alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: activeTab === "services" ? theme.surface : "transparent"
-            }}
-            onPress={() => setActiveTab("services")}
-          >
-            <Text variant="bodySm" weight="bold" color={activeTab === "services" ? "primaryText" : "textSecondary"}>
-              Services
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* 6. Active Catalogue Grid Listing */}
-        {productsList === undefined ? (
-          <View centered style={{ paddingVertical: Spacing.xl }}>
-            <ActivityIndicator size="large" color={theme.primary} />
-          </View>
-        ) : filteredCatalogItems && filteredCatalogItems.length === 0 ? (
-          <View centered gap="sm" style={{ paddingVertical: Spacing.xl * 1.5 }}>
-            <Info size={28} color={theme.textMuted} />
-            <Text variant="body" weight="bold" color="textSecondary">No items found</Text>
-            <Text variant="caption" color="textMuted">
-              Add products or services in the Catalog tab to begin.
+        {filteredCustomers && filteredCustomers.length === 0 ? (
+          <View centered gap="sm" style={{ paddingVertical: Spacing.xl * 2 }}>
+            <View bg="panel" centered rounded="full" style={{ width: 64, height: 64 }}>
+              <UserPlus size={32} color={theme.textMuted} />
+            </View>
+            <Text variant="body" weight="bold" color="textSecondary">No customers found</Text>
+            <Text variant="caption" color="textMuted" style={{ textAlign: "center" }}>
+              Add a customer profile to start tracking outstanding credits.
             </Text>
           </View>
         ) : (
-          <View style={styles.catalogGrid}>
-            {filteredCatalogItems?.map((item) => {
-              const qtyInCart = cart
-                .filter(cartItem => cartItem.product._id === item._id)
-                .reduce((sum, cartItem) => sum + cartItem.qty, 0);
-
-              const hasSelectedItems = qtyInCart > 0;
+          <View style={{ width: "100%", marginTop: Spacing.md }}>
+            {filteredCustomers?.map((customer, index) => {
+              const isLast = index === filteredCustomers.length - 1;
+              const hasDebt = (customer.creditBalance || 0) > 0;
+              const outstandingDebt = customer.creditBalance || 0;
 
               return (
                 <TouchableOpacity
-                  key={item._id}
-                  activeOpacity={0.85}
-                  onPress={() => addToCart(item)}
-                  onLongPress={activeTab === "services" ? () => handleLongPressService(item) : undefined}
-                  style={styles.gridItemWrapper}
+                  key={customer._id}
+                  activeOpacity={0.7}
+                  onPress={() => handleOpenDetails(customer)}
+                  style={{
+                    paddingHorizontal: Spacing.lg,
+                    paddingVertical: Spacing.md,
+                    borderBottomWidth: isLast ? 0 : 1,
+                    borderBottomColor: theme.border,
+                  }}
                 >
-                  <Card
-                    border={!hasSelectedItems}
-                    style={[
-                      styles.gridCard,
-                      {
-                        padding: 0,
-                        borderColor: hasSelectedItems ? theme.primary : theme.border,
-                        backgroundColor: hasSelectedItems ? (isDark ? "#0A2E45" : "#EFFBFF") : theme.surface,
-                        borderWidth: hasSelectedItems ? 1.5 : 1,
-                      }
-                    ]}
-                  >
-                    {/* Product Image or Placeholder */}
-                    <View style={styles.gridImageContainer}>
-                      {item.imageUrl ? (
-                        <Image
-                          source={{ uri: item.imageUrl }}
-                          style={styles.gridImage}
-                          resizeMode="cover"
+                  <View row justify="space-between" align="center">
+                    <View row align="center" gap="sm" style={{ flex: 1 }}>
+                      {customer.imageSignedUrl ? (
+                        <RNImage
+                          source={{ uri: customer.imageSignedUrl }}
+                          style={{ width: 36, height: 36, borderRadius: 18 }}
                         />
                       ) : (
-                        <View
-                          centered
-                          style={[
-                            styles.gridImagePlaceholder,
-                            { backgroundColor: isDark ? theme.panel : "#F3F4F6" }
-                          ]}
-                        >
-                          <Package size={28} color={theme.textMuted} />
-                        </View>
+                        <Avatar name={customer.name} size="sm" />
                       )}
-
-                      {/* Cart badge overlay */}
-                      {hasSelectedItems && (
-                        <View
-                          centered
-                          style={[
-                            styles.gridCartBadge,
-                            { backgroundColor: theme.primary }
-                          ]}
-                        >
-                          <Text variant="caption" weight="bold" color="white" style={{ fontSize: 10 }}>
-                            {qtyInCart}
+                      
+                      <View style={{ flex: 1, marginRight: Spacing.sm }}>
+                        <View row align="center" gap="xs">
+                          <Text variant="bodySm" weight="bold">{customer.name}</Text>
+                          {orgDetails?.loyaltyType === "stamps" && customer.loyaltyStamps !== undefined && customer.loyaltyStamps > 0 && (
+                            <View row align="center" gap="xs" bg="primaryLight" rounded="full" paddingX="sm" paddingY="xs">
+                              <Ticket size={8} color={theme.primary} />
+                              <Text variant="caption" weight="bold" color="primaryText" style={{ fontSize: 9 }}>{customer.loyaltyStamps}</Text>
+                            </View>
+                          )}
+                          {orgDetails?.loyaltyType === "points" && customer.loyaltyPoints !== undefined && customer.loyaltyPoints > 0 && (
+                            <View row align="center" gap="xs" bg="primaryLight" rounded="full" paddingX="sm" paddingY="xs">
+                              <Coins size={8} color={theme.primary} />
+                              <Text variant="caption" weight="bold" color="primaryText" style={{ fontSize: 9 }}>{customer.loyaltyPoints}</Text>
+                            </View>
+                          )}
+                          {orgDetails?.loyaltyType === "cashback" && customer.cashbackBalance !== undefined && customer.cashbackBalance > 0 && (
+                            <View row align="center" gap="xs" bg="successLight" rounded="full" paddingX="sm" paddingY="xs">
+                              <Sparkles size={8} color={theme.success} />
+                              <Text variant="caption" weight="bold" color="successText" style={{ fontSize: 9 }}>R{customer.cashbackBalance.toFixed(2)}</Text>
+                            </View>
+                          )}
+                        </View>
+                        <View row align="center" gap="xs">
+                          <Phone size={8} color={theme.textMuted} />
+                          <Text variant="caption" color="textSecondary">
+                            {customer.phone || "No phone linked"}
                           </Text>
                         </View>
-                      )}
-                    </View>
-
-                    {/* Item Info */}
-                    <View style={{ paddingHorizontal: Spacing.md, paddingVertical: Spacing.md, gap: 4 }}>
-                      <Text variant="bodySm" weight="bold" color="text" numberOfLines={1}>
-                        {item.name}
-                      </Text>
-                      <View row align="center" justify="space-between">
-                        <Text variant="bodySm" weight="bold" color={hasSelectedItems ? "primaryText" : "text"}>
-                          R {item.price.toFixed(2)}
-                        </Text>
-                        {activeTab === "products" ? (
-                          <Text
-                            variant="caption"
-                            weight="semibold"
-                            style={{
-                              color: (item.qtyAvailable || 0) < 5 ? theme.error : theme.successText,
-                              fontSize: 9
-                            }}
-                          >
-                            {(item.qtyAvailable || 0) < 5 ? "Low" : ""} {item.qtyAvailable || 0} left
-                          </Text>
-                        ) : item.addons && item.addons.length > 0 ? (
-                          <View row align="center" gap="xs">
-                            <Sparkles size={8} color={theme.textSecondary} />
-                            <Text variant="caption" color="textSecondary" style={{ fontSize: 9 }}>
-                              {item.addons.length} extras
-                            </Text>
-                          </View>
-                        ) : null}
                       </View>
+                      {hasDebt && (
+                        <View bg="warningLight" rounded="full" paddingX="sm" paddingY="xs">
+                          <Text variant="caption" weight="bold" color="warningText" style={{ fontSize: 9 }}>
+                            R {outstandingDebt.toFixed(2)}
+                          </Text>
+                        </View>
+                      )}
+                      <ChevronRight size={14} color={theme.textMuted} />
                     </View>
-                  </Card>
+                  </View>
                 </TouchableOpacity>
               );
             })}
           </View>
         )}
-
-
       </ScrollView>
 
-      {/* ========================================================
-          8. PREMIUM STICKY FLOATING CHECKOUT SUMMARY FOOTER
-          ======================================================== */}
-      {cartCount > 0 && !checkoutWizardOpen && (
-        <Animated.View
-          entering={FadeInDown.duration(300)}
-          exiting={FadeOutDown.duration(250)}
-          style={[
-            styles.floatingFooterContainer,
-            {
-              bottom: Platform.OS === "ios" ? 10 : 12,
-              paddingHorizontal: Spacing.lg
-            }
-          ]}
-        >
-          <TouchableOpacity
-            activeOpacity={0.9}
-            onPress={() => setCheckoutWizardOpen(true)}
-            style={[
-              styles.floatingButton,
-              {
-                backgroundColor: theme.success, // Rich tactile success mint green
-                shadowColor: theme.success,
-                borderRadius: Radius.full,
-                ...Shadows.lg
-              }
-            ]}
-          >
-            <View row align="center" justify="space-between" style={{ width: "100%", height: 54, paddingHorizontal: Spacing.lg }}>
-              <View row align="center" gap="sm">
-                <View bg="transparent" centered rounded="full" style={{ backgroundColor: "#FFFFFF", width: 30, height: 30, opacity: 0.9 }}>
-                  <ShoppingCart size={15} color={theme.success} />
-                </View>
-                <Text variant="body" weight="bold" color="white">
-                  View Order
-                </Text>
-              </View>
+      <RegisterCustomerModal
+        isOpen={addModalOpen}
+        onClose={() => setAddModalOpen(false)}
+        onSubmit={handleCreateCustomer}
+        isSubmitting={isSubmitting}
+      />
 
-              <View row align="center" gap="sm">
-                <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: "rgba(255, 255, 255, 0.2)" }}>
-                  <Text variant="caption" color="white" weight="bold" style={{ fontSize: 10 }}>
-                    {cartCount} {cartCount === 1 ? "item" : "items"}
-                  </Text>
-                </View>
-                <Text variant="body" weight="bold" color="white" style={{ fontSize: 16 }}>
-                  R {cartTotal.toFixed(2)}
-                </Text>
-                <ChevronUp size={18} color="white" />
-              </View>
-            </View>
-          </TouchableOpacity>
-        </Animated.View>
-      )}
-
-      {/* ========================================================
-          9. SERVICE MODIFIERS ADDONS BOTTOM SHEET
-          ======================================================== */}
-      <BottomSheet
-        isOpen={addonSheetOpen}
-        onClose={() => setAddonSheetOpen(false)}
-        snapPoints={["60%"]}
+      {/* Customer Details Modal */}
+      <Modal
+        visible={detailsModalOpen}
+        animationType="slide"
+        transparent={false}
+        presentationStyle="pageSheet"
+        onRequestClose={handleCloseDetails}
+        onDismiss={handleCloseDetails}
       >
-        {selectedService && (
-          <View flex style={{ height: addonSheetHeight }}>
-            <View flex style={{ justifyContent: "space-between", height: "100%" }}>
-              <View flex style={{ flex: 1 }}>
-                {/* Header */}
-                <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
-                  <View gap="xs">
-                    <Text variant="body" weight="bold">{selectedService.name} Extras</Text>
-                    <Text variant="caption" color="textSecondary">
-                      Select service extras (Base: R {selectedService.price.toFixed(2)})
-                    </Text>
+        <View flex style={{ backgroundColor: theme.background, padding: Spacing.lg }}>
+          {selectedCustomer && (
+            <KeyboardAvoidingView
+              behavior={Platform.OS === "ios" ? "padding" : "height"}
+              style={{ width: "100%", flex: 1 }}
+            >
+              {/* Header */}
+              <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
+                <View row align="center" gap="md">
+                  {selectedCustomer.imageSignedUrl ? (
+                    <RNImage source={{ uri: selectedCustomer.imageSignedUrl }} style={{ width: 48, height: 48, borderRadius: 24 }} />
+                  ) : (
+                    <Avatar name={selectedCustomer.name} size="md" />
+                  )}
+                  <View>
+                    <Text variant="h3" weight="bold">{selectedCustomer.name}</Text>
+                    <Text variant="caption" color="textSecondary">{selectedCustomer.phone || "No phone linked"}</Text>
                   </View>
+                </View>
+                <View row align="center" gap="xs">
                   <TouchableOpacity
                     activeOpacity={0.7}
-                    onPress={() => setAddonSheetOpen(false)}
-                    style={{
-                      backgroundColor: theme.panel,
-                      width: 32,
-                      height: 32,
-                      borderRadius: Radius.full,
-                      alignItems: "center",
-                      justifyContent: "center",
-                      borderWidth: 1,
-                      borderColor: theme.border
-                    }}
+                    onPress={handleCloseDetails}
+                    style={{ backgroundColor: theme.panel, width: 32, height: 32, borderRadius: Radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border }}
                   >
                     <X size={16} color={theme.text} />
                   </TouchableOpacity>
                 </View>
-
-                <ScrollView
-                  showsVerticalScrollIndicator={false}
-                  style={{ flex: 1 }}
-                  contentContainerStyle={{ gap: Spacing.sm, paddingVertical: Spacing.xs }}
-                >
-                  {selectedService.addons?.map((addon, index) => {
-                    const isSelected = selectedAddons.includes(addon);
-                    const addonPrice = parseAddonPrice(addon);
-
-                    return (
-                      <TouchableOpacity
-                        key={index}
-                        activeOpacity={0.8}
-                        onPress={() => toggleAddonSelection(addon)}
-                        style={[
-                          styles.addonOptionCard,
-                          {
-                            borderColor: isSelected ? theme.success : theme.border,
-                            backgroundColor: isSelected ? (isDark ? "#064E3B" : "#ECFDF5") : theme.surface,
-                          }
-                        ]}
-                      >
-                        <View row justify="space-between" align="center">
-                          <View row align="center" gap="sm">
-                            <View
-                              centered
-                              rounded="md"
-                              style={{
-                                width: 20,
-                                height: 20,
-                                borderWidth: 1.5,
-                                borderColor: isSelected ? theme.success : theme.textMuted,
-                                backgroundColor: isSelected ? theme.success : "transparent"
-                              }}
-                            >
-                              {isSelected && <Check size={12} color="white" />}
-                            </View>
-                            <Text variant="bodySm" weight="semibold" color="text">
-                              {addon}
-                            </Text>
-                          </View>
-
-                          <Text variant="bodySm" weight="bold" color="primaryText">
-                            + R {addonPrice.toFixed(2)}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </ScrollView>
               </View>
 
-              <View style={{ marginTop: Spacing.md }}>
-                <View style={{ height: 1, backgroundColor: theme.border, marginBottom: Spacing.sm }} />
-
-                {/* Calculations and CTA */}
-                <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md }}>
-                  <Text variant="bodySm" color="textSecondary" weight="medium">
-                    Total Price Yield:
-                  </Text>
-                  <Text variant="h2" weight="bold" color="successText">
-                    R {(selectedService.price + selectedAddons.reduce((sum, a) => sum + parseAddonPrice(a), 0)).toFixed(2)}
-                  </Text>
-                </View>
-
-                <Button
-                  size="lg"
+              {/* Tabs */}
+              <View style={{ marginBottom: Spacing.md }}>
+                <Tabs
+                  tabs={[
+                    { key: "loyalty", label: "Info" },
+                    { key: "orders", label: "Orders" },
+                    { key: "book", label: "Credit" },
+                    { key: "vehicles", label: "Vehicles" },
+                    { key: "info", label: "Edit" }
+                  ]}
+                  activeTab={activeDetailsTab}
+                  onChange={(key) => setActiveDetailsTab(key as any)}
                   variant="solid"
-                  color="primary"
-                  label={`Add Service with Extras (+R ${(selectedService.price + selectedAddons.reduce((sum, a) => sum + parseAddonPrice(a), 0)).toFixed(2)})`}
-                  onPress={handleSaveAddonsSelection}
-                  style={{ borderRadius: Radius.xl, height: 48 }}
                 />
               </View>
-            </View>
-          </View>
-        )}
-      </BottomSheet>
 
-      <CheckoutWizard
-        isOpen={checkoutWizardOpen}
-        onClose={() => setCheckoutWizardOpen(false)}
-        cart={cart}
-        total={cartTotal}
-        onComplete={handleCheckoutComplete}
-        addToCart={addToCart as any}
-        removeFromCart={removeFromCart as any}
-        deleteFromCart={deleteFromCart as any}
-        clearCart={clearCart}
-      />
+              {/* Tab Content */}
+              <ScrollView
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl }}
+                keyboardShouldPersistTaps="handled"
+              >
+                {activeDetailsTab === "loyalty" && (
+                  <View gap="md">
+                    <Card border style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.sm, backgroundColor: theme.surface }}>
+                      <Text variant="bodySm" weight="bold">Customer Details</Text>
+                      <View style={{ height: 1, backgroundColor: theme.border }} />
+                      <View row justify="space-between" align="center">
+                        <Text variant="caption" color="textSecondary">Full Name</Text>
+                        <Text variant="bodySm" weight="bold">{selectedCustomer.name}</Text>
+                      </View>
+                      <View row justify="space-between" align="center">
+                        <Text variant="caption" color="textSecondary">Phone Number</Text>
+                        <Text variant="bodySm" weight="semibold">{selectedCustomer.phone || "No phone linked"}</Text>
+                      </View>
+                      <View row justify="space-between" align="center">
+                        <Text variant="caption" color="textSecondary">Email Address</Text>
+                        <Text variant="bodySm" weight="semibold">{selectedCustomer.email || "No email linked"}</Text>
+                      </View>
+                      <View row justify="space-between" align="center">
+                        <Text variant="caption" color="textSecondary">Member Since</Text>
+                        <Text variant="bodySm" weight="semibold">
+                          {new Date(selectedCustomer._creationTime).toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" })}
+                        </Text>
+                      </View>
+                      {selectedCustomer.vehicles && selectedCustomer.vehicles.length > 0 && (
+                        <View row justify="space-between" align="center">
+                          <Text variant="caption" color="textSecondary">Linked Vehicles</Text>
+                          <Text variant="bodySm" weight="semibold">{selectedCustomer.vehicles.length} vehicle(s)</Text>
+                        </View>
+                      )}
+                    </Card>
+
+                    <View row gap="sm" style={{ width: "100%" }}>
+                      {(!orgDetails?.loyaltyType || orgDetails.loyaltyType === "points") && (
+                        <Card border style={[styles.detailLoyaltyCard, { flex: 1, borderColor: theme.border, backgroundColor: theme.surface }]}>
+                          <View bg="primaryLight" centered rounded="full" style={{ width: 44, height: 44, marginBottom: Spacing.xs }}>
+                            <Coins size={22} color={theme.primary} />
+                          </View>
+                          <Text variant="caption" color="textSecondary" weight="medium">Points wallet</Text>
+                          <Text variant="h3" weight="bold" color="primaryText">{selectedCustomer.loyaltyPoints || 0} Pts</Text>
+                          <Text variant="caption" color="textMuted" style={{ textAlign: "center", marginTop: 4 }}>
+                            Earned on purchases. Redeem points for service discounts.
+                          </Text>
+                        </Card>
+                      )}
+                      {orgDetails?.loyaltyType === "stamps" && (
+                        <Card border style={[styles.detailLoyaltyCard, { flex: 1, borderColor: theme.border, backgroundColor: theme.surface }]}>
+                          <View bg="primaryLight" centered rounded="full" style={{ width: 44, height: 44, marginBottom: Spacing.xs }}>
+                            <Ticket size={22} color={theme.primary} />
+                          </View>
+                          <Text variant="caption" color="textSecondary" weight="medium">Stamp count</Text>
+                          <Text variant="h3" weight="bold" color="primaryText">{selectedCustomer.loyaltyStamps || 0} Stamps</Text>
+                          <Text variant="caption" color="textMuted" style={{ textAlign: "center", marginTop: 4 }}>
+                            Collect stamps to get a free service reward.
+                          </Text>
+                        </Card>
+                      )}
+                      {orgDetails?.loyaltyType === "cashback" && (
+                        <Card border style={[styles.detailLoyaltyCard, { flex: 1, borderColor: theme.border, backgroundColor: theme.surface }]}>
+                          <View bg="primaryLight" centered rounded="full" style={{ width: 44, height: 44, marginBottom: Spacing.xs }}>
+                            <Sparkles size={22} color={theme.primary} />
+                          </View>
+                          <Text variant="caption" color="textSecondary" weight="medium">Cashback balance</Text>
+                          <Text variant="h3" weight="bold" color="successText">R {(selectedCustomer.cashbackBalance || 0).toFixed(2)}</Text>
+                          <Text variant="caption" color="textMuted" style={{ textAlign: "center", marginTop: 4 }}>
+                            Cash rewards credited. Use cashback balance during checkout.
+                          </Text>
+                        </Card>
+                      )}
+                    </View>
+
+                    <Card border style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.sm, backgroundColor: theme.surface }}>
+                      <Text variant="bodySm" weight="bold">Loyalty Membership Summary</Text>
+                      <View style={{ height: 1, backgroundColor: theme.border }} />
+                      <View row justify="space-between" align="center">
+                        <Text variant="caption" color="textSecondary">Active Loyalty System</Text>
+                        <Text variant="bodySm" weight="bold" color="primaryText">
+                          {orgDetails?.loyaltyType ? orgDetails.loyaltyType.toUpperCase() : "POINTS"}
+                        </Text>
+                      </View>
+                    </Card>
+                  </View>
+                )}
+
+                {activeDetailsTab === "orders" && (
+                  <View gap="md">
+                    <Card border style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.sm, backgroundColor: theme.surface }}>
+                      <Text variant="bodySm" weight="bold">Loyalty Visits & Order History</Text>
+                      <View style={{ height: 1, backgroundColor: theme.border }} />
+                      {customerOrders.length === 0 ? (
+                        <View centered style={{ paddingVertical: Spacing.xl }}>
+                          <History size={32} color={theme.textMuted} />
+                          <Text variant="caption" color="textMuted" style={{ marginTop: Spacing.sm, textAlign: "center" }}>
+                            No orders or visits registered to this customer.
+                          </Text>
+                        </View>
+                      ) : (
+                        customerOrders.map((order: any, index: number) => (
+                          <View key={order._id} style={{ borderBottomWidth: index === customerOrders.length - 1 ? 0 : 1, borderBottomColor: theme.border, paddingVertical: Spacing.md }}>
+                            <View row justify="space-between" align="center">
+                              <Text variant="bodySm" weight="bold">Order #{order._id.substring(order._id.length - 6).toUpperCase()}</Text>
+                              <Text variant="bodySm" weight="bold" color="primaryText">R {order.total.toFixed(2)}</Text>
+                            </View>
+                            <View row justify="space-between" align="center" style={{ marginTop: 6 }}>
+                              <Text variant="caption" color="textSecondary">
+                                {new Date(order.localCreatedAt || order._creationTime).toLocaleString([], { dateStyle: "short", timeStyle: "short" })} • {order.paymentMethod ? order.paymentMethod.toUpperCase() : "N/A"}
+                              </Text>
+                              <View row gap="xs" align="center">
+                                {order.loyaltyPointsRedeemed && order.loyaltyPointsRedeemed > 0 ? (
+                                  <View bg="warningLight" paddingX="xs" paddingY="xs" rounded="xl">
+                                    <Text variant="caption" color="warningText" weight="bold" style={{ fontSize: 9 }}>Redeemed {order.loyaltyPointsRedeemed} Pts</Text>
+                                  </View>
+                                ) : order.loyaltyDiscount && order.loyaltyDiscount > 0 ? (
+                                  <View bg="warningLight" paddingX="xs" paddingY="xs" rounded="xl">
+                                    <Text variant="caption" color="warningText" weight="bold" style={{ fontSize: 9 }}>Saved R{order.loyaltyDiscount.toFixed(2)}</Text>
+                                  </View>
+                                ) : order.cashbackRedeemed && order.cashbackRedeemed > 0 ? (
+                                  <View bg="warningLight" paddingX="xs" paddingY="xs" rounded="xl">
+                                    <Text variant="caption" color="warningText" weight="bold" style={{ fontSize: 9 }}>Used R{order.cashbackRedeemed.toFixed(2)}</Text>
+                                  </View>
+                                ) : null}
+                                {order.paymentMethod !== "loyalty" && (
+                                  <View bg="successLight" paddingX="xs" paddingY="xs" rounded="xl">
+                                    <Text variant="caption" color="successText" weight="bold" style={{ fontSize: 9 }}>
+                                      {orgDetails?.loyaltyType === "stamps" ? "+1 Stamp"
+                                        : orgDetails?.loyaltyType === "cashback" ? `+R ${(order.total * ((orgDetails.loyaltyCashbackRate || 0) / 100)).toFixed(2)}`
+                                        : `+${Math.floor(order.total * (orgDetails?.loyaltyPointsRatio || 1))} Pts`} Earned
+                                    </Text>
+                                  </View>
+                                )}
+                              </View>
+                            </View>
+                          </View>
+                        ))
+                      )}
+                    </Card>
+                  </View>
+                )}
+
+                {activeDetailsTab === "book" && (
+                  <View gap="md">
+                    <Card border style={[styles.creditCard, { borderColor: (selectedCustomer.creditBalance || 0) > 0 ? theme.warning : theme.border, backgroundColor: isDark ? "#2A1F0D" : "#FFFBEB", gap: Spacing.xs }]}>
+                      <View row align="center" gap="sm">
+                        <CreditCard size={18} color={theme.warningText} />
+                        <Text variant="bodySm" weight="bold" color="text">Credit Account Summary</Text>
+                      </View>
+                      <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
+                      <View row align="center" justify="space-between">
+                        <Text variant="bodySm" color="textSecondary" weight="medium">Outstanding Debt:</Text>
+                        <Text variant="body" weight="bold" color="warningText" style={{ fontSize: 18 }}>R {(selectedCustomer.creditBalance || 0).toFixed(2)}</Text>
+                      </View>
+                      <View row align="center" justify="space-between" style={{ marginTop: 2 }}>
+                        <Text variant="caption" color="textSecondary" weight="medium">Allowable Limit Cap:</Text>
+                        <Text variant="bodySm" weight="semibold">R {(selectedCustomer.creditLimit || 0).toFixed(2)}</Text>
+                      </View>
+                      <View style={styles.limitBarTrack}>
+                        <View style={[styles.limitBarFill, { backgroundColor: theme.warning, width: `${Math.min(100, (((selectedCustomer.creditBalance || 0) / (selectedCustomer.creditLimit || 1)) * 100))}%` }]} />
+                      </View>
+                    </Card>
+
+                    <View row gap="sm" style={{ width: "100%", marginVertical: Spacing.xs }}>
+                      <Button variant="solid" color="success" size="md" label="Repayment" style={{ flex: 1, height: 44, borderRadius: Radius.xl }} onPress={() => { setCreditPopupType("repayment"); setCreditPopupAmount(""); setCreditPopupOpen(true); }} />
+                      <Button variant="solid" color="primary" size="md" label="Charge" style={{ flex: 1, height: 44, borderRadius: Radius.xl }} onPress={() => { setCreditPopupType("charge"); setCreditPopupAmount(""); setCreditPopupOpen(true); }} />
+                      <Button variant="soft" color="neutral" size="md" label="Set Limit" style={{ flex: 1, height: 44, borderRadius: Radius.xl }} onPress={() => { setCreditPopupType("limit"); setCreditPopupAmount(selectedCustomer.creditLimit !== undefined ? String(selectedCustomer.creditLimit) : "0"); setCreditPopupOpen(true); }} />
+                    </View>
+
+                    <Card border style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.sm, backgroundColor: theme.surface }}>
+                      <Text variant="bodySm" weight="bold">Credit Adjustments Audit Trail</Text>
+                      <View style={{ height: 1, backgroundColor: theme.border }} />
+                      {!creditTransactions || creditTransactions.length === 0 ? (
+                        <View centered style={{ paddingVertical: Spacing.md }}>
+                          <Clock size={24} color={theme.textMuted} />
+                          <Text variant="caption" color="textMuted" style={{ marginTop: Spacing.xs }}>No adjustments or repayments audited yet.</Text>
+                        </View>
+                      ) : (
+                        creditTransactions.map((tx: any, index: number) => {
+                          let typeColor: "primaryText" | "successText" | "warningText" | "textMuted" = "primaryText";
+                          let prefix = "";
+                          if (tx.type === "repayment") { typeColor = "successText"; prefix = "-"; }
+                          else if (tx.type === "charge") { typeColor = "warningText"; prefix = "+"; }
+                          else { typeColor = "textMuted"; }
+
+                          return (
+                            <View key={tx._id} style={{ borderBottomWidth: index === creditTransactions.length - 1 ? 0 : 1, borderBottomColor: theme.border, paddingBottom: index === creditTransactions.length - 1 ? 0 : Spacing.sm, marginBottom: index === creditTransactions.length - 1 ? 0 : Spacing.sm }}>
+                              <View row justify="space-between" align="center">
+                                <View row align="center" gap="xs">
+                                  <Text variant="bodySm" weight="bold" style={{ color: typeColor }}>{tx.type === "limit_change" ? "LIMIT ADJUSTED" : tx.type.toUpperCase()}</Text>
+                                  <Text variant="caption" color="textMuted">by {tx.cashierName}</Text>
+                                </View>
+                                <Text variant="bodySm" weight="bold" style={{ color: typeColor }}>{prefix} R {tx.amount.toFixed(2)}</Text>
+                              </View>
+                              <View row justify="space-between" align="center" style={{ marginTop: 2 }}>
+                                <Text variant="caption" color="textSecondary">{new Date(tx.timestamp).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</Text>
+                                <Text variant="caption" color="textMuted">Balance: R {tx.previousBalance.toFixed(2)} → R {tx.newBalance.toFixed(2)}</Text>
+                              </View>
+                            </View>
+                          );
+                        })
+                      )}
+                    </Card>
+                  </View>
+                )}
+
+                {activeDetailsTab === "vehicles" && (
+                  <View gap="md">
+                    <Card border style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.sm, backgroundColor: theme.surface }}>
+                      <View row align="center" justify="space-between" style={{ paddingBottom: Spacing.xs }}>
+                        <Text variant="bodySm" weight="bold">Car Wash Vehicles Registry</Text>
+                        <Button variant="soft" color="primary" size="sm" label="Add Vehicle" iconLeft={<Plus size={14} color={theme.primary} />} onPress={() => { setVehiclePlateInput(""); setVehicleModelInput(""); setVehiclePopupOpen(true); }} style={{ borderRadius: Radius.lg, height: 32 }} />
+                      </View>
+                      <View style={{ height: 1, backgroundColor: theme.border }} />
+                      {editVehicles.length === 0 ? (
+                        <View centered style={{ paddingVertical: Spacing.xl }}>
+                          <History size={32} color={theme.textMuted} />
+                          <Text variant="caption" color="textMuted" style={{ marginTop: Spacing.sm, textAlign: "center" }}>No vehicles registered yet.</Text>
+                        </View>
+                      ) : (
+                        editVehicles.map((v, index) => (
+                          <View key={v.plate} style={{ borderBottomWidth: index === editVehicles.length - 1 ? 0 : 1, borderBottomColor: theme.border, paddingVertical: Spacing.md }}>
+                            <View row justify="space-between" align="center">
+                              <Text variant="bodySm" weight="bold">{v.plate}</Text>
+                              <TouchableOpacity activeOpacity={0.7} onPress={() => handleRemoveVehicleFromCustomer(v.plate)} style={{ backgroundColor: theme.errorLight, width: 28, height: 28, borderRadius: Radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border }}>
+                                <Trash2 size={12} color={theme.error} />
+                              </TouchableOpacity>
+                            </View>
+                            <View row justify="space-between" align="center" style={{ marginTop: 2 }}>
+                              <Text variant="caption" color="textSecondary">{v.model || "Unknown Model"}</Text>
+                              <View bg="primaryLight" paddingX="xs" paddingY="xs" rounded="xl">
+                                <Text variant="caption" color="primaryText" weight="bold" style={{ fontSize: 9 }}>Car Wash Registry</Text>
+                              </View>
+                            </View>
+                          </View>
+                        ))
+                      )}
+                    </Card>
+                  </View>
+                )}
+
+                {activeDetailsTab === "info" && (
+                  <View gap="md">
+                    <View align="center" gap="xs" style={{ marginVertical: Spacing.xs }}>
+                      {editPreviewUri ? (
+                        <View relative style={{ width: 84, height: 84, borderRadius: 42, overflow: "hidden" }}>
+                          <RNImage source={{ uri: editPreviewUri }} style={{ width: "100%", height: "100%" }} />
+                          <TouchableOpacity onPress={selectCustomerPhoto} disabled={isUploading} style={{ position: "absolute", bottom: 0, width: "100%", height: 28, backgroundColor: "rgba(0,0,0,0.6)", alignItems: "center", justifyContent: "center" }}>
+                            <Camera size={10} color="white" />
+                          </TouchableOpacity>
+                        </View>
+                      ) : (
+                        <TouchableOpacity activeOpacity={0.8} onPress={selectCustomerPhoto} disabled={isUploading} style={{ width: 84, height: 84, borderRadius: 42, borderWidth: 1.5, borderColor: theme.primary, borderStyle: "dashed", backgroundColor: theme.panel, justifyContent: "center", alignItems: "center" }}>
+                          {isUploading ? <ActivityIndicator size="small" color={theme.primary} /> : <><Camera size={20} color={theme.primary} /><Text variant="caption" style={{ fontSize: 8 }} color="primaryText">ADD PHOTO</Text></>}
+                        </TouchableOpacity>
+                      )}
+                    </View>
+
+                    <Input label="Customer Full Name" placeholder="e.g. Jack Ndlovu" value={editName} onChangeText={(val) => { setEditName(val); if (editErrors.name) setEditErrors(prev => ({ ...prev, name: "" })); }} error={editErrors.name} iconLeft={<User size={14} color={theme.textMuted} />} />
+                    <PhoneInput label="Phone Number" value={editPhone} onChangeText={(formatted, raw, country) => { setEditPhone(formatted); setEditRawPhone(raw); setEditSelectedCountry(country); if (editErrors.phone) setEditErrors(prev => ({ ...prev, phone: "" })); }} error={editErrors.phone} />
+                    <Input label="Email Address (Optional)" placeholder="e.g. jack@gmail.com" value={editEmail} onChangeText={setEditEmail} error={editErrors.email} keyboardType="email-address" autoCapitalize="none" iconLeft={<Mail size={14} color={theme.textMuted} />} />
+
+                    <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                      <Button variant="solid" color="primary" loading={isSubmitting} iconLeft={<Save size={18} color="white" />} label="Save Profile Modifications" onPress={handleEditCustomer} style={{ flex: 1, height: 48, borderRadius: Radius.xl }} />
+                    </View>
+                  </View>
+                )}
+              </ScrollView>
+            </KeyboardAvoidingView>
+          )}
+
+          {/* Credit Popup */}
+          <Modal visible={creditPopupOpen} animationType="fade" transparent={true} onRequestClose={() => setCreditPopupOpen(false)}>
+            <View flex centered style={{ backgroundColor: "rgba(0,0,0,0.5)", padding: Spacing.lg }}>
+              <Card border style={{ width: "100%", maxWidth: 380, padding: Spacing.lg, borderColor: theme.border, backgroundColor: theme.background, gap: Spacing.md }}>
+                <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
+                  <Text variant="body" weight="bold">
+                    {creditPopupType === "repayment" ? "Record Debt Repayment" : creditPopupType === "charge" ? "Charge Credit Purchase" : "Adjust Credit Limit Cap"}
+                  </Text>
+                  <TouchableOpacity onPress={() => setCreditPopupOpen(false)}><X size={16} color={theme.textMuted} /></TouchableOpacity>
+                </View>
+                <View gap="xs">
+                  <Input placeholder="Enter value in Rand" value={creditPopupAmount} onChangeText={setCreditPopupAmount} keyboardType="numeric" iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>} autoFocus={true} />
+                  {creditPopupType !== "limit" && (
+                    <View row gap="xs" style={{ flexWrap: "wrap", marginTop: Spacing.xs }}>
+                      {["50", "100", "200", "500"].map((preset) => (
+                        <TouchableOpacity key={preset} activeOpacity={0.8} onPress={() => setCreditPopupAmount(preset)} style={{ paddingHorizontal: Spacing.md, paddingVertical: Spacing.xs, borderRadius: Radius.lg, borderWidth: 1.5, borderColor: theme.border, backgroundColor: theme.panel }}>
+                          <Text variant="caption" weight="bold" color="textSecondary">+R{preset}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                </View>
+                <View row gap="sm" style={{ width: "100%", marginTop: Spacing.sm }}>
+                  <Button variant="soft" color="neutral" label="Cancel" style={{ flex: 1, borderRadius: Radius.xl }} onPress={() => setCreditPopupOpen(false)} />
+                  <Button variant="solid" color={creditPopupType === "repayment" ? "success" : "primary"} loading={isCreditPopupSubmitting} label="Confirm" style={{ flex: 2, borderRadius: Radius.xl }} onPress={handleSubmitCreditPopup} />
+                </View>
+              </Card>
+            </View>
+          </Modal>
+
+          {/* Vehicle Popup */}
+          <Modal visible={vehiclePopupOpen} animationType="fade" transparent={true} onRequestClose={() => setVehiclePopupOpen(false)}>
+            <View flex centered style={{ backgroundColor: "rgba(0,0,0,0.5)", padding: Spacing.lg }}>
+              <Card border style={{ width: "100%", maxWidth: 380, padding: Spacing.lg, borderColor: theme.border, backgroundColor: theme.background, gap: Spacing.md }}>
+                <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
+                  <Text variant="body" weight="bold">Register Vehicle</Text>
+                  <TouchableOpacity onPress={() => setVehiclePopupOpen(false)}><X size={16} color={theme.textMuted} /></TouchableOpacity>
+                </View>
+                <View gap="md">
+                  <Input label="License Plate" placeholder="e.g. GP 452 GP" value={vehiclePlateInput} onChangeText={setVehiclePlateInput} autoCapitalize="characters" autoFocus={true} />
+                  <Input label="Vehicle Model" placeholder="e.g. Toyota Hilux" value={vehicleModelInput} onChangeText={setVehicleModelInput} />
+                </View>
+                <View row gap="sm" style={{ width: "100%", marginTop: Spacing.sm }}>
+                  <Button variant="soft" color="neutral" label="Cancel" style={{ flex: 1, borderRadius: Radius.xl }} onPress={() => setVehiclePopupOpen(false)} />
+                  <Button variant="solid" color="primary" loading={isSubmitting} label="Confirm" style={{ flex: 2, borderRadius: Radius.xl }} onPress={async () => {
+                    if (vehiclePlateInput.trim()) {
+                      const plate = vehiclePlateInput.trim().toUpperCase();
+                      const model = vehicleModelInput.trim();
+                      const exists = editVehicles.some(v => v.plate.toUpperCase() === plate);
+                      if (exists) {
+                        showToast("Vehicle with this plate number already registered", "error");
+                        return;
+                      }
+                      const updated = [...editVehicles, { plate, model }];
+                      setEditVehicles(updated);
+                      setVehiclePlateInput("");
+                      setVehicleModelInput("");
+                      setVehiclePopupOpen(false);
+                      await saveVehiclesDirectly(updated);
+                    } else {
+                      showToast("Please enter a valid license plate", "error");
+                    }
+                  }} />
+                </View>
+              </Card>
+            </View>
+          </Modal>
+        </View>
+      </Modal>
     </View>
   );
 }
 
-const SCREEN_WIDTH = Dimensions.get("window").width;
-const GRID_GAP = Spacing.sm;
-const GRID_PADDING = Spacing.lg;
-const GRID_ITEM_WIDTH = (SCREEN_WIDTH - (GRID_PADDING * 2) - GRID_GAP) / 2;
-
 const styles = StyleSheet.create({
-  catalogGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: GRID_GAP,
-  },
-  gridItemWrapper: {
-    width: GRID_ITEM_WIDTH,
-  },
-  gridCard: {
-    borderRadius: Radius.lg,
-    overflow: "hidden",
-    shadowColor: "#000000",
-    shadowOpacity: 0.08,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: 3,
-  },
-  gridImageContainer: {
-    width: "100%",
-    height: GRID_ITEM_WIDTH * 0.65,
-    position: "relative",
-  },
-  gridImage: {
-    width: "100%",
-    height: "100%",
-    borderTopLeftRadius: Radius.lg,
-    borderTopRightRadius: Radius.lg,
-  },
-  gridImagePlaceholder: {
-    width: "100%",
-    height: "100%",
-    borderTopLeftRadius: Radius.lg,
-    borderTopRightRadius: Radius.lg,
-  },
-  gridCartBadge: {
-    position: "absolute",
-    top: 6,
-    right: 6,
-    minWidth: 20,
-    height: 20,
-    borderRadius: 11,
-    paddingHorizontal: 4,
-  },
-  floatingFooterContainer: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    zIndex: 99,
-  },
-  floatingButton: {
-    borderRadius: Radius["2xl"],
-    overflow: "hidden",
-    height: 52,
-    justifyContent: "center",
-  },
-  addonOptionCard: {
+  detailLoyaltyCard: {
     padding: Spacing.md,
-    borderRadius: Radius.xl,
-    borderWidth: 1,
-    shadowColor: "#000000",
-    shadowOpacity: 0.01,
-    shadowRadius: 2,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 1,
-  },
-  qtyButton: {
-    width: 24,
-    height: 24,
-    borderRadius: Radius.full,
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 0.5,
-    borderColor: "rgba(0,0,0,0.05)",
-  }
+    gap: 4,
+    borderRadius: Radius.xl,
+  },
+  creditCard: {
+    padding: Spacing.md,
+    borderRadius: Radius.xs,
+    borderWidth: 1.5,
+    gap: Spacing.sm,
+  },
+  limitBarTrack: {
+    width: "100%",
+    height: 6,
+    borderRadius: Radius.full,
+    backgroundColor: "rgba(0,0,0,0.06)",
+    marginTop: Spacing.xs,
+    overflow: "hidden",
+  },
+  limitBarFill: {
+    height: "100%",
+    borderRadius: Radius.full,
+  },
 });

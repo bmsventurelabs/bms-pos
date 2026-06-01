@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from "react";
-import { StyleSheet, ScrollView, TouchableOpacity, KeyboardAvoidingView, Platform } from "react-native";
+import { StyleSheet, ScrollView, TouchableOpacity, KeyboardAvoidingView, Platform, ActivityIndicator } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { useQuery, useMutation } from "convex/react";
+import { useQuery } from "convex/react";
 import { useOfflineMutation } from "@/hooks/useOfflineMutation";
-import { X, User, Mail, Save } from "lucide-react-native";
+import { X, User, Mail, Save, Camera } from "lucide-react-native";
+import * as ImagePicker from "expo-image-picker";
 
 // UI System Components
 import { View } from "@/components/ui/View";
@@ -27,6 +28,7 @@ export default function ProfileModal() {
   // Queries & Mutations
   const user = useQuery(api.users.viewer);
   const { mutate: updateProfile } = useOfflineMutation(api.users.updateProfile);
+  const { mutate: generateUploadUrl } = useOfflineMutation(api.organisations.generateUploadUrl);
 
   // Local Form State
   const [firstName, setFirstName] = useState("");
@@ -35,7 +37,10 @@ export default function ProfileModal() {
   const [phoneFormatted, setPhoneFormatted] = useState("");
   const [phoneRaw, setPhoneRaw] = useState("");
   const [countryCode, setCountryCode] = useState("+27");
+  const [uploadedStorageId, setUploadedStorageId] = useState<string | null>(null);
+  const [previewUri, setPreviewUri] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Sync state once user loads
@@ -44,6 +49,8 @@ export default function ProfileModal() {
       setFirstName(user.firstName || "");
       setLastName(user.lastName || "");
       setEmail(user.email || "");
+      setUploadedStorageId(user.image || null);
+      setPreviewUri(user.imageSignedUrl || null);
       
       const dbPhone = user.phone || "";
       if (dbPhone) {
@@ -76,6 +83,68 @@ export default function ProfileModal() {
       }
     }
   }, [user]);
+
+  // Handle Avatar selection and upload to Convex Storage
+  const selectImage = async () => {
+    try {
+      const permissionResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permissionResult.granted) {
+        showToast("Permission to access gallery is required", "error");
+        return;
+      }
+
+      setIsUploading(true);
+
+      const pickerResult = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.8,
+      });
+
+      if (pickerResult.canceled) {
+        setIsUploading(false);
+        return;
+      }
+
+      const selectedUri = pickerResult.assets[0].uri;
+
+      // 1. Generate upload URL
+      const uploadUrl = await generateUploadUrl();
+
+      // 2. Fetch binary data and upload to Convex
+      const response = await fetch(selectedUri);
+      const blob = await response.blob();
+
+      const uploadResponse = await fetch(uploadUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": blob.type || "image/jpeg",
+        },
+        body: blob,
+      });
+
+      if (!uploadResponse.ok) {
+        throw new Error("Upload failed");
+      }
+
+      const { storageId } = await uploadResponse.json();
+      setUploadedStorageId(storageId);
+      setPreviewUri(selectedUri);
+      showToast("Avatar uploaded successfully!", "success");
+    } catch (e: any) {
+      console.warn("Upload avatar error:", e);
+      showToast("Failed to upload avatar", "error");
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const removeImage = () => {
+    setUploadedStorageId(null);
+    setPreviewUri(null);
+    showToast("Avatar removed", "info");
+  };
 
   // Construct E.164 formatted number
   const getE164Number = () => {
@@ -113,6 +182,7 @@ export default function ProfileModal() {
         lastName: lastName.trim(),
         email: email.trim() || undefined,
         phone: getE164Number() || undefined,
+        image: uploadedStorageId || undefined,
       });
       showToast("Profile updated successfully", "success");
       router.back();
@@ -166,9 +236,51 @@ export default function ProfileModal() {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={{ padding: Spacing.lg, gap: Spacing.lg }}
         >
-          {/* Avatar initials preview */}
+          {/* Clickable Avatar Picker */}
           <View centered gap="sm" style={{ marginVertical: Spacing.md }}>
-            <Avatar name={fullName} size="lg" style={{ width: 88, height: 88, borderRadius: Radius.full }} />
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={selectImage}
+              disabled={isUploading}
+              style={{ position: "relative" }}
+            >
+              <Avatar 
+                source={previewUri} 
+                name={fullName} 
+                size="lg" 
+                style={{ width: 88, height: 88, borderRadius: Radius.full }} 
+              />
+              {isUploading ? (
+                <View style={[StyleSheet.absoluteFill, { backgroundColor: "rgba(0, 0, 0, 0.4)", borderRadius: Radius.full, justifyContent: "center", alignItems: "center" }]}>
+                  <ActivityIndicator size="small" color="#fff" />
+                </View>
+              ) : (
+                <View style={{
+                  position: "absolute",
+                  bottom: 0,
+                  right: 0,
+                  backgroundColor: theme.primary,
+                  borderRadius: Radius.full,
+                  width: 28,
+                  height: 28,
+                  justifyContent: "center",
+                  alignItems: "center",
+                  borderWidth: 2,
+                  borderColor: theme.surface
+                }}>
+                  <Camera size={14} color="white" />
+                </View>
+              )}
+            </TouchableOpacity>
+
+            {previewUri && (
+              <TouchableOpacity onPress={removeImage} activeOpacity={0.7} style={{ marginTop: 2 }}>
+                <Text variant="caption" color="error" weight="bold">
+                  Remove Avatar
+                </Text>
+              </TouchableOpacity>
+            )}
+
             <Text variant="body" weight="bold" color="text">
               {fullName}
             </Text>

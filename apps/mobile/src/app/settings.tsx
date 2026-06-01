@@ -3,7 +3,7 @@ import { StyleSheet, ScrollView, TouchableOpacity, Platform, Alert } from "react
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery } from "convex/react";
-import { Building, User, Lock, Sliders, Settings, Award, UserCheck, ArrowLeft, LogOut, Plus, Check, ShieldCheck, X, WifiOff } from "lucide-react-native";
+import { Building, User, Lock, Sliders, Settings, Award, UserCheck, ArrowLeft, LogOut, Plus, Check, ShieldCheck, X, WifiOff, Smartphone, ChevronDown } from "lucide-react-native";
 import { useConnection } from "../context/ConnectionContext";
 
 // UI System Components & Theme
@@ -33,9 +33,9 @@ export default function SettingsScreen() {
   // Connection persistent states
   const { isManualOffline, setIsManualOffline } = useConnection();
 
-  // Security Lock context & setup wizard states
   const { hasPinSet, lockTimeout, setupPin, clearPin, updateLockTimeout, verifyPin, signOutAndClear } = useSecurity();
   const [securitySheetOpen, setSecuritySheetOpen] = useState(false);
+  const [orgSheetOpen, setOrgSheetOpen] = useState(false);
   const [pinStep, setPinStep] = useState<"menu" | "setup" | "confirm" | "remove">("menu");
   const [tempPin, setTempPin] = useState("");
   const [confirmPin, setConfirmPin] = useState("");
@@ -140,8 +140,8 @@ export default function SettingsScreen() {
     },
     {
       key: "credentials",
-      label: "My Credentials",
-      iconLeft: <Lock size={20} color={theme.textSecondary} />,
+      label: "Change Phone Number",
+      iconLeft: <Smartphone size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/credentials" as any);
       },
@@ -238,133 +238,60 @@ export default function SettingsScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: Spacing.xl + 40, gap: Spacing.md }}
       >
-        {/* 2. Simplified Profile Row */}
+        {/* 3. Simplified Business Switcher Card - Tap to open switcher bottom sheet */}
         <View paddingX="lg" style={{ marginBottom: Spacing.xs }}>
-          <View row align="center" gap="md">
-            <Avatar name={fullName} size="md" />
-            <View flex gap="xs">
-              <Text variant="body" weight="bold" color="text">
-                {fullName}
-              </Text>
-              <TouchableOpacity 
-                activeOpacity={0.7}
-                onPress={() => {
-                  router.push("/modals/profile" as any);
-                }}
-              >
-                <Text variant="bodySm" color="primaryText" weight="semibold">
-                  Edit Profile
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-
-        {/* 3. Simplified Business Switcher Card */}
-        <View paddingX="lg" style={{ marginBottom: Spacing.xs }}>
-          <Card 
-            border={false}
-            bg="surface"
-            style={{ 
-              borderRadius: Radius["2xl"], 
-              padding: Spacing.md,
-              shadowColor: "#000000",
-              shadowOpacity: isDark ? 0.2 : 0.02,
-              shadowRadius: 12,
-              elevation: 2,
-            }}
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={() => setOrgSheetOpen(true)}
           >
-            {/* Active Org Row */}
-            <View row align="center" justify="space-between">
-              <View row align="center" gap="sm">
-                <View 
-                  centered 
-                  rounded="xl" 
-                  bg="primaryLight"
-                  style={{ width: 38, height: 38 }}
-                >
-                  <Building size={18} color={theme.primary} />
-                </View>
-                <View>
-                  <Text variant="body" weight="bold" color="text">
-                    {activeOrg?.name || "BMS POS"}
-                  </Text>
-                </View>
-              </View>
-              
-              <View 
-                centered 
-                rounded="full" 
-                style={{ 
-                  width: 20, 
-                  height: 20, 
-                  backgroundColor: theme.success 
-                }}
-              >
-                <Check size={11} color="white" strokeWidth={3} />
-              </View>
-            </View>
-
-            {/* Other Organizations list */}
-            {memberships && memberships.length > 1 && (
-              <View style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingTop: Spacing.sm, marginTop: Spacing.sm }} gap="xs">
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm }}>
-                  {memberships
-                    .filter(m => m.organisationId !== activeOrg?.organisationId)
-                    .map(m => (
-                      <TouchableOpacity
-                        key={m.organisationId}
-                        activeOpacity={0.7}
-                        onPress={() => {
-                          setActiveOrgId(m.organisationId);
-                          showToast(`Switched to ${m.name}`, "success");
-                        }}
-                        style={{
-                          flexDirection: "row",
-                          alignItems: "center",
-                          paddingHorizontal: Spacing.md,
-                          paddingVertical: 6,
-                          borderRadius: Radius.full,
-                          backgroundColor: theme.panel,
-                          borderWidth: 1,
-                          borderColor: theme.border,
-                          gap: Spacing.xs
-                        }}
-                      >
-                        <Building size={11} color={theme.textSecondary} />
-                        <Text variant="caption" weight="bold" color="text">
-                          {m.name}
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                </ScrollView>
-              </View>
-            )}
-
-            {/* Create New Business inline button */}
-            <TouchableOpacity 
-              activeOpacity={0.7}
-              onPress={() => {
-                router.dismissAll();
-                router.push("/auth?newOrg=true" as any);
-              }}
+            <Card 
+              border={false}
+              bg="surface"
               style={{ 
-                flexDirection: "row", 
-                alignItems: "center", 
-                justifyContent: "center",
-                borderTopWidth: 1,
-                borderTopColor: theme.border,
-                paddingTop: Spacing.md,
-                marginTop: Spacing.md,
-                gap: Spacing.xs
+                borderRadius: Radius["2xl"], 
+                padding: Spacing.md,
+                shadowColor: "#000000",
+                shadowOpacity: isDark ? 0.2 : 0.02,
+                shadowRadius: 12,
+                elevation: 2,
               }}
             >
-              <Plus size={15} color={theme.primary} />
-              <Text variant="bodySm" weight="bold" color="primaryText">
-                Create New Business
-              </Text>
-            </TouchableOpacity>
-          </Card>
+              {/* Active Org Row */}
+              <View row align="center" justify="space-between">
+                <View row align="center" gap="sm" flex>
+                  <Avatar
+                    source={activeOrg?.logoUrl}
+                    name={activeOrg?.name || "BMS POS"}
+                    size="sm"
+                    shape="rounded"
+                    style={{ width: 38, height: 38 }}
+                  />
+                  <View flex>
+                    <Text variant="body" weight="bold" color="text">
+                      {activeOrg?.name || "BMS POS"}
+                    </Text>
+                    <Text variant="caption" color="textSecondary">
+                      Tap to switch business context
+                    </Text>
+                  </View>
+                </View>
+                
+                <View 
+                  centered 
+                  style={{ 
+                    width: 32, 
+                    height: 32, 
+                    borderRadius: Radius.md, 
+                    backgroundColor: theme.panel,
+                    borderWidth: 1,
+                    borderColor: theme.border
+                  }}
+                >
+                  <ChevronDown size={16} color={theme.textSecondary} />
+                </View>
+              </View>
+            </Card>
+          </TouchableOpacity>
         </View>
 
         {/* 4. Compact borderless list menu items grouped in a soft tactile card container */}
@@ -476,7 +403,6 @@ export default function SettingsScreen() {
           <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
             <View>
               <Text variant="body" weight="bold">Terminal Security Lock</Text>
-              <Text variant="caption" color="textSecondary">Banking-grade local passcode security</Text>
             </View>
             <TouchableOpacity 
               activeOpacity={0.7}
@@ -706,6 +632,99 @@ export default function SettingsScreen() {
               </View>
             </View>
           )}
+        </View>
+      </BottomSheet>
+
+      {/* BUSINESS SWITCHER BOTTOM SHEET */}
+      <BottomSheet
+        isOpen={orgSheetOpen}
+        onClose={() => setOrgSheetOpen(false)}
+        snapPoints={["45%", "85%"]}
+      >
+        <View flex style={{ paddingBottom: Spacing.md }}>
+          {/* Header block - No subtitles */}
+          <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
+            <View>
+              <Text variant="body" weight="bold">Switch Business</Text>
+            </View>
+            <TouchableOpacity 
+              activeOpacity={0.7}
+              onPress={() => setOrgSheetOpen(false)}
+              style={{ 
+                backgroundColor: theme.panel, 
+                width: 32, 
+                height: 32, 
+                borderRadius: Radius.full, 
+                alignItems: "center", 
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: theme.border
+              }}
+            >
+              <X size={16} color={theme.text} />
+            </TouchableOpacity>
+          </View>
+
+          {/* Create New Business button at top of sheet */}
+          <Button
+            size="lg"
+            variant="solid"
+            color="primary"
+            iconLeft={<Plus size={18} color="white" />}
+            label="Create New Business"
+            onPress={() => {
+              setOrgSheetOpen(false);
+              router.dismissAll();
+              router.push("/auth?newOrg=true" as any);
+            }}
+            style={{ borderRadius: Radius.xl, height: 48, marginBottom: Spacing.md }}
+          />
+
+          {/* List of other companies including name and logo */}
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm }}>
+            {memberships && memberships.length > 0 ? (
+              memberships
+                .filter(m => m.organisationId !== activeOrg?.organisationId)
+                .map((m) => (
+                  <TouchableOpacity
+                    key={m.organisationId}
+                    activeOpacity={0.7}
+                    onPress={() => {
+                      setActiveOrgId(m.organisationId);
+                      setOrgSheetOpen(false);
+                      showToast(`Switched active context to ${m.name}`, "success");
+                    }}
+                    style={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      paddingHorizontal: Spacing.md,
+                      paddingVertical: Spacing.sm,
+                      borderRadius: Radius.xl,
+                      backgroundColor: theme.panel,
+                      borderWidth: 1,
+                      borderColor: theme.border,
+                      gap: Spacing.md,
+                    }}
+                  >
+                    <Avatar 
+                      source={m.logoUrl} 
+                      name={m.name} 
+                      size="sm" 
+                      shape="rounded" 
+                    />
+                    <View flex gap="xs">
+                      <Text variant="body" weight="bold" color="text">
+                        {m.name}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                ))
+            ) : (
+              <View centered style={{ paddingVertical: Spacing.lg }}>
+                <Text variant="caption" color="textMuted">No other businesses joined</Text>
+              </View>
+            )}
+          </ScrollView>
         </View>
       </BottomSheet>
     </View>

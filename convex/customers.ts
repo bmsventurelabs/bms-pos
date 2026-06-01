@@ -220,7 +220,7 @@ export const recordPayment = mutation({
     }
 
     const currentDebt = customer.creditBalance || 0;
-    const newDebt = Math.max(0, currentDebt - args.amount);
+    const newDebt = currentDebt - args.amount;
 
     const nextTimestamp = Math.max(
       customer.lastModified || 0,
@@ -278,7 +278,7 @@ export const adjustDebt = mutation({
     }
 
     const currentDebt = customer.creditBalance || 0;
-    const newDebt = Math.max(0, currentDebt + args.amount);
+    const newDebt = currentDebt + args.amount;
 
     const limit = customer.creditLimit || 0;
     if (newDebt > limit && args.amount > 0) {

@@ -72,7 +72,7 @@ export const create = mutation({
     paymentMethod: v.union(v.literal("cash"), v.literal("card"), v.literal("eft"), v.literal("loyalty")),
     amountPaid: v.number(),
     changeGiven: v.number(),
-    status: v.union(v.literal("paid"), v.literal("refunded")),
+    status: v.union(v.literal("paid"), v.literal("refunded"), v.literal("open")),
     localCreatedAt: v.number(),
     payments: v.optional(
       v.array(
@@ -275,7 +275,7 @@ export const sendEmailReceipt = mutation({
 });
 
 /**
- * Creates and persists a simulated or real online order from external channels.
+ * Creates and persists a real online or external order from channels like WhatsApp, eCommerce, or marketplaces.
  */
 export const createOnlineOrder = mutation({
   args: {
@@ -381,6 +381,7 @@ export const updateFulfillmentStatus = mutation({
       v.literal("completed"),
       v.literal("cancelled")
     ),
+    markAsPaid: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -401,7 +402,7 @@ export const updateFulfillmentStatus = mutation({
     };
 
     // If marked as completed, mark financial status as paid
-    if (args.fulfillmentStatus === "completed") {
+    if (args.fulfillmentStatus === "completed" && (args.markAsPaid ?? true)) {
       updates.status = "paid";
       updates.amountPaid = order.total;
       updates.changeGiven = 0;
@@ -425,6 +426,15 @@ export const updateFulfillmentStatus = mutation({
           await ctx.db.patch(order.customerId, {
             loyaltyStamps: currentStamps + 1,
           });
+        } else if (customer && org && org.loyaltyType === "cashback") {
+          const rate = org.loyaltyCashbackRate || 0;
+          const earnedCashback = order.total * (rate / 100);
+          if (earnedCashback > 0) {
+            const currentCashback = customer.cashbackBalance || 0;
+            await ctx.db.patch(order.customerId, {
+              cashbackBalance: currentCashback + earnedCashback,
+            });
+          }
         }
       }
     } else if (args.fulfillmentStatus === "cancelled") {
@@ -434,5 +444,149 @@ export const updateFulfillmentStatus = mutation({
     await ctx.db.patch(args.orderId, updates);
 
     return { success: true };
+  },
+});
+
+/**
+ * Pays for an existing unpaid (open) order.
+ */
+export const pay = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    orderId: v.id("orders"),
+    paymentMethod: v.union(v.literal("cash"), v.literal("card"), v.literal("eft"), v.literal("loyalty")),
+    amountPaid: v.number(),
+    changeGiven: v.number(),
+    payments: v.optional(
+      v.array(
+        v.object({
+          method: v.union(v.literal("cash"), v.literal("card"), v.literal("eft"), v.literal("credit_wallet")),
+          amount: v.number(),
+        })
+      )
+    ),
+    loyaltyDiscount: v.optional(v.number()),
+    loyaltyPointsRedeemed: v.optional(v.number()),
+    cashbackRedeemed: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      throw new Error("Unauthenticated");
+    }
+
+    // Verify membership
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const order = await ctx.db.get(args.orderId);
+    if (!order || order.organisationId !== args.organisationId) {
+      throw new Error("Order not found");
+    }
+
+    if (order.status === "paid") {
+      throw new Error("Order is already paid");
+    }
+
+    // Update CRM / Customer fields if customerId is present on the order
+    if (order.customerId) {
+      const customer = await ctx.db.get(order.customerId);
+      if (!customer || customer.organisationId !== args.organisationId) {
+        throw new Error("Customer not found in this organisation");
+      }
+
+      // 1. Process credit wallet payment (increase outstanding credit balance/debt)
+      if (args.payments) {
+        const creditWalletPayment = args.payments.find((p) => p.method === "credit_wallet");
+        if (creditWalletPayment && creditWalletPayment.amount > 0) {
+          const currentDebt = customer.creditBalance || 0;
+          const newDebt = currentDebt + creditWalletPayment.amount;
+          const limit = customer.creditLimit || 0;
+
+          if (newDebt > limit) {
+            throw new Error(`Transaction exceeds credit limit of R${limit.toFixed(2)}`);
+          }
+
+          await ctx.db.patch(order.customerId, {
+            creditBalance: newDebt,
+            lastModified: Date.now(),
+          });
+        }
+      }
+
+      // 2. Deduct loyalty points/cashback redeemed
+      if (args.loyaltyPointsRedeemed && args.loyaltyPointsRedeemed > 0) {
+        const currentPoints = customer.loyaltyPoints || 0;
+        await ctx.db.patch(order.customerId, {
+          loyaltyPoints: Math.max(0, currentPoints - args.loyaltyPointsRedeemed),
+        });
+      }
+
+      if (args.cashbackRedeemed && args.cashbackRedeemed > 0) {
+        const currentCashback = customer.cashbackBalance || 0;
+        await ctx.db.patch(order.customerId, {
+          cashbackBalance: Math.max(0, currentCashback - args.cashbackRedeemed),
+        });
+      }
+    }
+
+    // Update order to paid
+    await ctx.db.patch(args.orderId, {
+      status: "paid",
+      paymentMethod: args.paymentMethod,
+      amountPaid: args.amountPaid,
+      changeGiven: args.changeGiven,
+      payments: args.payments,
+      loyaltyDiscount: args.loyaltyDiscount,
+      loyaltyPointsRedeemed: args.loyaltyPointsRedeemed,
+      cashbackRedeemed: args.cashbackRedeemed,
+    });
+
+    // Handle loyalty point mechanics (earning points/stamps on direct payments portion)
+    if (order.customerId) {
+      const customer = await ctx.db.get(order.customerId);
+      const org = await ctx.db.get(args.organisationId);
+
+      if (customer && org) {
+        // Calculate eligible spending amount (cash/card/eft portion only)
+        let eligibleSpend = order.total;
+        if (args.payments) {
+          eligibleSpend = args.payments
+            .filter((p) => p.method === "cash" || p.method === "card" || p.method === "eft")
+            .reduce((sum, p) => sum + p.amount, 0);
+        } else if (args.paymentMethod === "loyalty") {
+          eligibleSpend = 0; // single loyalty payment does not earn loyalty points
+        }
+
+        if (eligibleSpend > 0) {
+          if (org.loyaltyType === "points") {
+            const ratio = org.loyaltyPointsRatio || 1;
+            const earnedPoints = Math.floor(eligibleSpend * ratio);
+
+            if (earnedPoints > 0) {
+              const currentPoints = customer.loyaltyPoints || 0;
+              await ctx.db.patch(order.customerId, {
+                loyaltyPoints: currentPoints + earnedPoints,
+              });
+            }
+          } else if (org.loyaltyType === "stamps") {
+            const currentStamps = customer.loyaltyStamps || 0;
+            await ctx.db.patch(order.customerId, {
+              loyaltyStamps: currentStamps + 1,
+            });
+          } else if (org.loyaltyType === "cashback") {
+            const rate = org.loyaltyCashbackRate || 0;
+            const earnedCashback = eligibleSpend * (rate / 100);
+            if (earnedCashback > 0) {
+              const currentCashback = customer.cashbackBalance || 0;
+              await ctx.db.patch(order.customerId, {
+                cashbackBalance: currentCashback + earnedCashback,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    return args.orderId;
   },
 });

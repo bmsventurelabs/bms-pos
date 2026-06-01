@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { formatPhoneNumber } from "@/lib/formatters";
 import { StyleSheet, ScrollView, TouchableOpacity, Platform, ActivityIndicator, Modal, KeyboardAvoidingView, Pressable } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
@@ -304,7 +305,7 @@ export default function TeamModal() {
                         <View row align="center" gap="xs">
                           <Phone size={10} color={theme.textMuted} />
                           <Text variant="caption" color="textSecondary">
-                            {member.phone || "No phone"}
+                            {formatPhoneNumber(member.phone)}
                           </Text>
                         </View>
 
@@ -334,14 +335,16 @@ export default function TeamModal() {
         )}
       </ScrollView>
 
-      {/* Floating Action Button (FAB) for adding staff */}
-      <TouchableOpacity
-        activeOpacity={0.8}
-        onPress={handleOpenAdd}
-        style={[styles.fab, { backgroundColor: theme.primary, shadowColor: theme.primary }]}
-      >
-        <Plus size={24} color="white" strokeWidth={3} />
-      </TouchableOpacity>
+      {/* Floating Action Button (FAB) for adding staff - Hidden when editor is open */}
+      {!editorOpen && (
+        <TouchableOpacity
+          activeOpacity={0.8}
+          onPress={handleOpenAdd}
+          style={[styles.fab, { backgroundColor: theme.primary, shadowColor: theme.primary }]}
+        >
+          <Plus size={24} color="white" strokeWidth={3} />
+        </TouchableOpacity>
+      )}
 
       {/* Add / Edit Staff Overlay Modal Sheet using native Gorhom BottomSheet */}
       <BottomSheet
@@ -358,9 +361,6 @@ export default function TeamModal() {
             <View>
               <Text variant="body" weight="bold">
                 {editingMember ? "Modify Staff Details" : "Add Team Member"}
-              </Text>
-              <Text variant="caption" color="textSecondary">
-                {editingMember ? "Configure staff member details" : "Add new cashier account"}
               </Text>
             </View>
             <TouchableOpacity 

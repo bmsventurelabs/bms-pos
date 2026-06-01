@@ -571,3 +571,29 @@ export const removeMember = mutation({
     return args.memberId;
   },
 });
+
+/**
+ * Updates an organisation's active order channels.
+ * Accessible to organisation owners or admins.
+ */
+export const updateOrderChannels = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    channels: v.array(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      throw new Error("Unauthenticated");
+    }
+
+    // Verify caller is owner or admin of the organisation
+    await checkMembership(ctx, userId, args.organisationId, ["owner", "admin"]);
+
+    await ctx.db.patch(args.organisationId, {
+      orderChannels: args.channels,
+    });
+
+    return args.organisationId;
+  },
+});

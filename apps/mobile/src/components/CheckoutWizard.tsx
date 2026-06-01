@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from "react";
+import { formatPhoneNumber, formatCurrency } from "@/lib/formatters";
 import { StyleSheet, TouchableOpacity, ScrollView, TextInput, ActivityIndicator, Platform, Linking, Share, Dimensions, Modal, Image } from "react-native";
 import { useQuery, useMutation } from "convex/react";
-import { Search, Users, UserPlus, Landmark, CreditCard, DollarSign, Award, ChevronRight, CheckCircle2, Send, Mail, FileText, ArrowLeft, X, Check, Phone, ShoppingCart, Trash2, Layers, ChevronUp, AlertTriangle, Package } from "lucide-react-native";
+import { Search, Users, UserPlus, Landmark, CreditCard, DollarSign, Award, ChevronRight, CheckCircle2, Send, Mail, FileText, ArrowLeft, X, Check, Phone, ShoppingCart, Trash2, Layers, ChevronUp, AlertTriangle, Package, Plus } from "lucide-react-native";
+import { RegisterCustomerModal } from "./RegisterCustomerModal";
 
 // UI System Components & Theme
 import { View } from "./ui/View";
@@ -47,6 +49,9 @@ interface Customer {
   loyaltyStamps?: number;
   avatarUrl?: string;
   imageUrl?: string;
+  cashbackBalance?: number;
+  creditLimit?: number;
+  creditBalance?: number;
 }
 
 export interface CheckoutWizardProps {
@@ -54,13 +59,16 @@ export interface CheckoutWizardProps {
   onClose: () => void;
   cart: CartItem[];
   total: number;
-  onComplete: () => void;
+  onComplete: (orderId?: string) => void;
   existingOrderId?: string;
   tableId?: string;
   addToCart?: (product: Product, selectedAddons: string[], pricePaid: number) => void;
   removeFromCart?: (productId: string, selectedAddons: string[]) => void;
   deleteFromCart?: (productId: string, selectedAddons: string[]) => void;
   clearCart?: () => void;
+  initialCustomerId?: string;
+  initialStep?: 0 | 1 | 2 | 3;
+  initialOrderId?: string;
 }
 
 export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
@@ -75,10 +83,14 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
   removeFromCart,
   deleteFromCart,
   clearCart,
+  initialCustomerId,
+  initialStep,
+  initialOrderId,
 }) => {
   const theme = useThemeColors();
   const { showToast } = useToast();
-  const { activeOrgId, activeOrg } = useOrganization();
+  const { activeOrgId, activeOrg: activeOrgRaw } = useOrganization();
+  const activeOrg = activeOrgRaw as any;
   const { isOnline } = useConnection();
   const { addOfflineOrderToQueue } = useSync();
 
@@ -97,6 +109,12 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
     }
   });
   const { mutate: sendEmail } = useOfflineMutation(api.orders.sendEmailReceipt);
+  const { mutate: payOrder } = useOfflineMutation(api.orders.pay, {
+    onOfflineQueue: async (args) => {
+      setGeneratedOrderId(args.orderId);
+      setStep(3);
+    }
+  });
   const { mutate: checkoutTable } = useOfflineMutation(api.restaurant.checkoutTable);
   const { mutate: createCustomer } = useOfflineMutation(api.customers.create, {
     offlineOp: { type: "customer_create", mutationName: "api.customers.create" },
@@ -126,17 +144,10 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
   const [step, setStep] = useState<0 | 1 | 2 | 3>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [generatedOrderId, setGeneratedOrderId] = useState<string | null>(null);
-  const [friendlyTxnId, setFriendlyTxnId] = useState<string | null>(null);
-
-  const generateFriendlyTxnId = () => {
-    const dateStr = new Date().toISOString().slice(2, 10).replace(/-/g, "");
-    const randStr = Math.floor(1000 + Math.random() * 9000);
-    return `TXN-${dateStr}-${randStr}`;
-  };
 
   const handleClose = () => {
     if (step === 3) {
-      onComplete();
+      onComplete(generatedOrderId || undefined);
     } else {
       onClose();
     }
@@ -146,11 +157,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
   const [isRegisteringCustomer, setIsRegisteringCustomer] = useState(false);
-  const [newCustName, setNewCustName] = useState("");
-  const [newCustPhone, setNewCustPhone] = useState("+27");
-  const [newCustEmail, setNewCustEmail] = useState("");
   const [isSavingCustomer, setIsSavingCustomer] = useState(false);
-  const [registerErrors, setRegisterErrors] = useState<Record<string, string>>({});
 
   // Step 2: Payment state
   const [paymentMethod, setPaymentMethod] = useState<"cash" | "card" | "eft" | "credit_wallet">("cash");
@@ -190,28 +197,39 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
   // Reset states when opening/closing
   useEffect(() => {
     if (isOpen) {
-      setStep(0);
-      setSelectedCustomer(null);
+      setStep(initialStep !== undefined ? initialStep : 0);
+      
+      const defaultCust = initialCustomerId && customers
+        ? customers.find(c => c._id === initialCustomerId) || null
+        : null;
+      setSelectedCustomer(defaultCust);
+
       setPaymentMethod("cash");
       setCashPaidText("");
       setAddedCashItems([]);
       setSearchQuery("");
-      setEmailInput("");
+      setEmailInput(defaultCust?.email || "");
       setEmailSent(false);
       setEmailModalOpen(false);
       setWizardError(null);
-      setGeneratedOrderId(null);
-      setFriendlyTxnId(null);
+      setGeneratedOrderId(initialOrderId || null);
       setIsSubmitting(false);
       setIsRegisteringCustomer(false);
-      setNewCustName("");
-      setNewCustPhone("+27");
-      setNewCustEmail("");
       setIsSplitPayment(false);
       setSplitPayments([]);
       setApplyLoyaltyDiscount(false);
     }
   }, [isOpen]);
+
+  // Sync initialCustomer if it loads after opening
+  useEffect(() => {
+    if (isOpen && initialCustomerId && customers) {
+      const match = customers.find(c => c._id === initialCustomerId);
+      if (match) {
+        setSelectedCustomer(match);
+      }
+    }
+  }, [isOpen, initialCustomerId, customers]);
 
   // Set default customer email on Step 3
   useEffect(() => {
@@ -249,35 +267,20 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
     });
   };
 
-  const handleRegisterCustomer = async () => {
+  const handleRegisterCustomer = async (name: string, phoneClean: string | undefined) => {
     if (!activeOrgId) {
       showToast("No active organisation selected", "error");
       return;
     }
 
-    const nextErrors: Record<string, string> = {};
-    if (!newCustName.trim()) nextErrors.name = "Customer name is required";
-    
-    const phoneClean = newCustPhone.trim();
-    if (phoneClean && phoneClean !== "+27" && phoneClean.length < 9) {
-      nextErrors.phone = "Invalid phone number";
-    }
-
-    if (Object.keys(nextErrors).length > 0) {
-      setRegisterErrors(nextErrors);
-      showToast("Please fix the validation errors", "error");
-      return;
-    }
-
-    setRegisterErrors({});
     setIsSavingCustomer(true);
 
     try {
       const tempCustomerId = `offline_cust_${Date.now()}`;
       const payload = {
         organisationId: activeOrgId as any,
-        name: newCustName.trim(),
-        phone: phoneClean !== "+27" ? phoneClean : undefined,
+        name: name,
+        phone: phoneClean,
         tempCustomerId,
       };
 
@@ -288,8 +291,8 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
         // Optimistically update cache and local state
         const localCustomer: Customer = {
           _id: tempCustomerId,
-          name: newCustName.trim(),
-          phone: phoneClean !== "+27" ? phoneClean : undefined,
+          name: name,
+          phone: phoneClean,
           loyaltyPoints: 0,
           loyaltyStamps: 0,
         };
@@ -298,29 +301,25 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
         const { setCachedData } = require("@/lib/storage");
         await setCachedData(`cache:customers:${activeOrgId}`, [...currentCustomers, localCustomer]);
 
-        showToast(`Customer ${newCustName.trim()} registered locally 👥`, "success");
+        showToast(`Customer ${name} registered locally 👥`, "success");
         setSelectedCustomer(localCustomer);
         setIsRegisteringCustomer(false);
-        setNewCustName("");
-        setNewCustPhone("+27");
         return;
       }
 
       const res = await createCustomer(payload);
       if (res !== "queued_offline" && res) {
-        showToast(`Customer ${newCustName.trim()} registered successfully`, "success");
+        showToast(`Customer ${name} registered successfully`, "success");
         const newCustomer: Customer = {
           _id: res,
-          name: newCustName.trim(),
-          phone: phoneClean !== "+27" ? phoneClean : undefined,
+          name: name,
+          phone: phoneClean,
           loyaltyPoints: 0,
           loyaltyStamps: 0,
         };
         setSelectedCustomer(newCustomer);
       }
       setIsRegisteringCustomer(false);
-      setNewCustName("");
-      setNewCustPhone("+27");
     } catch (err: any) {
       showToast(err.message || "Failed to register customer", "error");
     } finally {
@@ -388,8 +387,6 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
     setIsSubmitting(true);
     try {
       let orderId = "";
-      const txnId = generateFriendlyTxnId();
-      setFriendlyTxnId(txnId);
       
       const orderItems = cart.map(item => ({
         productId: item.product._id as any,
@@ -457,6 +454,24 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
           await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
         }
 
+        if (existingOrderId) {
+          const payPayload = {
+            organisationId: activeOrgId as any,
+            orderId: existingOrderId as any,
+            paymentMethod: isSplitPayment ? "cash" as const : (paymentMethod === "credit_wallet" ? "loyalty" as const : paymentMethod),
+            amountPaid: calculatedAmountPaid,
+            changeGiven: calculatedChange,
+            payments: resolvedPayments,
+            loyaltyDiscount: loyaltyDiscountAmount > 0 ? loyaltyDiscountAmount : undefined,
+            loyaltyPointsRedeemed: pointsRedeemed > 0 ? pointsRedeemed : undefined,
+            cashbackRedeemed: cashbackRedeemed > 0 ? cashbackRedeemed : undefined,
+          };
+          await addOfflineOpToQueue("order_pay", "api.orders.pay", payPayload);
+          setGeneratedOrderId(existingOrderId);
+          setStep(3);
+          return;
+        }
+
         orderId = await addOfflineOrderToQueue(orderPayload);
         setGeneratedOrderId(orderId);
         setStep(3);
@@ -472,6 +487,20 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
           changeGiven: calculatedChange,
           customerId: selectedCustomer ? (selectedCustomer._id as any) : undefined,
         });
+      } else if (existingOrderId) {
+        const payPayload = {
+          organisationId: activeOrgId as any,
+          orderId: existingOrderId as any,
+          paymentMethod: isSplitPayment ? "cash" as const : (paymentMethod === "credit_wallet" ? "loyalty" as const : paymentMethod),
+          amountPaid: calculatedAmountPaid,
+          changeGiven: calculatedChange,
+          payments: resolvedPayments,
+          loyaltyDiscount: loyaltyDiscountAmount > 0 ? loyaltyDiscountAmount : undefined,
+          loyaltyPointsRedeemed: pointsRedeemed > 0 ? pointsRedeemed : undefined,
+          cashbackRedeemed: cashbackRedeemed > 0 ? cashbackRedeemed : undefined,
+        };
+        await payOrder(payPayload);
+        orderId = existingOrderId;
       } else {
         const res = await createOrder(orderPayload);
         if (res === "queued_offline") {
@@ -493,14 +522,14 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
   const formatReceiptText = (): string => {
     const divider = "-----------------------------";
     const shopName = activeOrg?.name || "BMS POS Terminal";
-    const txnCodeLine = friendlyTxnId ? `Transaction Code: ${friendlyTxnId}\n` : "";
+    const orderNumLine = generatedOrderId ? `Order #: ${generatedOrderId.substring(generatedOrderId.length - 6).toUpperCase()}\n` : "";
     const itemsSection = cart
       .map(item => {
         let addonStr = "";
         if (item.selectedAddons && item.selectedAddons.length > 0) {
           addonStr = "\n  * Extras: " + item.selectedAddons.join(", ");
         }
-        return `• ${item.product.name} x${item.qty}: R ${(item.pricePaid * item.qty).toFixed(2)}${addonStr}`;
+        return `• ${item.product.name} x${item.qty}: ${formatCurrency(item.pricePaid * item.qty)}${addonStr}`;
       })
       .join("\n");
 
@@ -530,23 +559,23 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
     if (isSplitPayment) {
       paymentDetailsText = "\nPAYMENTS (SPLIT):";
       for (const p of splitPayments) {
-        paymentDetailsText += `\n  - ${p.method.toUpperCase().replace("_", " ")}: R ${p.amount.toFixed(2)}`;
+        paymentDetailsText += `\n  - ${p.method.toUpperCase().replace("_", " ")}: ${formatCurrency(p.amount)}`;
       }
       const totalPaid = splitPayments.reduce((sum, p) => sum + p.amount, 0);
       if (totalPaid > finalTotalDue) {
-        paymentDetailsText += `\nChange Given: R ${(totalPaid - finalTotalDue).toFixed(2)}`;
+        paymentDetailsText += `\nChange Given: ${formatCurrency(totalPaid - finalTotalDue)}`;
       }
     } else {
       const change = paymentMethod === "cash" ? Math.max(0, cashPaid - finalTotalDue) : 0;
       paymentDetailsText = `\nPayment Method: ${paymentMethod.toUpperCase().replace("_", " ")}`;
       if (paymentMethod === "cash") {
-        paymentDetailsText += `\nCash Paid: R ${cashPaid.toFixed(2)}\nChange Given: R ${change.toFixed(2)}`;
+        paymentDetailsText += `\nCash Paid: ${formatCurrency(cashPaid)}\nChange Given: ${formatCurrency(change)}`;
       }
     }
 
     // Discounts section
     const discountText = loyaltyDiscountAmount > 0 
-      ? `\nLOYALTY DISCOUNT: - R ${loyaltyDiscountAmount.toFixed(2)}` 
+      ? `\nLOYALTY DISCOUNT: - ${formatCurrency(loyaltyDiscountAmount)}` 
       : "";
 
     // CRM Loyalty Balance section
@@ -556,7 +585,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
     if (selectedCustomer) {
       customerDetails = `\nCustomer: ${selectedCustomer.name}`;
       if (selectedCustomer.phone) {
-        customerDetails += ` (${selectedCustomer.phone})`;
+        customerDetails += ` (${formatPhoneNumber(selectedCustomer.phone)})`;
       }
 
       if (activeOrg?.loyaltyType === "points") {
@@ -591,7 +620,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
         const currentCashback = selectedCustomer.cashbackBalance || (selectedCustomer as any).cashbackBalance || 0;
         const newCashback = Math.max(0, currentCashback - cashbackRedeemed + earnedCashback);
 
-        loyaltyBalanceText = `\n${divider}\nLOYALTY ACCOUNT SUMMARY:\n  - Cashback Redeemed: R ${cashbackRedeemed.toFixed(2)}\n  - Cashback Earned: R ${earnedCashback.toFixed(2)}\n  - Remaining Balance: R ${newCashback.toFixed(2)}`;
+        loyaltyBalanceText = `\n${divider}\nLOYALTY ACCOUNT SUMMARY:\n  - Cashback Redeemed: ${formatCurrency(cashbackRedeemed)}\n  - Cashback Earned: ${formatCurrency(earnedCashback)}\n  - Remaining Balance: ${formatCurrency(newCashback)}`;
       } else if (activeOrg?.loyaltyType === "stamps") {
         const goal = activeOrg.loyaltyStampsGoal || 10;
         const newStamps = ((selectedCustomer.loyaltyStamps || 0) + 1) % goal;
@@ -600,7 +629,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
       }
     }
 
-    return `=== ${shopName.toUpperCase()} ===\nSALES RECEIPT\nDate: ${new Date().toLocaleString()}\n${txnCodeLine}${divider}${customerDetails}${loyaltyBalanceText}\n${divider}\nITEMS:\n${itemsSection}\n${divider}${discountText}\nTOTAL DUE: R ${finalTotalDue.toFixed(2)}${paymentDetailsText}\n${divider}\nThank you for shopping with us!\n=============================`;
+    return `=== ${shopName.toUpperCase()} ===\nSALES RECEIPT\nDate: ${new Date().toLocaleString()}\n${orderNumLine}${divider}${customerDetails}${loyaltyBalanceText}\n${divider}\nITEMS:\n${itemsSection}\n${divider}${discountText}\nTOTAL DUE: ${formatCurrency(finalTotalDue)}${paymentDetailsText}\n${divider}\nThank you for shopping with us!\n=============================`;
   };
 
   // WhatsApp Deep-Link trigger
@@ -889,14 +918,14 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                               </View>
 
                               <Text variant="bodySm" weight="bold" color="primaryText">
-                                R {(item.pricePaid * item.qty).toFixed(2)}
+                                {formatCurrency(item.pricePaid * item.qty)}
                               </Text>
                             </View>
 
                             {/* Row 2: Unit Price (left) and Qty counter + Delete button (right) */}
                             <View row justify="space-between" align="center">
                               <Text variant="caption" color="textSecondary">
-                                R {item.pricePaid.toFixed(2)} ea
+                                {formatCurrency(item.pricePaid)} ea
                               </Text>
 
                               {/* Qty counter + Delete button */}
@@ -949,15 +978,15 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                     <View gap="xs" style={{ marginTop: Spacing.md, borderTopColor: theme.border, borderTopWidth: 1, paddingTop: Spacing.md, paddingHorizontal: Spacing.xs }}>
                       <View row justify="space-between" align="center">
                         <Text variant="body" color="textSecondary">Cart Subtotal:</Text>
-                        <Text variant="body" weight="semibold">R {total.toFixed(2)}</Text>
+                        <Text variant="body" weight="semibold">{formatCurrency(total)}</Text>
                       </View>
                       <View row justify="space-between" align="center">
                         <Text variant="body" color="textSecondary">Standard Discount:</Text>
-                        <Text variant="body" weight="semibold" color="successText">- R 0.00</Text>
+                        <Text variant="body" weight="semibold" color="successText">- {formatCurrency(0)}</Text>
                       </View>
                       <View row justify="space-between" align="center" style={{ marginTop: Spacing.xs, borderTopColor: theme.border, borderTopWidth: 0.5, paddingTop: Spacing.xs }}>
                         <Text variant="h3" weight="bold">Total Amount due:</Text>
-                        <Text variant="h2" weight="bold" color="successText">R {total.toFixed(2)}</Text>
+                        <Text variant="h2" weight="bold" color="successText">{formatCurrency(total)}</Text>
                       </View>
                     </View>
                   </ScrollView>
@@ -998,98 +1027,16 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
               ======================================================== */}
           {step === 1 && (
             <View flex style={{ justifyContent: "space-between", height: "100%" }}>
-              {isRegisteringCustomer ? (
-                <ScrollView 
-                  keyboardShouldPersistTaps="handled"
-                  showsVerticalScrollIndicator={false}
-                  style={{ flex: 1 }}
-                  contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl }}
-                >
-                  <Card border style={{ padding: Spacing.md, borderColor: theme.border, backgroundColor: theme.surface, gap: Spacing.md }}>
-                    <View row justify="space-between" align="center">
-                      <View>
-                        <Text variant="body" weight="bold">Register New Customer</Text>
-                        <Text variant="caption" color="textMuted">Add customer details inline</Text>
-                      </View>
-                      <TouchableOpacity onPress={() => setIsRegisteringCustomer(false)}>
-                        <X size={16} color={theme.textMuted} />
-                      </TouchableOpacity>
-                    </View>
-
-                    <View gap="md">
-                      <Input
-                        label="Customer Full Name"
-                        placeholder="e.g. Jack Ndlovu"
-                        value={newCustName}
-                        onChangeText={(val) => {
-                          setNewCustName(val);
-                          if (registerErrors.name) setRegisterErrors(prev => ({ ...prev, name: "" }));
-                        }}
-                        error={registerErrors.name}
-                        autoFocus={true}
-                      />
-
-                      <Input
-                        label="Phone Number (Optional)"
-                        placeholder="+27 82 123 4567"
-                        value={newCustPhone}
-                        onChangeText={(val) => {
-                          setNewCustPhone(val);
-                          if (registerErrors.phone) setRegisterErrors(prev => ({ ...prev, phone: "" }));
-                        }}
-                        error={registerErrors.phone}
-                        keyboardType="phone-pad"
-                      />
-
-                      <View row gap="sm" style={{ marginTop: Spacing.sm }}>
-                        <Button
-                          size="md"
-                          variant="outline"
-                          label="Cancel"
-                          onPress={() => setIsRegisteringCustomer(false)}
-                          style={{ flex: 1, borderRadius: Radius.lg }}
-                        />
-                        <Button
-                          size="md"
-                          variant="solid"
-                          color="primary"
-                          loading={isSavingCustomer}
-                          label="Save & Select"
-                          onPress={handleRegisterCustomer}
-                          style={{ flex: 1, borderRadius: Radius.lg }}
-                        />
-                      </View>
-                    </View>
-                  </Card>
-                </ScrollView>
-              ) : (
-                <View flex style={{ flex: 1 }}>
-                  {/* Search Bar & Header */}
-                  <View row align="center" justify="space-between" style={{ marginBottom: Spacing.sm }}>
-                    <Text variant="caption" color="textSecondary" weight="semibold">LINK CRM ACCOUNT</Text>
-                    <TouchableOpacity 
-                      activeOpacity={0.7}
-                      onPress={() => {
-                        setNewCustName("");
-                        setNewCustPhone("+27");
-                        setNewCustEmail("");
-                        setRegisterErrors({});
-                        setIsRegisteringCustomer(true);
-                      }}
-                      style={{ flexDirection: "row", alignItems: "center", gap: 4 }}
-                    >
-                      <UserPlus size={12} color={theme.primary} />
-                      <Text variant="caption" weight="bold" color="primary">Register Customer</Text>
-                    </TouchableOpacity>
-                  </View>
-
+              <View flex style={{ flex: 1 }}>
+                {/* Search Bar & Header - + button on the right side of the search input */}
+                <View row align="center" gap="sm" style={{ marginBottom: Spacing.md }}>
                   <View 
                     row 
                     align="center" 
                     bg="panel" 
                     rounded="2xl" 
                     paddingX="md" 
-                    style={{ height: 48, borderWidth: 1, borderColor: theme.border, marginBottom: Spacing.md }}
+                    style={{ flex: 1, height: 48, borderWidth: 1, borderColor: theme.border }}
                   >
                     <Search size={18} color={theme.textMuted} style={{ marginRight: Spacing.sm }} />
                     <TextInput
@@ -1105,85 +1052,119 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                       </TouchableOpacity>
                     ) : null}
                   </View>
-
-                  {/* Customer Scroll List */}
-                  <ScrollView 
-                    showsVerticalScrollIndicator={false}
-                    style={{ flex: 1 }}
-                    contentContainerStyle={{ gap: Spacing.sm }}
+                  
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => {
+                      setIsRegisteringCustomer(true);
+                    }}
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: Radius.xl,
+                      backgroundColor: theme.primary,
+                      alignItems: "center",
+                      justifyContent: "center"
+                    }}
                   >
-                    {customers === undefined ? (
-                      <ActivityIndicator size="small" color={theme.primary} style={{ marginVertical: Spacing.lg }} />
-                    ) : filteredCustomers && filteredCustomers.length === 0 ? (
-                      <View centered style={{ paddingVertical: Spacing.md }}>
-                        <Text variant="caption" color="textMuted">No customers match search parameters.</Text>
-                      </View>
-                    ) : (
-                      filteredCustomers?.map((customer) => {
-                        const isSelected = selectedCustomer?._id === customer._id;
-                        return (
-                          <TouchableOpacity
-                            key={customer._id}
-                            activeOpacity={0.8}
-                            onPress={() => setSelectedCustomer(prev => prev?._id === customer._id ? null : customer)}
-                            style={[
-                              styles.customerOptionCard,
-                              {
-                                borderColor: isSelected ? theme.primary : theme.border,
-                                backgroundColor: isSelected ? theme.primaryLight : theme.surface,
-                                borderWidth: isSelected ? 1.5 : 1
-                              }
-                            ]}
-                          >
-                            <View row justify="space-between" align="center">
-                              <View row align="center" gap="md" style={{ flex: 1 }}>
-                                <Avatar
-                                  source={customer.avatarUrl || (customer as any).imageUrl}
-                                  name={customer.name}
-                                  size="sm"
-                                />
-                                <View gap="xs" style={{ flex: 1 }}>
-                                  <Text variant="bodySm" weight="bold" color="text">
-                                    {customer.name}
-                                  </Text>
-                                  {customer.phone ? (
-                                    <View row align="center" gap="xs">
-                                      <Phone size={10} color={theme.textSecondary} />
-                                      <Text variant="caption" color="textSecondary">
-                                        {customer.phone}
-                                      </Text>
-                                    </View>
-                                  ) : null}
-                                </View>
-                              </View>
+                    <Plus size={20} color="white" />
+                  </TouchableOpacity>
+                </View>
 
-                              <View row align="center" gap="sm">
-                                {customer.loyaltyPoints !== undefined && (
-                                  <View bg="warningLight" paddingX="sm" paddingY="xs" rounded="full">
-                                    <Text variant="caption" weight="bold" color="warningText">
-                                      {customer.loyaltyPoints} Pts
+                {/* Customer Scroll List */}
+                <ScrollView 
+                  showsVerticalScrollIndicator={false}
+                  style={{ flex: 1 }}
+                  contentContainerStyle={{ gap: Spacing.sm }}
+                >
+                  {customers === undefined ? (
+                    <ActivityIndicator size="small" color={theme.primary} style={{ marginVertical: Spacing.lg }} />
+                  ) : filteredCustomers && filteredCustomers.length === 0 ? (
+                    <View centered style={{ paddingVertical: Spacing.md }}>
+                      <Text variant="caption" color="textMuted">No customers match search parameters.</Text>
+                    </View>
+                  ) : (
+                    filteredCustomers?.map((customer) => {
+                      const isSelected = selectedCustomer?._id === customer._id;
+                      return (
+                        <TouchableOpacity
+                          key={customer._id}
+                          activeOpacity={0.8}
+                          onPress={() => setSelectedCustomer(prev => prev?._id === customer._id ? null : customer)}
+                          style={[
+                            styles.customerOptionCard,
+                            {
+                              borderColor: isSelected ? theme.primary : theme.border,
+                              backgroundColor: isSelected ? theme.primaryLight : theme.surface,
+                              borderWidth: isSelected ? 1.5 : 1
+                            }
+                          ]}
+                        >
+                          <View row justify="space-between" align="center">
+                            <View row align="center" gap="md" style={{ flex: 1 }}>
+                              <Avatar
+                                source={customer.avatarUrl || (customer as any).imageUrl}
+                                name={customer.name}
+                                size="sm"
+                              />
+                              <View gap="xs" style={{ flex: 1 }}>
+                                <Text variant="bodySm" weight="bold" color="text">
+                                  {customer.name}
+                                </Text>
+                                {customer.phone ? (
+                                  <View row align="center" gap="xs">
+                                    <Phone size={10} color={theme.textSecondary} />
+                                    <Text variant="caption" color="textSecondary">
+                                      {formatPhoneNumber(customer.phone)}
                                     </Text>
                                   </View>
-                                )}
-                                {isSelected && (
-                                  <View bg="primary" centered rounded="full" style={{ width: 18, height: 18 }}>
-                                    <Check size={10} color="white" />
-                                  </View>
-                                )}
+                                ) : null}
                               </View>
                             </View>
-                          </TouchableOpacity>
-                        );
-                      })
-                    )}
-                  </ScrollView>
-                </View>
-              )}
+
+                            <View row align="center" gap="sm">
+                              {/* Display correct loyalty badges based on activeOrg.loyaltyType */}
+                              {activeOrg?.loyaltyType === "stamps" && customer.loyaltyStamps !== undefined && customer.loyaltyStamps > 0 && (
+                                <View bg="primaryLight" paddingX="sm" paddingY="xs" rounded="full">
+                                  <Text variant="caption" weight="bold" color="primaryText" style={{ fontSize: 9 }}>
+                                    {customer.loyaltyStamps} Stamps
+                                  </Text>
+                                </View>
+                              )}
+                              {activeOrg?.loyaltyType === "points" && customer.loyaltyPoints !== undefined && customer.loyaltyPoints > 0 && (
+                                <View bg="primaryLight" paddingX="sm" paddingY="xs" rounded="full">
+                                  <Text variant="caption" weight="bold" color="primaryText" style={{ fontSize: 9 }}>
+                                    {customer.loyaltyPoints} Pts
+                                  </Text>
+                                </View>
+                              )}
+                              {activeOrg?.loyaltyType === "cashback" && customer.cashbackBalance !== undefined && customer.cashbackBalance > 0 && (
+                                <View bg="successLight" paddingX="sm" paddingY="xs" rounded="full">
+                                  <Text variant="caption" weight="bold" color="successText" style={{ fontSize: 9 }}>
+                                    {formatCurrency(customer.cashbackBalance)}
+                                  </Text>
+                                </View>
+                              )}
+                              {isSelected && (
+                                <View bg="primary" centered rounded="full" style={{ width: 18, height: 18 }}>
+                                  <Check size={10} color="white" />
+                                </View>
+                              )}
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    })
+                  )}
+                </ScrollView>
+              </View>
 
               {/* Action layout */}
               <View style={{ marginTop: Spacing.md }}>
                 {renderFooter(
-                  selectedCustomer ? `Next: Charge ${selectedCustomer.name}` : "Anonymous Cash Customer",
+                  selectedCustomer 
+                    ? `Next: Charge ${(() => { const parts = selectedCustomer.name.trim().split(/\s+/); return parts.length > 1 ? `${parts[0][0]}. ${parts[parts.length - 1]}` : parts[0]; })()}`
+                    : "Anonymous Cash Customer",
                   () => setStep(2),
                   "primary",
                   undefined,
@@ -1207,6 +1188,13 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                   </Text>
                 </TouchableOpacity>
               </View>
+
+              <RegisterCustomerModal
+                isOpen={isRegisteringCustomer}
+                onClose={() => setIsRegisteringCustomer(false)}
+                onSubmit={handleRegisterCustomer}
+                isSubmitting={isSavingCustomer}
+              />
             </View>
           )}
 
@@ -1260,18 +1248,18 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                               {loyaltyDiscountAmount > 0 && (
                                 <View row align="center" gap="xs">
                                   <Text variant="caption" color="textSecondary" style={{ textDecorationLine: "line-through" }}>
-                                    Retail: R {total.toFixed(2)}
+                                    Retail: {formatCurrency(total)}
                                   </Text>
-                                  <View bg="warningLight" paddingX="sm" paddingY="2" rounded="full">
+                                  <View bg="warningLight" paddingX="sm" paddingY="xs" rounded="full">
                                     <Text variant="caption" weight="bold" color="warningText" style={{ fontSize: 8 }}>
-                                      Loyalty applied: -R {loyaltyDiscountAmount.toFixed(2)}
+                                      Loyalty applied: -{formatCurrency(loyaltyDiscountAmount)}
                                     </Text>
                                   </View>
                                 </View>
                               )}
                               <Text variant="caption" color="textSecondary" weight="semibold">AMOUNT PAYABLE</Text>
                               <Text variant="h1" weight="bold" color="primaryText">
-                                R {finalTotalDue.toFixed(2)}
+                                {formatCurrency(finalTotalDue)}
                               </Text>
                             </View>
                             {selectedCustomer && (
@@ -1284,6 +1272,18 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                 <View align="flex-start">
                                   <Text variant="caption" color="textSecondary" weight="semibold">LINKED CUSTOMER</Text>
                                   <Text variant="bodySm" weight="bold" color="successText">{selectedCustomer.name}</Text>
+                                  {selectedCustomer.creditBalance !== undefined && selectedCustomer.creditBalance !== 0 && (
+                                    <Text 
+                                      variant="caption" 
+                                      weight="semibold" 
+                                      color={selectedCustomer.creditBalance > 0 ? "warningText" : "successText"} 
+                                      style={{ fontSize: 9 }}
+                                    >
+                                      {selectedCustomer.creditBalance > 0 
+                                        ? `Owes ${formatCurrency(selectedCustomer.creditBalance)}` 
+                                        : `Wallet: ${formatCurrency(Math.abs(selectedCustomer.creditBalance))}`}
+                                    </Text>
+                                  )}
                                 </View>
                               </View>
                             )}
@@ -1308,8 +1308,8 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                   <Text variant="bodySm" weight="bold" color="text">CRM Loyalty Discount</Text>
                                   <Text variant="caption" color="textSecondary">
                                     {activeOrg?.loyaltyType === "points" 
-                                      ? `Available: ${selectedCustomer?.loyaltyPoints || 0} Pts (R ${pointsValue.toFixed(2)})`
-                                      : `Available Cashback: R ${(selectedCustomer?.cashbackBalance || 0).toFixed(2)}`
+                                      ? `Available: ${selectedCustomer?.loyaltyPoints || 0} Pts (${formatCurrency(pointsValue)})`
+                                      : `Available Cashback: ${formatCurrency(selectedCustomer?.cashbackBalance || 0)}`
                                     }
                                   </Text>
                                 </View>
@@ -1347,7 +1347,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                   }}
                                 >
                                   <Text variant="caption" weight="bold" style={{ color: theme.textSecondary }}>
-                                    R 0.00 Available
+                                    {formatCurrency(0)} Available
                                   </Text>
                                 </View>
                               )}
@@ -1394,23 +1394,23 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                             <Card border style={{ padding: Spacing.md, borderColor: theme.border, backgroundColor: theme.panel, gap: Spacing.xs }}>
                               <View row justify="space-between">
                                 <Text variant="caption" color="textSecondary" weight="semibold">TOTAL PAYABLE:</Text>
-                                <Text variant="caption" weight="bold">R {finalTotalDue.toFixed(2)}</Text>
+                                <Text variant="caption" weight="bold">{formatCurrency(finalTotalDue)}</Text>
                               </View>
                               <View row justify="space-between">
                                 <Text variant="caption" color="textSecondary" weight="semibold">TOTAL PAID SO FAR:</Text>
-                                <Text variant="caption" weight="bold" color="successText">R {splitPaidSoFar.toFixed(2)}</Text>
+                                <Text variant="caption" weight="bold" color="successText">{formatCurrency(splitPaidSoFar)}</Text>
                               </View>
-                              <View style={{ height: 1, backgroundColor: theme.border, my: 2 }} />
+                              <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 2 }} />
                               
                               {splitPaidSoFar >= finalTotalDue ? (
                                 <View row justify="space-between">
                                   <Text variant="caption" color="successText" weight="bold">CHANGE DUE CASHIER:</Text>
-                                  <Text variant="bodySm" weight="bold" color="successText">R {splitChangeDue.toFixed(2)}</Text>
+                                  <Text variant="bodySm" weight="bold" color="successText">{formatCurrency(splitChangeDue)}</Text>
                                 </View>
                               ) : (
                                 <View row justify="space-between">
                                   <Text variant="caption" color="error" weight="bold">OUTSTANDING AMOUNT:</Text>
-                                  <Text variant="bodySm" weight="bold" color="error">R {remainingSplitDue.toFixed(2)}</Text>
+                                  <Text variant="bodySm" weight="bold" color="error">{formatCurrency(remainingSplitDue)}</Text>
                                 </View>
                               )}
                             </Card>
@@ -1430,7 +1430,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                       </View>
                                       <View row align="center" gap="md">
                                         <Text variant="bodySm" weight="bold" color="primaryText">
-                                          R {p.amount.toFixed(2)}
+                                          {formatCurrency(p.amount)}
                                         </Text>
                                         <TouchableOpacity 
                                           onPress={() => setSplitPayments(prev => prev.filter((_, i) => i !== idx))}
@@ -1449,21 +1449,26 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                             {remainingSplitDue > 0 && (
                               <Card border style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.sm }}>
                                 <Text variant="caption" color="textSecondary" weight="bold">ADD PAYMENT PART</Text>
-                                <View row gap="sm" align="center">
-                                  <Input
-                                    placeholder={`Amount (e.g. ${remainingSplitDue.toFixed(2)})`}
+                                <View 
+                                  row 
+                                  align="center" 
+                                  style={{ 
+                                    height: 44, 
+                                    borderWidth: 1, 
+                                    borderColor: theme.border, 
+                                    borderRadius: Radius.xl, 
+                                    backgroundColor: theme.panel, 
+                                    paddingHorizontal: Spacing.md 
+                                  }}
+                                >
+                                  <TextInput
+                                    placeholder={`Amount (e.g. ${formatCurrency(remainingSplitDue)})`}
+                                    placeholderTextColor={theme.textMuted}
                                     value={customSplitAmountText}
                                     onChangeText={setCustomSplitAmountText}
                                     keyboardType="numeric"
-                                    style={{ flex: 1 }}
+                                    style={{ flex: 1, color: theme.text, fontSize: 14 }}
                                   />
-                                  <TouchableOpacity 
-                                    activeOpacity={0.7}
-                                    onPress={() => setCustomSplitAmountText(remainingSplitDue.toFixed(2))}
-                                    style={{ paddingHorizontal: Spacing.md, height: 40, backgroundColor: theme.panel, borderColor: theme.border, borderWidth: 1, borderRadius: Radius.lg, alignItems: "center", justifyContent: "center" }}
-                                  >
-                                    <Text variant="caption" weight="bold">Remaining</Text>
-                                  </TouchableOpacity>
                                 </View>
 
                                 {/* Trigger buttons row */}
@@ -1497,7 +1502,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                   ))}
 
                                   {/* Credit Wallet Split option */}
-                                  {selectedCustomer && (selectedCustomer.creditLimit || 0) > 0 && (
+                                  {selectedCustomer && ((selectedCustomer.creditLimit || 0) > 0 || (selectedCustomer.creditBalance || 0) < 0) && (
                                     <TouchableOpacity
                                       activeOpacity={0.8}
                                       disabled={creditWalletCap <= 0}
@@ -1526,7 +1531,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                       }}
                                     >
                                       <Text variant="caption" weight="bold" color={creditWalletCap > 0 ? "warningText" : "textMuted"} style={{ textTransform: "uppercase" }}>
-                                        + Credit Wallet (R {creditWalletCap.toFixed(2)} remaining)
+                                        + Credit Wallet ({formatCurrency(creditWalletCap)} remaining)
                                       </Text>
                                     </TouchableOpacity>
                                   )}
@@ -1564,7 +1569,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                               })}
 
                               {/* Single Credit Wallet Chip if customer credit active */}
-                              {selectedCustomer && (selectedCustomer.creditLimit || 0) > 0 && (
+                              {selectedCustomer && ((selectedCustomer.creditLimit || 0) > 0 || (selectedCustomer.creditBalance || 0) < 0) && (
                                 <TouchableOpacity
                                   activeOpacity={0.8}
                                   onPress={() => setPaymentMethod("credit_wallet")}
@@ -1593,7 +1598,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                       <Text variant="caption" color="textMuted">CASH RECEIVED (RAND)</Text>
                                       <View row align="center" gap="sm" style={{ marginTop: 2 }}>
                                         <Text style={{ fontSize: 20, fontWeight: "700", color: theme.text }}>
-                                          R {cashPaid.toFixed(2)}
+                                          {formatCurrency(cashPaid)}
                                         </Text>
                                         {(cashPaidText !== "" || addedCashItems.length > 0) ? (
                                           <TouchableOpacity 
@@ -1622,14 +1627,14 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                       <View align="flex-end">
                                         <Text variant="caption" color="successText" weight="bold">CHANGE DUE</Text>
                                         <Text variant="h2" weight="bold" color="successText">
-                                          R {singleCashChangeDue.toFixed(2)}
+                                          {formatCurrency(singleCashChangeDue)}
                                         </Text>
                                       </View>
                                     ) : (
                                       <View align="flex-end">
                                         <Text variant="caption" color="error" weight="bold">OUTSTANDING</Text>
                                         <Text variant="h2" weight="bold" color="error">
-                                          R {singleCashOutstandingAmount.toFixed(2)}
+                                          {formatCurrency(singleCashOutstandingAmount)}
                                         </Text>
                                       </View>
                                     )}
@@ -1773,7 +1778,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                         Charging entire purchase total to **{selectedCustomer.name}**&apos;s book tab.
                                       </Text>
                                       <Text variant="bodySm" weight="bold" color="warningText" style={{ marginTop: Spacing.xs }}>
-                                        Remaining Credit Wallet Cap: R {creditWalletCap.toFixed(2)}
+                                        Remaining Credit Wallet Cap: {formatCurrency(creditWalletCap)}
                                       </Text>
                                     </View>
                                   ) : (
@@ -1830,13 +1835,32 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                 return (
                   <View style={{ marginTop: Spacing.md }}>
                     {renderFooter(
-                      `Complete Sale: R ${finalTotalDue.toFixed(2)}`,
+                      `Complete Sale: ${formatCurrency(finalTotalDue)}`,
                       handleProcessCheckout,
                       "success",
                       <Check size={18} color="white" />,
                       undefined,
                       checkoutButtonDisabled,
                       isSubmitting
+                    )}
+
+                    {isSplitPayment && splitPayments.length > 0 && (
+                      <TouchableOpacity
+                        activeOpacity={0.7}
+                        onPress={() => {
+                          setSplitPayments([]);
+                          setCustomSplitAmountText("");
+                        }}
+                        style={{ 
+                          alignItems: "center", 
+                          paddingVertical: Spacing.sm, 
+                          marginTop: Spacing.xs 
+                        }}
+                      >
+                        <Text variant="bodySm" weight="semibold" color="errorText">
+                          Clear Split Payments
+                        </Text>
+                      </TouchableOpacity>
                     )}
 
                     {!isSplitPayment && paymentMethod === "cash" && (
@@ -1882,19 +1906,19 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                 {/* Subtotal details */}
                 <Card shadow="sm" border style={{ padding: Spacing.md, width: "100%", borderColor: theme.border, gap: Spacing.xs }}>
                   <View row justify="space-between">
-                    <Text variant="caption" color="textSecondary">TRANSACTION ID</Text>
+                    <Text variant="caption" color="textSecondary">ORDER NUMBER</Text>
                     <Text variant="caption" weight="bold" color="textSecondary">
-                      {friendlyTxnId || "---"}
+                      #{generatedOrderId ? generatedOrderId.substring(generatedOrderId.length - 6).toUpperCase() : "---"}
                     </Text>
                   </View>
                   <View row justify="space-between">
                     <Text variant="caption" color="textSecondary">TOTAL AMOUNT PAID</Text>
-                    <Text variant="bodySm" weight="bold" color="primaryText">R {total.toFixed(2)}</Text>
+                    <Text variant="bodySm" weight="bold" color="primaryText">{formatCurrency(total)}</Text>
                   </View>
                   {paymentMethod === "cash" && (
                     <View row justify="space-between">
                       <Text variant="caption" color="textSecondary">CHANGE DUE CASHIER</Text>
-                      <Text variant="bodySm" weight="bold" color="successText">R {changeDue.toFixed(2)}</Text>
+                      <Text variant="bodySm" weight="bold" color="successText">{formatCurrency(changeDue)}</Text>
                     </View>
                   )}
                 </Card>
@@ -1937,7 +1961,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                   variant="solid"
                   color="primary"
                   label="Done & Open New Order"
-                  onPress={onComplete}
+                  onPress={() => onComplete(generatedOrderId || undefined)}
                   style={{ width: "100%", borderRadius: Radius.xl, height: 48 }}
                 />
               </View>
@@ -1958,7 +1982,8 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
           style={{ 
             flex: 1, 
             backgroundColor: "rgba(0, 0, 0, 0.5)",
-            padding: Spacing.lg
+            padding: Spacing.lg,
+            paddingBottom: 120
           }}
         >
           <Card 
@@ -1973,10 +1998,23 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
               gap: Spacing.md
             }}
           >
-            <View row justify="space-between" align="center">
+            <View row justify="space-between" align="center" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
               <Text variant="body" weight="bold">Email Receipt</Text>
-              <TouchableOpacity onPress={() => setEmailModalOpen(false)}>
-                <X size={16} color={theme.textMuted} />
+              <TouchableOpacity 
+                activeOpacity={0.7}
+                onPress={() => setEmailModalOpen(false)}
+                style={{ 
+                  backgroundColor: theme.panel, 
+                  width: 28, 
+                  height: 28, 
+                  borderRadius: Radius.full, 
+                  alignItems: "center", 
+                  justifyContent: "center",
+                  borderWidth: 1,
+                  borderColor: theme.border
+                }}
+              >
+                <X size={14} color={theme.text} />
               </TouchableOpacity>
             </View>
 

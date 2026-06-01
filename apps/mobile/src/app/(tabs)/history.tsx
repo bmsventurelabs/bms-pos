@@ -1,10 +1,12 @@
 import React, { useState, useMemo } from "react";
-import { StyleSheet, ScrollView, TouchableOpacity, Share, Linking, ActivityIndicator } from "react-native";
+import { formatCurrency } from "@/lib/formatters";
+import { StyleSheet, ScrollView, TouchableOpacity, Share, Linking, ActivityIndicator, Modal } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useMutation } from "convex/react";
+import { useRouter } from "expo-router";
 import { 
-  Receipt as ReceiptIcon, Calendar, UserCheck, ChevronDown, ChevronUp, 
-  Share2, Mail, Send, Check, Users, RefreshCw, MessageSquare, ShoppingCart, Package, Store, Clock
+  Receipt as ReceiptIcon, Calendar, UserCheck, ChevronDown, ChevronUp, ChevronRight, 
+  Share2, Mail, Send, Check, Users, RefreshCw, MessageSquare, ShoppingCart, Package, Store, Clock, X, Settings
 } from "lucide-react-native";
 
 // UI System Components & Theme
@@ -21,28 +23,36 @@ import { api } from "../../../../../convex/_generated/api";
 import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { useConnection } from "@/context/ConnectionContext";
 import { useSync } from "@/context/SyncContext";
+import { BottomSheet } from "@/components/ui/BottomSheet";
+import { CheckoutWizard } from "@/components/CheckoutWizard";
+
+
+
 
 export default function HistoryScreen() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const theme = useThemeColors();
   const { isDark } = useTheme();
   const { showToast } = useToast();
   const { activeOrgId, activeOrg } = useOrganization();
   const { isOnline } = useConnection();
-  const { offlineQueue, triggerManualSync } = useSync();
+  const { offlineQueue, offlineOpsQueue, triggerManualSync } = useSync();
+  const pendingCount = (offlineQueue?.length || 0) + (offlineOpsQueue?.length || 0);
 
   // Tab State
   const [activeSubTab, setActiveSubTab] = useState<"sales" | "earnings">("sales");
-  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+  const [selectedOrderForSheet, setSelectedOrderForSheet] = useState<any | null>(null);
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
 
   // Date Filter State
   const [dateFilter, setDateFilter] = useState<"today" | "week" | "month">("today");
 
-  // Email receipt input state
-  const [emailInputOrderId, setEmailInputOrderId] = useState<string | null>(null);
-  const [recipientEmail, setRecipientEmail] = useState("");
+  // Email receipt state
+  const [emailInput, setEmailInput] = useState("");
   const [sendingEmail, setSendingEmail] = useState(false);
-  const [emailSentOrderId, setEmailSentOrderId] = useState<string | null>(null);
+  const [emailSent, setEmailSent] = useState(false);
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
 
   // --- Convex Hooks ---
   const ordersList = useQuery(
@@ -76,6 +86,7 @@ export default function HistoryScreen() {
         status: item.status, // "pending_sync"
         customerName: cust?.name || order.guestName || "Anonymous Customer",
         customerPhone: cust?.phone,
+        customerEmail: cust?.email,
       };
     });
   }, [offlineQueue, customers]);
@@ -88,6 +99,7 @@ export default function HistoryScreen() {
         ...order,
         customerName: cust?.name || order.guestName || "Anonymous Customer",
         customerPhone: cust?.phone,
+        customerEmail: cust?.email,
       };
     });
 
@@ -111,36 +123,55 @@ export default function HistoryScreen() {
     }
   };
 
-  const toggleExpandOrder = (id: string) => {
-    setExpandedOrderId(expandedOrderId === id ? null : id);
-    setEmailInputOrderId(null);
-    setRecipientEmail("");
-    setEmailSentOrderId(null);
+  // Dispatch Email receipt
+  const handleSendEmail = async () => {
+    if (!activeOrgId || !selectedOrderForSheet) return;
+    if (!emailInput.trim()) {
+      showToast("Please enter a valid email", "error");
+      return;
+    }
+
+    setSendingEmail(true);
+    try {
+      await sendEmailReceipt({
+        organisationId: activeOrgId as any,
+        orderId: selectedOrderForSheet._id as any,
+        recipientEmail: emailInput.trim(),
+      });
+      setEmailSent(true);
+      showToast("Receipt dispatched successfully", "success");
+    } catch (e: any) {
+      showToast(e.message || "Failed to dispatch receipt email", "error");
+    } finally {
+      setSendingEmail(false);
+    }
   };
 
   // --- Sharing Receipt Formatter ---
   const formatReceiptText = (order: any): string => {
     const divider = "-----------------------------";
     const shopName = activeOrg?.name || "BMS POS Terminal";
+    const orderNum = order._id.substring(order._id.length - 6).toUpperCase();
+    
     const itemsSection = order.items
       .map((item: any) => {
         let addonStr = "";
         if (item.selectedAddons && item.selectedAddons.length > 0) {
           addonStr = "\n  * Extras: " + item.selectedAddons.join(", ");
         }
-        return `• ${item.name} x${item.qty}: R ${(item.price * item.qty).toFixed(2)}${addonStr}`;
+        return `• ${item.name} x${item.qty}: ${formatCurrency(item.price * item.qty)}${addonStr}`;
       })
       .join("\n");
 
     const changeDetails = order.paymentMethod === "cash" 
-      ? `\nCash Paid: R ${order.amountPaid.toFixed(2)}\nChange Given: R ${order.changeGiven.toFixed(2)}`
+      ? `\nCash Paid: ${formatCurrency(order.amountPaid)}\nChange Given: ${formatCurrency(order.changeGiven)}`
       : "";
 
     const customerDetails = order.customerName 
       ? `\nCustomer: ${order.customerName}` 
       : "\nCustomer: Anonymous Cash Customer";
 
-    return `=== ${shopName.toUpperCase()} ===\nSALES RECEIPT\nDate: ${new Date(order.localCreatedAt).toLocaleString()}\n${divider}${customerDetails}\n${divider}\nITEMS:\n${itemsSection}\n${divider}\nTOTAL DUE: R ${order.total.toFixed(2)}\nPayment: ${order.paymentMethod.toUpperCase()}${changeDetails}\n${divider}\nThank you for shopping with us!\n=============================`;
+    return `=== ${shopName.toUpperCase()} ===\nSALES RECEIPT\nOrder #: ${orderNum}\nDate: ${new Date(order.localCreatedAt).toLocaleString()}\n${divider}${customerDetails}\n${divider}\nITEMS:\n${itemsSection}\n${divider}\nTOTAL DUE: ${formatCurrency(order.total)}\nPayment: ${order.paymentMethod.toUpperCase()}${changeDetails}\n${divider}\nThank you for shopping with us!\n=============================`;
   };
 
   // Share receipt via WhatsApp
@@ -160,41 +191,29 @@ export default function HistoryScreen() {
     }
   };
 
-  // Share receipt native PDF mockup
-  const handleSharePDF = async (order: any) => {
-    const text = formatReceiptText(order);
-    try {
-      await Share.share({
-        title: `Sales Receipt ${order._id.substring(0, 8)}`,
-        message: text,
-      });
-    } catch (e) {
-      showToast("Failed to compile receipt PDF share", "error");
+  const getOrderSourceIcon = (source?: string, method?: string) => {
+    switch (source) {
+      case "whatsapp":
+        return <MessageSquare size={16} color="#10B981" />;
+      case "ecommerce":
+        return <ShoppingCart size={16} color="#6366F1" />;
+      case "marketplace":
+        return <Package size={16} color="#F59E0B" />;
+      default:
+        return <Store size={16} color={method === "cash" ? theme.success : theme.primary} />;
     }
   };
 
-  // Dispatch Email receipt
-  const handleSendEmail = async (orderId: string) => {
-    if (!activeOrgId) return;
-    if (!recipientEmail.trim()) {
-      showToast("Please enter a valid email", "error");
-      return;
-    }
-
-    setSendingEmail(true);
-    try {
-      await sendEmailReceipt({
-        organisationId: activeOrgId as any,
-        orderId: orderId as any,
-        recipientEmail: recipientEmail.trim(),
-      });
-      setEmailSentOrderId(orderId);
-      showToast("Receipt dispatched successfully", "success");
-      setRecipientEmail("");
-    } catch (e: any) {
-      showToast(e.message || "Failed to dispatch receipt email", "error");
-    } finally {
-      setSendingEmail(false);
+  const getOrderSourceBg = (source?: string, method?: string) => {
+    switch (source) {
+      case "whatsapp":
+        return isDark ? "#064E3B" : "#D1FAE5";
+      case "ecommerce":
+        return isDark ? "#312E81" : "#E0E7FF";
+      case "marketplace":
+        return isDark ? "#78350F" : "#FEF3C7";
+      default:
+        return method === "cash" ? "successLight" : "primaryLight";
     }
   };
 
@@ -308,121 +327,94 @@ export default function HistoryScreen() {
 
     const displayOrders = resolvedOrders || [];
 
-    const getOrderSourceIcon = (source?: string, method?: string) => {
-      switch (source) {
-        case "whatsapp":
-          return <MessageSquare size={16} color="#10B981" />;
-        case "ecommerce":
-          return <ShoppingCart size={16} color="#6366F1" />;
-        case "marketplace":
-          return <Package size={16} color="#F59E0B" />;
-        default:
-          return <Store size={16} color={method === "cash" ? theme.success : theme.primary} />;
-      }
-    };
-
-    const getOrderSourceBg = (source?: string, method?: string) => {
-      switch (source) {
-        case "whatsapp":
-          return isDark ? "#064E3B" : "#D1FAE5";
-        case "ecommerce":
-          return isDark ? "#312E81" : "#E0E7FF";
-        case "marketplace":
-          return isDark ? "#78350F" : "#FEF3C7";
-        default:
-          return method === "cash" ? "successLight" : "primaryLight";
-      }
-    };
-
     return (
       <ScrollView 
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: Spacing.xl }}
         style={{ flex: 1 }}
       >
-        <View row align="center" justify="space-between" style={{ paddingHorizontal: Spacing.lg, marginVertical: Spacing.md }}>
-          <View flex style={{ marginRight: Spacing.md }}>
-            <Text variant="h3" weight="bold">Orders Ledger</Text>
-            <Text variant="caption" color="textSecondary">Chronological record of recent checkout and channel transactions</Text>
-          </View>
-          <Button 
-            variant="soft" 
-            size="sm" 
-            iconLeft={<RefreshCw size={14} color={theme.primary} />}
-            label="Sync Ledger" 
-            onPress={handleRefresh}
-            style={{ borderRadius: Radius.xl }}
-          />
-        </View>
-
-        <View style={{ width: "100%" }}>
+        <View style={{ width: "100%", marginTop: Spacing.md }}>
           {displayOrders.length === 0 ? (
-            <View style={{ paddingHorizontal: Spacing.lg, marginTop: Spacing.md }}>
+            <View style={{ paddingHorizontal: Spacing.lg }}>
               <Card border style={{ padding: Spacing.xl, alignItems: "center", justifyContent: "center", borderColor: theme.border, gap: Spacing.xs }}>
                 <ReceiptIcon size={32} color={theme.textMuted} />
                 <Text variant="body" weight="bold" color="textSecondary">No Orders Logged Yet</Text>
                 <Text variant="caption" color="textMuted" style={{ textAlign: "center" }}>
-                  Complete checkouts in the POS screen or simulate online orders to record transactions.
+                  Complete checkouts in the POS screen or log external orders to record transactions.
                 </Text>
               </Card>
             </View>
           ) : (
-            <View style={{ borderTopWidth: 1, borderTopColor: theme.border }}>
-              {displayOrders.map((order) => {
-                const isExpanded = expandedOrderId === order._id;
+            <View>
+              {displayOrders.map((order, index) => {
                 const dateStr = new Date(order.localCreatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                 const dateDay = new Date(order.localCreatedAt).toLocaleDateString([], { month: 'short', day: 'numeric' });
-                const itemsCount = order.items.reduce((sum: number, item: any) => sum + item.qty, 0);
                 const isPaid = order.status === "paid";
                 const isRefunded = order.status === "refunded";
+                const isLast = index === displayOrders.length - 1;
 
                 return (
-                  <View 
+                  <TouchableOpacity 
                     key={order._id} 
+                    activeOpacity={0.7} 
+                    onPress={() => {
+                      setSelectedOrderForSheet(order);
+                      setEmailSent(false);
+                      setEmailInput(order.customerEmail || "");
+                    }}
                     style={{ 
-                      borderBottomWidth: 1, 
+                      paddingHorizontal: Spacing.lg, 
+                      paddingVertical: Spacing.md,
+                      borderBottomWidth: isLast ? 0 : 1, 
                       borderBottomColor: theme.border,
-                      backgroundColor: isExpanded ? (isDark ? "#111827" : "#F8FAFC") : "transparent"
                     }}
                   >
-                    <TouchableOpacity 
-                      activeOpacity={0.7} 
-                      onPress={() => toggleExpandOrder(order._id)}
-                      style={{ 
-                        paddingHorizontal: Spacing.lg, 
-                        paddingVertical: Spacing.md 
-                      }}
-                    >
-                      <View row justify="space-between" align="center">
-                        <View row align="center" gap="sm">
-                          <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: getOrderSourceBg(order.orderSource, order.paymentMethod) }}>
-                            {getOrderSourceIcon(order.orderSource, order.paymentMethod)}
-                          </View>
-                          <View>
-                            <View row align="center" gap="xs">
-                              <Text variant="bodySm" weight="bold">Order #{order._id.substring(order._id.length - 4).toUpperCase()}</Text>
-                              {order.orderSource && order.orderSource !== "pos" && (
-                                <Text variant="caption" weight="bold" color="textSecondary" style={{ fontSize: 9 }}>
-                                  ({order.orderSource === "whatsapp" ? "WhatsApp" : order.orderSource === "ecommerce" ? "WooCommerce" : "Takealot"})
-                                </Text>
-                              )}
-                            </View>
-                            <Text variant="caption" color="textSecondary">
-                              {dateDay}, {dateStr} • {order.paymentMethod.toUpperCase()}
-                            </Text>
-                          </View>
+                    <View row justify="space-between" align="center">
+                      <View row align="center" gap="sm">
+                        <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: getOrderSourceBg(order.orderSource, order.paymentMethod) }}>
+                          {getOrderSourceIcon(order.orderSource, order.paymentMethod)}
                         </View>
-                        <View row align="center" gap="xs">
-                          <View style={{ alignItems: "flex-end", marginRight: Spacing.xs }}>
-                            <Text variant="body" weight="bold" color={isPaid ? "successText" : isRefunded ? "error" : "warningText"}>
-                              R {order.total.toFixed(2)}
-                            </Text>
-                            {order.status === "pending_sync" ? (
-                              <View style={{ marginTop: 2, flexDirection: "row", alignItems: "center", gap: 2 }}>
-                                <RefreshCw size={12} color={theme.warning} />
-                              </View>
-                            ) : (
-                              order.fulfillmentStatus && (
+                        <View>
+                          <View row align="center" gap="xs">
+                            <Text variant="bodySm" weight="bold">Order #{order._id.substring(order._id.length - 4).toUpperCase()}</Text>
+                            {order.orderSource && order.orderSource !== "pos" && (
+                              <Text variant="caption" weight="bold" color="textSecondary" style={{ fontSize: 9 }}>
+                                ({order.orderSource === "whatsapp" ? "WhatsApp" : order.orderSource === "ecommerce" ? "WooCommerce" : "Takealot"})
+                              </Text>
+                            )}
+                          </View>
+                          <Text variant="caption" color="textSecondary">
+                            {dateDay}, {dateStr} • {order.paymentMethod.toUpperCase()}
+                          </Text>
+                        </View>
+                      </View>
+                      <View row align="center" gap="xs">
+                        <View style={{ alignItems: "flex-end", marginRight: Spacing.xs }}>
+                          <Text variant="body" weight="bold" color={isPaid ? "successText" : isRefunded ? "error" : "warningText"}>
+                            {formatCurrency(order.total)}
+                          </Text>
+                          {order.status === "pending_sync" ? (
+                            <View style={{ marginTop: 2, flexDirection: "row", alignItems: "center", gap: 2 }}>
+                              <RefreshCw size={12} color={theme.warning} />
+                            </View>
+                          ) : (
+                            <View style={{ flexDirection: "row", gap: 4, marginTop: 2 }}>
+                              {order.status === "open" && (
+                                <View 
+                                  rounded="full" 
+                                  paddingX="xs" 
+                                  style={{ backgroundColor: theme.warningLight }}
+                                >
+                                  <Text 
+                                    variant="caption" 
+                                    weight="bold" 
+                                    style={{ fontSize: 7, color: theme.warning }}
+                                  >
+                                    UNPAID
+                                  </Text>
+                                </View>
+                              )}
+                              {order.fulfillmentStatus && (
                                 <View 
                                   rounded="full" 
                                   paddingX="xs" 
@@ -431,7 +423,6 @@ export default function HistoryScreen() {
                                       : order.fulfillmentStatus === "pending" ? (isDark ? "#384252" : "#E2E8F0")
                                       : order.fulfillmentStatus === "preparing" ? (isDark ? "#312E81" : "#EEF2FF")
                                       : (isDark ? "#78350F" : "#FEF3C7"),
-                                    marginTop: 2
                                   }}
                                 >
                                   <Text 
@@ -448,130 +439,19 @@ export default function HistoryScreen() {
                                     {order.fulfillmentStatus.toUpperCase()}
                                   </Text>
                                 </View>
-                              )
-                            )}
-                          </View>
-                          {isExpanded ? <ChevronUp size={16} color={theme.textMuted} /> : <ChevronDown size={16} color={theme.textMuted} />}
-                        </View>
-                      </View>
-                    </TouchableOpacity>
-
-                    {isExpanded && (
-                      <View 
-                        style={{ 
-                          paddingHorizontal: Spacing.lg, 
-                          paddingBottom: Spacing.md 
-                        }} 
-                        gap="sm"
-                      >
-                        {/* Customer CRM info card */}
-                        <View row align="center" gap="xs" style={{ marginBottom: 2 }}>
-                          <Text variant="caption" color="textSecondary" weight="bold">CUSTOMER:</Text>
-                          <Text variant="bodySm" weight="bold">{order.customerName || "Anonymous Customer"}</Text>
-                        </View>
-
-                      <Text variant="caption" color="textSecondary" weight="bold">ORDER BREAKDOWN ({itemsCount} {itemsCount === 1 ? 'item' : 'items'})</Text>
-                      
-                      <View gap="xs">
-                        {order.items.map((item: any, index: number) => (
-                          <View key={index} row justify="space-between" align="center" paddingY="xs" style={{ borderBottomWidth: 1, borderBottomColor: theme.border }}>
-                            <View flex style={{ marginRight: Spacing.md }}>
-                              <Text variant="bodySm" weight="semibold">{item.name}</Text>
-                              {item.selectedAddons && item.selectedAddons.length > 0 && (
-                                <Text variant="caption" color="textMuted">+ {item.selectedAddons.join(", ")}</Text>
-                              )}
-                              {item.commissionEarned && (
-                                <Text variant="caption" color="successText">
-                                  ✂️ Commission: R {item.commissionEarned.toFixed(2)}
-                                </Text>
                               )}
                             </View>
-                            <Text variant="bodySm" weight="semibold">
-                              {item.qty}x R {item.price.toFixed(2)}
-                            </Text>
-                          </View>
-                        ))}
-                      </View>
-                      
-                      <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
-                      
-                      <View row justify="space-between" align="center">
-                        <Text variant="bodySm">Subtotal</Text>
-                        <Text variant="bodySm" weight="semibold">R {order.subtotal.toFixed(2)}</Text>
-                      </View>
-                      <View row justify="space-between" align="center">
-                        <Text variant="bodySm">Discount</Text>
-                        <Text variant="bodySm" weight="semibold">R {order.discount.toFixed(2)}</Text>
-                      </View>
-                      <View row justify="space-between" align="center">
-                        <Text variant="bodySm" weight="bold">Total Paid</Text>
-                        <Text variant="body" weight="bold" color="primaryText">R {order.total.toFixed(2)}</Text>
-                      </View>
-
-                      {order.paymentMethod === "cash" && (
-                        <View row justify="space-between" align="center">
-                          <Text variant="caption" color="textMuted">Cash change given</Text>
-                          <Text variant="caption" color="successText" weight="bold">R {order.changeGiven.toFixed(2)}</Text>
+                          )}
                         </View>
-                      )}
-
-                      {/* Expand Sharing drawer */}
-                      <Text variant="caption" color="textSecondary" weight="bold" style={{ marginTop: Spacing.xs }}>Send receipt to customer</Text>
-
-                      <View row gap="sm" style={{ flexWrap: "wrap", marginTop: Spacing.xs }}>
-                        <Button 
-                          style={{ flex: 1, minWidth: 120, borderRadius: Radius.full }}
-                          variant="solid" 
-                          color="success" 
-                          size="sm" 
-                          iconLeft={<Send size={14} color="white" />}
-                          label="WhatsApp Receipt" 
-                          onPress={() => handleShareWhatsApp(order)}
-                        />
-                        
-                        <Button 
-                          style={{ flex: 1, minWidth: 120, borderRadius: Radius.full }}
-                          variant="soft" 
-                          color="primary"
-                          size="sm" 
-                          iconLeft={<Share2 size={14} color={theme.primary} />}
-                          label="Share PDF" 
-                          onPress={() => handleSharePDF(order)}
-                        />
-                      </View>
-
-                      {/* Email Receipt Row */}
-                      <View row gap="xs" align="center" style={{ marginTop: Spacing.xs }}>
-                        <Input
-                          placeholder="customer@domain.co.za"
-                          value={emailInputOrderId === order._id ? recipientEmail : ""}
-                          onChangeText={(val) => {
-                            setEmailInputOrderId(order._id);
-                            setRecipientEmail(val);
-                          }}
-                          editable={order.status !== "pending_sync" && emailSentOrderId !== order._id && !(sendingEmail && emailInputOrderId === order._id)}
-                          containerStyle={{ flex: 1 }}
-                        />
-                        <Button
-                          variant="soft"
-                          color={emailSentOrderId === order._id ? "success" : "primary"}
-                          size="md"
-                          loading={sendingEmail && emailInputOrderId === order._id}
-                          disabled={order.status === "pending_sync" || (emailSentOrderId === order._id) || (emailInputOrderId === order._id && !recipientEmail.trim())}
-                          iconLeft={emailSentOrderId === order._id ? <Check size={14} color={theme.success} /> : <Mail size={14} color={theme.primary} />}
-                          label={order.status === "pending_sync" ? "Offline" : emailSentOrderId === order._id ? "Sent" : "Email"}
-                          onPress={() => handleSendEmail(order._id)}
-                          style={{ borderRadius: Radius.full, height: 40 }}
-                        />
+                        <ChevronRight size={16} color={theme.textMuted} />
                       </View>
                     </View>
-                  )}
-                </View>
-              );
-            })}
-          </View>
-        )}
-      </View>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
+        </View>
       </ScrollView>
     );
   };
@@ -595,11 +475,6 @@ export default function HistoryScreen() {
         contentContainerStyle={{ padding: Spacing.lg, gap: Spacing.lg, paddingBottom: Spacing.xl }}
         style={{ flex: 1 }}
       >
-        <View>
-          <Text variant="h3" weight="bold">Payouts Ledger</Text>
-          <Text variant="caption" color="textSecondary">Active performance-based staff commission splits</Text>
-        </View>
-
         {/* Date Filter Chips */}
         <View row gap="sm" style={{ width: "100%", marginVertical: Spacing.xs }}>
           <TouchableOpacity 
@@ -664,7 +539,7 @@ export default function HistoryScreen() {
               TOTAL STAFF PAYOUTS ({dateFilter.toUpperCase()})
             </Text>
             <Text variant="h1" weight="bold" style={{ color: "#F59E0B", marginTop: 4, fontSize: 32 }}>
-              R {(calculations.totalStaffPayouts).toFixed(2)}
+              {formatCurrency(calculations.totalStaffPayouts)}
             </Text>
             <Text variant="caption" color="textSecondary" style={{ marginTop: 2 }}>
               Aggregate of default {orgDetails?.globalCommissionRate || 15}% default and employee override rates
@@ -701,7 +576,7 @@ export default function HistoryScreen() {
                       </View>
                     </View>
                     <View>
-                      <Text variant="bodySm" weight="bold" color="successText">+ R {staff.commission.toFixed(2)}</Text>
+                      <Text variant="bodySm" weight="bold" color="successText">+ {formatCurrency(staff.commission)}</Text>
                       <Text variant="caption" color="textMuted" align="right">
                         {staff.jobs} {staff.jobs === 1 ? 'Job' : 'Jobs'}
                       </Text>
@@ -734,7 +609,7 @@ export default function HistoryScreen() {
                       </View>
                     </View>
                     <View>
-                      <Text variant="bodySm" weight="bold" color="successText">+ R {calculations.globalDefaultCommission.toFixed(2)}</Text>
+                      <Text variant="bodySm" weight="bold" color="successText">+ {formatCurrency(calculations.globalDefaultCommission)}</Text>
                       <Text variant="caption" color="textMuted" align="right">
                         {calculations.globalDefaultJobs} {calculations.globalDefaultJobs === 1 ? 'Job' : 'Jobs'}
                       </Text>
@@ -751,6 +626,77 @@ export default function HistoryScreen() {
 
   return (
     <View flex bg="background" style={{ paddingTop: insets.top }}>
+      {/* 1. Consistent Topbar Header */}
+      <View 
+        row 
+        align="center" 
+        justify="space-between" 
+        paddingX="lg" 
+        paddingY="sm"
+        border="bottom"
+        style={{ height: 56, borderBottomColor: theme.border }}
+      >
+        <Text variant="h3" weight="bold">History</Text>
+
+        {/* Right items */}
+        <View row align="center" gap="sm">
+          {/* Sync status */}
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={triggerManualSync}
+            style={{
+              backgroundColor: theme.primaryLight,
+              width: 34,
+              height: 34,
+              borderRadius: Radius.full,
+              alignItems: "center",
+              justifyContent: "center",
+              borderWidth: 1,
+              borderColor: theme.primary,
+              position: "relative"
+            }}
+          >
+            <RefreshCw size={16} color={theme.primary} />
+            {pendingCount > 0 && (
+              <View
+                centered
+                style={{
+                  position: "absolute",
+                  top: -2,
+                  right: -2,
+                  backgroundColor: theme.error,
+                  borderRadius: 8,
+                  width: 16,
+                  height: 16,
+                }}
+              >
+                <Text variant="caption" color="white" weight="bold" style={{ fontSize: 8 }}>
+                  {pendingCount}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+
+          {/* Settings Icon */}
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={() => router.push("/settings" as any)}
+            style={{
+              backgroundColor: theme.black,
+              width: 34,
+              height: 34,
+              borderRadius: Radius.full,
+              alignItems: "center",
+              justifyContent: "center",
+              borderWidth: 1,
+              borderColor: theme.black
+            }}
+          >
+            <Settings size={18} color={theme.white} />
+          </TouchableOpacity>
+        </View>
+      </View>
+
       {/* Sub-tab Select Header */}
       <View 
         row 
@@ -758,7 +704,7 @@ export default function HistoryScreen() {
         justify="space-between" 
         paddingX="lg" 
         border="bottom"
-        style={{ height: 60, borderBottomColor: theme.border, backgroundColor: theme.surface }}
+        style={{ height: 50, borderBottomColor: theme.border, backgroundColor: theme.surface }}
       >
         <View row gap="lg" style={{ height: "100%" }}>
           <TouchableOpacity 
@@ -794,6 +740,322 @@ export default function HistoryScreen() {
       </View>
 
       {activeSubTab === "sales" ? renderSalesHistory() : renderStaffEarnings()}
+
+      {/* Orders Ledger Detail Bottom Sheet */}
+      <BottomSheet
+        isOpen={!!selectedOrderForSheet}
+        onClose={() => setSelectedOrderForSheet(null)}
+        snapPoints={["85%"]}
+      >
+        {selectedOrderForSheet && (
+          <View flex gap="md" style={{ paddingBottom: Spacing.lg, height: "100%" }}>
+            {/* Header / Meta */}
+            <View row justify="space-between" align="center" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
+              <View row align="center" gap="sm">
+                <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: getOrderSourceBg(selectedOrderForSheet.orderSource, selectedOrderForSheet.paymentMethod) }}>
+                  {getOrderSourceIcon(selectedOrderForSheet.orderSource, selectedOrderForSheet.paymentMethod)}
+                </View>
+                <View style={{ gap: 1 }}>
+                  <Text variant="bodySm" weight="bold">Order #{selectedOrderForSheet._id.substring(selectedOrderForSheet._id.length - 6).toUpperCase()}</Text>
+                  <Text variant="caption" color="textSecondary">
+                    {new Date(selectedOrderForSheet.localCreatedAt || selectedOrderForSheet._creationTime).toLocaleDateString([], { month: 'short', day: 'numeric' })}, {new Date(selectedOrderForSheet.localCreatedAt || selectedOrderForSheet._creationTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • {selectedOrderForSheet.paymentMethod.toUpperCase()}
+                  </Text>
+                </View>
+              </View>
+
+              <View align="flex-end">
+                <Text variant="body" weight="bold" color={selectedOrderForSheet.status === "paid" ? "successText" : selectedOrderForSheet.status === "refunded" ? "error" : "warningText"}>
+                  {formatCurrency(selectedOrderForSheet.total)}
+                </Text>
+                {selectedOrderForSheet.fulfillmentStatus && (
+                  <View 
+                    rounded="full" 
+                    paddingX="xs" 
+                    style={{ 
+                      backgroundColor: selectedOrderForSheet.fulfillmentStatus === "completed" ? theme.successLight 
+                        : selectedOrderForSheet.fulfillmentStatus === "pending" ? (isDark ? "#384252" : "#E2E8F0")
+                        : selectedOrderForSheet.fulfillmentStatus === "preparing" ? (isDark ? "#312E81" : "#EEF2FF")
+                        : (isDark ? "#78350F" : "#FEF3C7"),
+                      marginTop: 2
+                    }}
+                  >
+                    <Text 
+                      variant="caption" 
+                      weight="bold" 
+                      style={{ 
+                        fontSize: 8, 
+                        color: selectedOrderForSheet.fulfillmentStatus === "completed" ? theme.successText
+                          : selectedOrderForSheet.fulfillmentStatus === "pending" ? theme.textSecondary
+                          : selectedOrderForSheet.fulfillmentStatus === "preparing" ? "#6366F1"
+                          : "#F59E0B"
+                      }}
+                    >
+                      {selectedOrderForSheet.fulfillmentStatus.toUpperCase()}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            </View>
+
+            {/* Scrollable details */}
+            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: Spacing.md }}>
+              {/* Customer Info Box */}
+              <View row align="center" gap="xs" style={{ padding: Spacing.sm, backgroundColor: theme.panel, borderRadius: Radius.lg }}>
+                <Text variant="caption" color="textSecondary" weight="bold" style={{ marginLeft: Spacing.xs }}>CUSTOMER:</Text>
+                <Text variant="bodySm" weight="bold">{selectedOrderForSheet.customerName || "Anonymous Customer"}</Text>
+              </View>
+
+              {/* Items Section */}
+              <Text variant="caption" color="textSecondary" weight="bold">ORDER BREAKDOWN ({selectedOrderForSheet.items.reduce((sum: number, i: any) => sum + i.qty, 0)} items)</Text>
+              
+              <View gap="xs">
+                {selectedOrderForSheet.items.map((item: any, index: number) => {
+                  const isLastItem = index === selectedOrderForSheet.items.length - 1;
+                  return (
+                    <View key={index} row justify="space-between" align="center" paddingY="xs" style={{ borderBottomWidth: isLastItem ? 0 : 1, borderBottomColor: theme.border }}>
+                      <View flex style={{ marginRight: Spacing.md }}>
+                        <Text variant="bodySm" weight="semibold">{item.name}</Text>
+                        {item.selectedAddons && item.selectedAddons.length > 0 && (
+                          <Text variant="caption" color="textMuted">+ {item.selectedAddons.join(", ")}</Text>
+                        )}
+                        {item.commissionEarned && (
+                          <Text variant="caption" color="successText">
+                            ✂️ Commission: {formatCurrency(item.commissionEarned)}
+                          </Text>
+                        )}
+                      </View>
+                      <Text variant="bodySm" weight="semibold">
+                        {item.qty}x {formatCurrency(item.price)}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+
+              <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
+
+              {/* Pricing breakdown */}
+              <View gap="xs">
+                <View row justify="space-between" align="center">
+                  <Text variant="bodySm">Subtotal</Text>
+                  <Text variant="bodySm" weight="semibold">{formatCurrency(selectedOrderForSheet.subtotal)}</Text>
+                </View>
+                {selectedOrderForSheet.loyaltyDiscount !== undefined && selectedOrderForSheet.loyaltyDiscount > 0 && (
+                  <View row justify="space-between" align="center">
+                    <Text variant="bodySm" color="successText">Loyalty Discount</Text>
+                    <Text variant="bodySm" weight="semibold" color="successText">- {formatCurrency(selectedOrderForSheet.loyaltyDiscount)}</Text>
+                  </View>
+                )}
+                {selectedOrderForSheet.loyaltyPointsRedeemed !== undefined && selectedOrderForSheet.loyaltyPointsRedeemed > 0 && (
+                  <View row justify="space-between" align="center">
+                    <Text variant="bodySm" color="successText">Loyalty Points Redeemed</Text>
+                    <Text variant="bodySm" weight="semibold" color="successText">{selectedOrderForSheet.loyaltyPointsRedeemed} Pts</Text>
+                  </View>
+                )}
+                {selectedOrderForSheet.cashbackRedeemed !== undefined && selectedOrderForSheet.cashbackRedeemed > 0 && (
+                  <View row justify="space-between" align="center">
+                    <Text variant="bodySm" color="successText">Cashback Redeemed</Text>
+                    <Text variant="bodySm" weight="semibold" color="successText">- {formatCurrency(selectedOrderForSheet.cashbackRedeemed)}</Text>
+                  </View>
+                )}
+                {(() => {
+                  if (!selectedOrderForSheet.customerId || selectedOrderForSheet.status !== "paid" || selectedOrderForSheet.paymentMethod === "loyalty") return null;
+                  const spend = selectedOrderForSheet.total;
+                  let earnedText = "";
+                  if (orgDetails?.loyaltyType === "points") {
+                    const ratio = orgDetails.loyaltyPointsRatio || 1;
+                    const points = Math.floor(spend * ratio);
+                    if (points > 0) earnedText = `+${points} Points Earned`;
+                  } else if (orgDetails?.loyaltyType === "stamps") {
+                    earnedText = `+1 Stamp Earned`;
+                  } else if (orgDetails?.loyaltyType === "cashback") {
+                    const rate = orgDetails.loyaltyCashbackRate || 0;
+                    const cashback = spend * (rate / 100);
+                    if (cashback > 0) earnedText = `+${formatCurrency(cashback)} Cashback Earned`;
+                  }
+                  if (!earnedText) return null;
+                  return (
+                    <View row justify="space-between" align="center">
+                      <Text variant="bodySm" color="successText">Loyalty Reward Earned</Text>
+                      <Text variant="bodySm" weight="semibold" color="successText">{earnedText}</Text>
+                    </View>
+                  );
+                })()}
+                <View row justify="space-between" align="center">
+                  <Text variant="bodySm">Discount</Text>
+                  <Text variant="bodySm" weight="semibold">{formatCurrency(selectedOrderForSheet.discount)}</Text>
+                </View>
+                <View row justify="space-between" align="center">
+                  <Text variant="bodySm" weight="bold">Total Paid</Text>
+                  <Text variant="body" weight="bold" color="primaryText">{formatCurrency(selectedOrderForSheet.total)}</Text>
+                </View>
+
+                {selectedOrderForSheet.paymentMethod === "cash" && (
+                  <View row justify="space-between" align="center">
+                    <Text variant="caption" color="textMuted">Cash change given</Text>
+                    <Text variant="caption" color="successText" weight="bold">{formatCurrency(selectedOrderForSheet.changeGiven)}</Text>
+                  </View>
+                )}
+              </View>
+            </ScrollView>
+
+            {/* Actions Block */}
+            <View style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingTop: Spacing.md, gap: Spacing.sm }}>
+              {selectedOrderForSheet.status === "open" && (
+                <Button
+                  size="md"
+                  variant="solid"
+                  color="primary"
+                  iconLeft={<ShoppingCart size={16} color="white" />}
+                  label="Make Payment"
+                  onPress={() => setIsCheckoutOpen(true)}
+                  style={{ width: "100%", borderRadius: Radius.xl, height: 44 }}
+                />
+              )}
+              <View row gap="sm" style={{ width: "100%" }}>
+                <Button
+                  size="md"
+                  variant="solid"
+                  color="success"
+                  iconLeft={<Send size={16} color="white" />}
+                  label="Send WhatsApp"
+                  onPress={() => handleShareWhatsApp(selectedOrderForSheet)}
+                  style={{ flex: 1, borderRadius: Radius.xl, height: 44 }}
+                />
+
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={() => setEmailModalOpen(true)}
+                  style={{
+                    width: 44,
+                    height: 44,
+                    borderRadius: Radius.xl,
+                    borderWidth: 1,
+                    borderColor: theme.primary,
+                    backgroundColor: theme.primaryLight,
+                    alignItems: "center",
+                    justifyContent: "center"
+                  }}
+                >
+                  <Mail size={18} color={theme.primary} />
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        )}
+      </BottomSheet>
+
+      {/* Email Input Popup Modal */}
+      <Modal
+        visible={emailModalOpen}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setEmailModalOpen(false)}
+      >
+        <View 
+          centered 
+          style={{ 
+            flex: 1, 
+            backgroundColor: "rgba(0, 0, 0, 0.5)",
+            padding: Spacing.lg,
+            paddingBottom: 120
+          }}
+        >
+          <Card 
+            style={{ 
+              width: "100%", 
+              maxWidth: 320, 
+              padding: Spacing.lg, 
+              borderRadius: Radius.xl,
+              backgroundColor: theme.surface,
+              borderColor: theme.border,
+              borderWidth: 1,
+              gap: Spacing.md
+            }}
+          >
+            <View row justify="space-between" align="center" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
+              <Text variant="body" weight="bold">Email Receipt</Text>
+              <TouchableOpacity 
+                activeOpacity={0.7}
+                onPress={() => setEmailModalOpen(false)}
+                style={{ 
+                  backgroundColor: theme.panel, 
+                  width: 28, 
+                  height: 28, 
+                  borderRadius: Radius.full, 
+                  alignItems: "center", 
+                  justifyContent: "center",
+                  borderWidth: 1,
+                  borderColor: theme.border
+                }}
+              >
+                <X size={14} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+
+            <View gap="xs">
+              <Text variant="caption" color="textSecondary">Recipient Email</Text>
+              <Input
+                placeholder="customer@domain.co.za"
+                value={emailInput}
+                onChangeText={setEmailInput}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                editable={isOnline && !emailSent && !sendingEmail}
+              />
+            </View>
+
+            {!isOnline && (
+              <View padding="xs" bg="warningLight" rounded="md">
+                <Text variant="caption" color="warningText" style={{ textAlign: "center", fontSize: 10 }}>
+                  ⚠️ Email receipts are disabled while offline.
+                </Text>
+              </View>
+            )}
+
+            <Button
+              size="md"
+              variant="solid"
+              color={emailSent ? "success" : "primary"}
+              loading={sendingEmail}
+              disabled={!isOnline || emailSent || !emailInput.trim()}
+              iconLeft={emailSent ? <Check size={16} color="white" /> : undefined}
+              label={emailSent ? "Sent Successfully" : "Send Email"}
+              onPress={async () => {
+                await handleSendEmail();
+              }}
+              style={{ borderRadius: Radius.xl, height: 40 }}
+            />
+          </Card>
+        </View>
+      </Modal>
+
+      {isCheckoutOpen && selectedOrderForSheet && (
+        <CheckoutWizard
+          isOpen={isCheckoutOpen}
+          onClose={() => setIsCheckoutOpen(false)}
+          cart={selectedOrderForSheet.items.map((item: any) => ({
+            product: {
+              _id: item.productId || "",
+              name: item.name,
+              price: item.price,
+              cost: item.cost,
+            },
+            qty: item.qty,
+            selectedAddons: item.selectedAddons || [],
+            pricePaid: item.price,
+          }))}
+          total={selectedOrderForSheet.total}
+          existingOrderId={selectedOrderForSheet._id}
+          initialCustomerId={selectedOrderForSheet.customerId}
+          initialStep={2}
+          onComplete={() => {
+            setIsCheckoutOpen(false);
+            setSelectedOrderForSheet(null);
+            showToast("Payment captured successfully! 🏁", "success");
+          }}
+        />
+      )}
     </View>
   );
 }

@@ -108,6 +108,7 @@ export const updateBookingStatus = mutation({
     organisationId: v.id("organisations"),
     bookingId: v.id("salonBookings"),
     status: v.string(), // "pending" | "completed" | "cancelled"
+    orderId: v.optional(v.id("orders")),
     localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -130,10 +131,15 @@ export const updateBookingStatus = mutation({
       return args.bookingId;
     }
 
-    await ctx.db.patch(args.bookingId, {
+    const updates: any = {
       status: args.status,
       lastModified: args.localCreatedAt || Date.now(),
-    });
+    };
+    if (args.orderId) {
+      updates.orderId = args.orderId;
+    }
+
+    await ctx.db.patch(args.bookingId, updates);
 
     return args.bookingId;
   },

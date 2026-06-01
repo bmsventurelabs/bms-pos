@@ -1,6 +1,7 @@
 import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
+import { sendOtpSms } from "./auth/sms";
 
 /**
  * Returns the currently authenticated user document.
@@ -12,7 +13,22 @@ export const viewer = query({
     if (viewerId === null) {
       return null;
     }
-    return await ctx.db.get(viewerId);
+    const user = await ctx.db.get(viewerId);
+    if (!user) return null;
+
+    let imageSignedUrl = undefined;
+    if (user.image) {
+      try {
+        imageSignedUrl = (await ctx.storage.getUrl(user.image)) || undefined;
+      } catch (e) {
+        imageSignedUrl = user.image;
+      }
+    }
+
+    return {
+      ...user,
+      imageSignedUrl,
+    };
   },
 });
 
@@ -46,6 +62,7 @@ export const updateProfile = mutation({
     lastName: v.string(),
     email: v.optional(v.string()),
     phone: v.optional(v.string()),
+    image: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -58,7 +75,130 @@ export const updateProfile = mutation({
       name: `${args.firstName} ${args.lastName}`.trim(),
       email: args.email?.trim(),
       phone: args.phone?.trim(),
+      image: args.image?.trim(),
     });
+  },
+});
+
+/**
+ * Initiates user's phone number change with two OTP codes sent via BulkSMS API
+ */
+export const requestPhoneChange = mutation({
+  args: {
+    newPhone: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      throw new Error("Unauthenticated");
+    }
+
+    const user = await ctx.db.get(userId);
+    if (!user) {
+      throw new Error("User profile not found");
+    }
+
+    if (!user.phone) {
+      throw new Error("User does not have an active phone number to verify.");
+    }
+
+    // Generate two unique 6-digit verification codes
+    const currentCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const newCode = Math.floor(100000 + Math.random() * 900000).toString();
+    const expires = Date.now() + 10 * 60 * 1000; // 10 minutes lifespan
+
+    await ctx.db.patch(userId, {
+      pendingPhone: args.newPhone.trim(),
+      currentPhoneCode: currentCode,
+      newPhoneCode: newCode,
+      phoneVerificationExpires: expires,
+    });
+
+    // Send BulkSMS verification code to existing phone number
+    await sendOtpSms(user.phone, currentCode);
+
+    // Send BulkSMS verification code to new phone number
+    await sendOtpSms(args.newPhone, newCode);
+
+    return { success: true };
+  },
+});
+
+/**
+ * Verifies only the first OTP code (sent to current phone) before letting user continue
+ */
+export const verifyCurrentPhoneCode = mutation({
+  args: {
+    currentCode: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      throw new Error("Unauthenticated");
+    }
+
+    const user = await ctx.db.get(userId);
+    if (!user) {
+      throw new Error("User profile not found");
+    }
+
+    if (!user.phoneVerificationExpires || Date.now() > user.phoneVerificationExpires) {
+      throw new Error("Verification codes have expired. Please start over.");
+    }
+
+    if (user.currentPhoneCode !== args.currentCode.trim()) {
+      throw new Error("Incorrect code for your current phone number.");
+    }
+
+    return { success: true };
+  },
+});
+
+/**
+ * Confirms both BulkSMS OTP codes and updates user phone number
+ */
+export const verifyPhoneChange = mutation({
+  args: {
+    currentCode: v.string(),
+    newCode: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      throw new Error("Unauthenticated");
+    }
+
+    const user = await ctx.db.get(userId);
+    if (!user) {
+      throw new Error("User profile not found");
+    }
+
+    if (!user.phoneVerificationExpires || Date.now() > user.phoneVerificationExpires) {
+      throw new Error("Verification codes have expired. Please start over.");
+    }
+
+    if (user.currentPhoneCode !== args.currentCode.trim()) {
+      throw new Error("Incorrect code for your current phone number.");
+    }
+
+    if (user.newPhoneCode !== args.newCode.trim()) {
+      throw new Error("Incorrect code for your new phone number.");
+    }
+
+    if (!user.pendingPhone) {
+      throw new Error("No pending phone number modification found.");
+    }
+
+    // Apply change and clear verification parameters
+    await ctx.db.patch(userId, {
+      phone: user.pendingPhone,
+      pendingPhone: undefined,
+      currentPhoneCode: undefined,
+      newPhoneCode: undefined,
+      phoneVerificationExpires: undefined,
+    });
+
+    return { success: true };
   },
 });
 

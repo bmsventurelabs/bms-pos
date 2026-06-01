@@ -1,11 +1,14 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator } from "react-native";
+import { formatPhoneNumber, formatCurrency } from "@/lib/formatters";
+import { StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Switch, Platform, TextInput, Modal, KeyboardAvoidingView } from "react-native";
+import { router } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useMutation } from "convex/react";
 import { 
-  Calendar as CalendarIcon, Users, Layers, Award, Coffee, RefreshCw, 
+  Calendar as CalendarIcon, Users, User, Phone, Layers, Award, Coffee, RefreshCw, 
   Car, Plus, Play, CheckCircle2, PackageCheck, X, Sparkles, Clock, FileText,
-  ShoppingBag, ShoppingCart, MessageSquare, AlertCircle, MapPin, Truck, Check, HelpCircle, Package
+  ShoppingBag, ShoppingCart, MessageSquare, AlertCircle, MapPin, Truck, Check, HelpCircle, Package,
+  Search, ArrowLeft, Settings
 } from "lucide-react-native";
 
 // UI System Components
@@ -22,11 +25,28 @@ import { BottomSheet } from "@/components/ui/BottomSheet";
 import { Avatar } from "@/components/ui/Avatar";
 import { Input } from "@/components/ui/Input";
 import { CheckoutWizard } from "@/components/CheckoutWizard";
+import { ProductCatalogSelector } from "@/components/ProductCatalogSelector";
+import { RegisterCustomerModal } from "@/components/RegisterCustomerModal";
 import { useOfflineQuery } from "@/hooks/useOfflineQuery";
 import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { useConnection } from "@/context/ConnectionContext";
 import { useSync } from "@/context/SyncContext";
 import { setCachedData } from "@/lib/storage";
+
+// Helper utilities for vehicle formatting
+const formatLicensePlate = (text: string): string => {
+  const cleaned = text.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+  const chunks = cleaned.match(/.{1,2}/g);
+  return chunks ? chunks.join(" ") : "";
+};
+
+const capitalizeWords = (str: string): string => {
+  return str
+    .split(" ")
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+};
+
 
 export default function OperationsScreen() {
   const insets = useSafeAreaInsets();
@@ -37,7 +57,7 @@ export default function OperationsScreen() {
 
   // Offline context hooks
   const { isOnline } = useConnection();
-  const { addOfflineOpToQueue } = useSync();
+  const { addOfflineOpToQueue, addOfflineOrderToQueue, triggerManualSync } = useSync();
 
   const businessType = activeOrg?.businessType || "car wash"; // Fallback to car wash for testing
 
@@ -80,6 +100,40 @@ export default function OperationsScreen() {
   );
 
   // Mutations
+  const { mutate: createCustomer } = useOfflineMutation(api.customers.create, {
+    offlineOp: { type: "customer_create", mutationName: "api.customers.create" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customers || [];
+      const localCustomer = {
+        _id: args.tempCustomerId || `offline_cust_${Date.now()}`,
+        _creationTime: Date.now(),
+        organisationId: activeOrgId as string,
+        name: args.name,
+        phone: args.phone,
+        loyaltyPoints: 0,
+        loyaltyStamps: 0,
+        cashbackBalance: 0,
+        creditLimit: 0,
+        creditBalance: 0,
+      };
+      await setCachedData(`cache:customers:${activeOrgId}`, [...currentCustomers, localCustomer]);
+    }
+  });
+
+  const { mutate: updateCustomer } = useOfflineMutation(api.customers.update, {
+    offlineOp: { type: "customer_update", mutationName: "api.customers.update" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customers || [];
+      const updatedCustomers = currentCustomers.map(c => {
+        if (c._id === args.customerId) {
+          return { ...c, vehicles: args.vehicles };
+        }
+        return c;
+      });
+      await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
+    }
+  });
+
   const { mutate: addQueueItem } = useOfflineMutation(api.carWash.addQueueItem, {
     offlineOp: { type: "car_wash_add", mutationName: "api.carWash.addQueueItem" },
     onOfflineQueue: async (args) => {
@@ -321,6 +375,20 @@ export default function OperationsScreen() {
   );
   const { mutate: createOnlineOrder } = useOfflineMutation(api.orders.createOnlineOrder);
   const { mutate: updateFulfillmentStatus } = useOfflineMutation(api.orders.updateFulfillmentStatus);
+  const createOrder = useMutation(api.orders.create);
+
+  // --- UI States for Checkout Wizard Integration ---
+  const [genericCheckoutOpen, setGenericCheckoutOpen] = useState(false);
+  const [genericCheckoutCart, setGenericCheckoutCart] = useState<any[]>([]);
+  const [genericCheckoutTotal, setGenericCheckoutTotal] = useState(0);
+  const [genericCheckoutCustomerId, setGenericCheckoutCustomerId] = useState<string | undefined>(undefined);
+  const [genericCheckoutOrderId, setGenericCheckoutOrderId] = useState<string | undefined>(undefined);
+  const [genericCheckoutStep, setGenericCheckoutStep] = useState<0 | 1 | 2 | 3>(0);
+  const [genericOnCompleteCallback, setGenericOnCompleteCallback] = useState<(() => void) | null>(null);
+
+  // Mark as Paid Checkbox toggles inside Action Sheets
+  const [carWashMarkAsPaidToggled, setCarWashMarkAsPaidToggled] = useState(false);
+  const [salonMarkAsPaidToggled, setSalonMarkAsPaidToggled] = useState(false);
 
   // --- UI States for Car Wash Workflow ---
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -328,10 +396,21 @@ export default function OperationsScreen() {
   const [isActionModalOpen, setIsActionModalOpen] = useState(false);
   const [selectedQueueItem, setSelectedQueueItem] = useState<any>(null);
 
+  // Multi-step Add Vehicle States
+  const [addStep, setAddStep] = useState<1 | 2 | 3>(1);
+  const [customerSearchQuery, setCustomerSearchQuery] = useState("");
+  const [vehicleSearchQuery, setVehicleSearchQuery] = useState("");
+  const [serviceSearchQuery, setServiceSearchQuery] = useState("");
+  const [isRegisteringCustomer, setIsRegisteringCustomer] = useState(false);
+  const [isRegisteringVehicle, setIsRegisteringVehicle] = useState(false);
+  const [vehiclePlateInput, setVehiclePlateInput] = useState("");
+  const [vehicleModelInput, setVehicleModelInput] = useState("");
+  const [isSavingCustomer, setIsSavingCustomer] = useState(false);
+
   // Form Field States
   const [vehiclePlate, setVehiclePlate] = useState("");
   const [vehicleModel, setVehicleModel] = useState("");
-  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [carWashSelectedItems, setCarWashSelectedItems] = useState<any[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
 
   // Assignment States
@@ -365,31 +444,34 @@ export default function OperationsScreen() {
   const [draftOrderItems, setDraftOrderItems] = useState<Record<string, number>>({}); // productId -> qty
   const [draftCustomerId, setDraftCustomerId] = useState<string | null>(null);
 
+  // State for Salon Booking step wizard
+  const [bookingStep, setBookingStep] = useState<0 | 1 | 2 | 3>(0);
+
   // --- UI States for Retail Order Manager Workflow ---
   const [retailFilter, setRetailFilter] = useState<"all" | "whatsapp" | "ecommerce" | "marketplace">("all");
-  const [isSimulateModalOpen, setIsSimulateModalOpen] = useState(false);
+  const [isExternalOrderModalOpen, setIsExternalOrderModalOpen] = useState(false);
   const [isOrderDetailModalOpen, setIsOrderDetailModalOpen] = useState(false);
   const [selectedOrder, setSelectedOrder] = useState<any>(null);
 
-  // Simulate Form States
-  const [simSource, setSimSource] = useState<"whatsapp" | "ecommerce" | "marketplace">("whatsapp");
-  const [simCustomerId, setSimCustomerId] = useState<string | null>(null);
-  const [simGuestName, setSimGuestName] = useState("");
-  const [simItems, setSimItems] = useState<Record<string, number>>({});
-  const [simNotes, setSimNotes] = useState("");
-  const [simAddress, setSimAddress] = useState("");
-  const [simPrepaid, setSimPrepaid] = useState(false);
-  const [simPaymentMethod, setSimPaymentMethod] = useState<"cash" | "card" | "eft" | "loyalty">("cash");
+  // External Order Form States
+  const [orderSource, setOrderSource] = useState<"whatsapp" | "ecommerce" | "marketplace">("whatsapp");
+  const [orderCustomerId, setOrderCustomerId] = useState<string | null>(null);
+  const [orderGuestName, setOrderGuestName] = useState("");
+  const [orderItems, setOrderItems] = useState<Record<string, number>>({});
+  const [orderNotes, setOrderNotes] = useState("");
+  const [orderAddress, setOrderAddress] = useState("");
+  const [orderPrepaid, setOrderPrepaid] = useState(false);
+  const [orderPaymentMethod, setOrderPaymentMethod] = useState<"cash" | "card" | "eft" | "loyalty">("cash");
 
-  const resetSimForm = () => {
-    setSimSource("whatsapp");
-    setSimCustomerId(null);
-    setSimGuestName("");
-    setSimItems({});
-    setSimNotes("");
-    setSimAddress("");
-    setSimPrepaid(false);
-    setSimPaymentMethod("cash");
+  const resetOrderForm = () => {
+    setOrderSource("whatsapp");
+    setOrderCustomerId(null);
+    setOrderGuestName("");
+    setOrderItems({});
+    setOrderNotes("");
+    setOrderAddress("");
+    setOrderPrepaid(false);
+    setOrderPaymentMethod("cash");
   };
 
   // Memoized online orders with client-resolved customer names and details
@@ -435,7 +517,7 @@ export default function OperationsScreen() {
           color: "#10B981",
           bgColor: isDark ? "#064E3B" : "#D1FAE5",
           textColor: isDark ? "#A7F3D0" : "#065F46",
-          icon: "💬",
+          icon: <MessageSquare size={10} color={isDark ? "#A7F3D0" : "#065F46"} />,
         };
       case "ecommerce":
         return {
@@ -443,7 +525,7 @@ export default function OperationsScreen() {
           color: "#6366F1",
           bgColor: isDark ? "#312E81" : "#E0E7FF",
           textColor: isDark ? "#C7D2FE" : "#3730A3",
-          icon: "🛒",
+          icon: <ShoppingCart size={10} color={isDark ? "#C7D2FE" : "#3730A3"} />,
         };
       case "marketplace":
         return {
@@ -451,7 +533,7 @@ export default function OperationsScreen() {
           color: "#F59E0B",
           bgColor: isDark ? "#78350F" : "#FEF3C7",
           textColor: isDark ? "#FDE68A" : "#92400E",
-          icon: "📦",
+          icon: <Package size={10} color={isDark ? "#FDE68A" : "#92400E"} />,
         };
       default:
         return {
@@ -459,15 +541,15 @@ export default function OperationsScreen() {
           color: "#6B7280",
           bgColor: isDark ? "#374151" : "#F3F4F6",
           textColor: isDark ? "#D1D5DB" : "#374151",
-          icon: "🏪",
+          icon: <ShoppingBag size={10} color={isDark ? "#D1D5DB" : "#374151"} />,
         };
     }
   };
 
-  // Simulate Action
-  const handleCreateSimulatedOrder = async () => {
+  // Create External Order Action
+  const handleCreateExternalOrder = async () => {
     if (!activeOrgId) return;
-    const itemEntries = Object.entries(simItems);
+    const itemEntries = Object.entries(orderItems);
     if (itemEntries.length === 0) {
       showToast("Please select at least one product", "error");
       return;
@@ -492,33 +574,33 @@ export default function OperationsScreen() {
 
       await createOnlineOrder({
         organisationId: activeOrgId as any,
-        customerId: simCustomerId as any || undefined,
+        customerId: orderCustomerId as any || undefined,
         items: itemsList,
         subtotal,
         discount,
         total,
-        paymentMethod: simPrepaid ? simPaymentMethod : "cash",
-        amountPaid: simPrepaid ? total : 0,
+        paymentMethod: orderPrepaid ? orderPaymentMethod : "cash",
+        amountPaid: orderPrepaid ? total : 0,
         changeGiven: 0,
-        status: simPrepaid ? "paid" : "open",
-        orderSource: simSource,
+        status: orderPrepaid ? "paid" : "open",
+        orderSource: orderSource,
         fulfillmentStatus: "pending",
-        deliveryAddress: simAddress.trim() || undefined,
-        notes: simNotes.trim() || undefined,
+        deliveryAddress: orderAddress.trim() || undefined,
+        notes: orderNotes.trim() || undefined,
       });
 
-      showToast("Online order simulated successfully!", "success");
-      setIsSimulateModalOpen(false);
-      resetSimForm();
+      showToast("External order logged successfully!", "success");
+      setIsExternalOrderModalOpen(false);
+      resetOrderForm();
     } catch (err: any) {
-      showToast(err.message || "Failed to simulate online order", "error");
+      showToast(err.message || "Failed to log external order", "error");
     } finally {
       setIsSubmitting(false);
     }
   };
 
   // Fulfillment transition
-  const handleFulfillmentTransition = async (nextStatus: "pending" | "preparing" | "ready" | "shipped" | "completed" | "cancelled") => {
+  const handleFulfillmentTransition = async (nextStatus: "pending" | "preparing" | "ready" | "shipped" | "completed" | "cancelled", markAsPaid?: boolean) => {
     if (!activeOrgId || !selectedOrder) return;
 
     setIsSubmitting(true);
@@ -527,17 +609,17 @@ export default function OperationsScreen() {
         organisationId: activeOrgId as any,
         orderId: selectedOrder._id,
         fulfillmentStatus: nextStatus,
+        markAsPaid,
       });
 
       showToast(`Order status updated to ${nextStatus}`, "success");
       
-      // Update selected order in state if it's currently open
       setSelectedOrder((prev: any) => {
         if (!prev) return null;
         return {
           ...prev,
           fulfillmentStatus: nextStatus,
-          status: nextStatus === "completed" ? "paid" : prev.status,
+          status: (nextStatus === "completed" && markAsPaid !== false) ? "paid" : prev.status,
         };
       });
 
@@ -564,7 +646,7 @@ export default function OperationsScreen() {
     const cleanPhone = phone.replace(/[^0-9+]/g, ""); // Keep only digits and +
     const shopName = activeOrg?.name || "BMS Retail";
     const orderNum = selectedOrder._id.substring(0, 6);
-    const total = selectedOrder.total.toFixed(2);
+    const total = formatCurrency(selectedOrder.total);
     
     let statusText = "";
     let msgDetail = "";
@@ -595,7 +677,7 @@ export default function OperationsScreen() {
         msgDetail = "Thank you for shopping with us.";
     }
 
-    const messageText = `Hi *${selectedOrder.customerName || "Customer"}*!\n\nThis is *${shopName}* notifying you that your Order *#${orderNum}* (Total: *R${total}*) is now *${statusText}*.\n\n${msgDetail}\n\nThank you for choosing *${shopName}*!`;
+    const messageText = `Hi *${selectedOrder.customerName || "Customer"}*!\n\nThis is *${shopName}* notifying you that your Order *#${orderNum}* (Total: *${total}*) is now *${statusText}*.\n\n${msgDetail}\n\nThank you for choosing *${shopName}*!`;
     const encodedMsg = encodeURIComponent(messageText);
     const url = `whatsapp://send?phone=${cleanPhone}&text=${encodedMsg}`;
 
@@ -614,6 +696,113 @@ export default function OperationsScreen() {
     } catch (err) {
       showToast("Failed to open WhatsApp native app", "error");
     }
+  };
+
+  // --- POS Conversion Handlers ---
+  const handleConvertCarWashToPosSale = () => {
+    if (!selectedQueueItem) return;
+    setIsActionModalOpen(false);
+    
+    const conversionPayload = {
+      opsId: selectedQueueItem._id,
+      businessType: "car wash",
+      customerId: selectedQueueItem.customerId,
+      items: [
+        {
+          productId: selectedQueueItem.productId,
+          name: selectedQueueItem.productName,
+          price: selectedQueueItem.productPrice,
+          qty: 1,
+          addons: []
+        }
+      ]
+    };
+
+    router.push({
+      pathname: "/",
+      params: {
+        convertFromOps: JSON.stringify(conversionPayload)
+      }
+    });
+  };
+
+  const handleConvertSalonToPosSale = () => {
+    if (!selectedBooking) return;
+    setIsBookingActionOpen(false);
+    
+    const conversionPayload = {
+      opsId: selectedBooking._id,
+      businessType: "salon",
+      customerId: selectedBooking.customerId,
+      items: [
+        {
+          productId: selectedBooking.productId,
+          name: selectedBooking.productName,
+          price: selectedBooking.productPrice,
+          qty: 1,
+          addons: []
+        }
+      ]
+    };
+
+    router.push({
+      pathname: "/",
+      params: {
+        convertFromOps: JSON.stringify(conversionPayload)
+      }
+    });
+  };
+
+  const handleConvertRestaurantToPosSale = () => {
+    if (!selectedTable || !selectedTable.activeOrder) return;
+    setIsTableDrawerOpen(false);
+    
+    const conversionPayload = {
+      opsId: selectedTable._id,
+      businessType: "restaurant",
+      customerId: selectedTable.activeOrder.customerId,
+      items: selectedTable.activeOrder.items.map((item: any) => ({
+        productId: item.productId,
+        name: item.name,
+        price: item.price,
+        cost: item.cost,
+        qty: item.qty,
+        addons: item.selectedAddons || []
+      }))
+    };
+
+    router.push({
+      pathname: "/",
+      params: {
+        convertFromOps: JSON.stringify(conversionPayload)
+      }
+    });
+  };
+
+  const handleConvertRetailToPosSale = () => {
+    if (!selectedOrder) return;
+    setIsOrderDetailModalOpen(false);
+    
+    const conversionPayload = {
+      opsId: selectedOrder._id,
+      businessType: "retail",
+      customerId: selectedOrder.customerId,
+      items: selectedOrder.items.map((item: any) => ({
+        productId: item.productId,
+        name: item.name,
+        price: item.price,
+        cost: item.cost,
+        qty: item.qty,
+        addons: item.selectedAddons || []
+      }))
+    };
+
+    router.push({
+      pathname: "/",
+      params: {
+        convertFromOps: JSON.stringify(conversionPayload)
+      }
+    });
   };
 
   // --- Returning Vehicle Lookup Trigger ---
@@ -704,7 +893,8 @@ export default function OperationsScreen() {
   }, [businessType, activeOrgId, restaurantTables, isOnline]);
 
   const handleRefresh = () => {
-    showToast("Operations board is live & syncing in real-time!", "success");
+    triggerManualSync?.();
+    showToast("Syncing operations board...", "success");
   };
 
   // --- Filter services from products catalog ---
@@ -757,6 +947,15 @@ export default function OperationsScreen() {
 
   // --- Handlers ---
   const handleOpenAddVehicle = () => {
+    setAddStep(1);
+    setCustomerSearchQuery("");
+    setVehicleSearchQuery("");
+    setServiceSearchQuery("");
+    setIsRegisteringCustomer(false);
+    setIsRegisteringVehicle(false);
+    setVehiclePlateInput("");
+    setVehicleModelInput("");
+
     setVehiclePlate("");
     setVehicleModel("");
     setSelectedProductId(null);
@@ -778,28 +977,33 @@ export default function OperationsScreen() {
 
   const handleAddVehicle = async () => {
     if (!activeOrgId) return;
-    if (!vehiclePlate.trim()) {
+    const formattedPlate = formatLicensePlate(vehiclePlate);
+    if (!formattedPlate) {
       showToast("License plate is required", "error");
       return;
     }
-    if (!vehicleModel.trim()) {
+    const formattedModel = capitalizeWords(vehicleModel.trim());
+    if (!formattedModel) {
       showToast("Vehicle model is required", "error");
       return;
     }
-    if (!selectedProductId) {
-      showToast("Please select a wash service", "error");
+    if (carWashSelectedItems.length === 0) {
+      showToast("Please select at least one wash service", "error");
       return;
     }
+
+    const primaryItem = carWashSelectedItems[0];
 
     setIsSubmitting(true);
     try {
       const tempId = `offline_vehicle_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
+      const resolvedCustomerId = selectedCustomerId === "anonymous" ? undefined : (selectedCustomerId as any || undefined);
       const payload = {
         organisationId: activeOrgId as any,
-        vehiclePlate: vehiclePlate.trim(),
-        vehicleModel: vehicleModel.trim(),
-        productId: selectedProductId as any,
-        customerId: selectedCustomerId as any || undefined,
+        vehiclePlate: formattedPlate,
+        vehicleModel: formattedModel,
+        productId: primaryItem.product._id as any,
+        customerId: resolvedCustomerId,
         tempId,
       };
 
@@ -812,14 +1016,14 @@ export default function OperationsScreen() {
         const localItem = {
           _id: tempId,
           organisationId: activeOrgId,
-          vehiclePlate: vehiclePlate.trim().toUpperCase(),
-          vehicleModel: vehicleModel.trim(),
-          productId: selectedProductId,
-          customerId: selectedCustomerId || undefined,
+          vehiclePlate: formattedPlate,
+          vehicleModel: formattedModel,
+          productId: primaryItem.product._id,
+          customerId: resolvedCustomerId,
           status: "queue",
-          productName: productsList?.find(p => p._id === selectedProductId)?.name || "Wash Service",
-          productPrice: productsList?.find(p => p._id === selectedProductId)?.price || 0,
-          customerName: customers?.find(c => c._id === selectedCustomerId)?.name || undefined,
+          productName: primaryItem.product.name,
+          productPrice: primaryItem.pricePaid,
+          customerName: resolvedCustomerId ? customers?.find(c => c._id === resolvedCustomerId)?.name : undefined,
           washerName: "Unassigned",
           bayName: "Unassigned",
           localCreatedAt: Date.now()
@@ -830,7 +1034,7 @@ export default function OperationsScreen() {
         setIsAddModalOpen(false);
         setVehiclePlate("");
         setVehicleModel("");
-        setSelectedProductId(null);
+        setCarWashSelectedItems([]);
         setSelectedCustomerId(null);
         return;
       }
@@ -840,10 +1044,287 @@ export default function OperationsScreen() {
       setIsAddModalOpen(false);
       setVehiclePlate("");
       setVehicleModel("");
-      setSelectedProductId(null);
+      setCarWashSelectedItems([]);
       setSelectedCustomerId(null);
     } catch (err: any) {
       showToast(err.message || "Failed to add vehicle", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleStartPaymentForCarWash = (item: any) => {
+    if (!activeOrgId || !item) return;
+    
+    // Check if there is an existing unpaid order linked
+    const existingOrderId = item.orderId || undefined;
+
+    setGenericCheckoutCart([
+      {
+        product: {
+          _id: item.productId,
+          name: item.productName,
+          price: item.productPrice,
+        },
+        qty: 1,
+        selectedAddons: [],
+        pricePaid: item.productPrice
+      }
+    ]);
+    setGenericCheckoutTotal(item.productPrice);
+    setGenericCheckoutCustomerId(item.customerId || undefined);
+    setGenericCheckoutOrderId(existingOrderId);
+    setGenericCheckoutStep(2); // directly to Payment details keypad step 2
+    
+    setGenericOnCompleteCallback(() => async (orderId?: string) => {
+      // update queue status to collected and link orderId!
+      if (!isOnline) {
+        await addOfflineOpToQueue("car_wash_status", "api.carWash.updateStatus", {
+          organisationId: activeOrgId as any,
+          queueItemId: item._id,
+          status: "collected",
+          orderId,
+        });
+        const currentQueue = queueItems || [];
+        const updatedQueue = currentQueue.map((q: any) => {
+          if (q._id === item._id) return { ...q, status: "collected", orderId };
+          return q;
+        });
+        await setCachedData(`cache:carwash_queue:${activeOrgId}`, updatedQueue);
+      } else {
+        await updateStatus({
+          organisationId: activeOrgId as any,
+          queueItemId: item._id,
+          status: "collected",
+          orderId,
+        });
+      }
+      showToast("Vehicle wash finalized & paid successfully! 🏁", "success");
+    });
+
+    setIsActionModalOpen(false);
+    setGenericCheckoutOpen(true);
+  };
+
+  const handleCollectWithoutPaymentForCarWash = async (item: any) => {
+    if (!activeOrgId || !item) return;
+    setIsSubmitting(true);
+    try {
+      const orderItems = [
+        {
+          productId: item.productId,
+          name: item.productName,
+          qty: 1,
+          price: item.productPrice,
+          staffId: item.washerId || undefined,
+        }
+      ];
+
+      const orderPayload = {
+        organisationId: activeOrgId as any,
+        customerId: item.customerId || undefined,
+        items: orderItems,
+        subtotal: item.productPrice,
+        discount: 0,
+        total: item.productPrice,
+        paymentMethod: "cash" as const, // default placeholder
+        amountPaid: 0, // collected without payment!
+        changeGiven: 0,
+        status: "open" as const, // unpaid!
+        localCreatedAt: Date.now(),
+      };
+
+      // 1. Create unpaid transaction
+      let orderId = "";
+      if (!isOnline) {
+        orderId = await addOfflineOrderToQueue(orderPayload);
+        const currentOrders = ordersList || [];
+        const localOrder = {
+          _id: orderId,
+          organisationId: activeOrgId,
+          customerId: item.customerId,
+          cashierId: "offline",
+          items: orderItems,
+          subtotal: item.productPrice,
+          discount: 0,
+          total: item.productPrice,
+          paymentMethod: "cash",
+          amountPaid: 0,
+          changeGiven: 0,
+          status: "open",
+          localCreatedAt: Date.now()
+        };
+        await setCachedData(`cache:orders:${activeOrgId}`, [localOrder, ...currentOrders]);
+      } else {
+        const res = await createOrder(orderPayload);
+        orderId = res;
+      }
+
+      // 2. Mark queue item as collected
+      if (!isOnline) {
+        await addOfflineOpToQueue("car_wash_status", "api.carWash.updateStatus", {
+          organisationId: activeOrgId as any,
+          queueItemId: item._id,
+          status: "collected",
+          orderId,
+        });
+        const currentQueue = queueItems || [];
+        const updatedQueue = currentQueue.map((q: any) => {
+          if (q._id === item._id) return { ...q, status: "collected", orderId };
+          return q;
+        });
+        await setCachedData(`cache:carwash_queue:${activeOrgId}`, updatedQueue);
+      } else {
+        await updateStatus({
+          organisationId: activeOrgId as any,
+          queueItemId: item._id,
+          status: "collected",
+          orderId,
+        });
+      }
+
+      showToast("Vehicle wash marked as collected without payment 👋", "success");
+      setIsActionModalOpen(false);
+    } catch (err: any) {
+      showToast(err.message || "Failed to finalize wash", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleStartPaymentForSalon = (item: any) => {
+    if (!activeOrgId || !item) return;
+
+    const existingOrderId = item.orderId || undefined;
+
+    setGenericCheckoutCart([
+      {
+        product: {
+          _id: item.productId,
+          name: item.productName,
+          price: item.productPrice,
+        },
+        qty: 1,
+        selectedAddons: [],
+        pricePaid: item.productPrice
+      }
+    ]);
+    setGenericCheckoutTotal(item.productPrice);
+    setGenericCheckoutCustomerId(item.customerId || undefined);
+    setGenericCheckoutOrderId(existingOrderId);
+    setGenericCheckoutStep(2); // directly to Payment details step 2
+    
+    setGenericOnCompleteCallback(() => async (orderId?: string) => {
+      // update booking status to completed and link orderId!
+      if (!isOnline) {
+        await addOfflineOpToQueue("salon_status", "api.salon.updateBookingStatus", {
+          organisationId: activeOrgId as any,
+          bookingId: item._id,
+          status: "completed",
+          orderId,
+        });
+        const currentBookings = salonBookings || [];
+        const updatedBookings = currentBookings.map((b: any) => {
+          if (b._id === item._id) return { ...b, status: "completed", orderId };
+          return b;
+        });
+        await setCachedData(`cache:salon_bookings:${activeOrgId}`, updatedBookings);
+      } else {
+        await updateSalonBookingStatus({
+          organisationId: activeOrgId as any,
+          bookingId: item._id,
+          status: "completed",
+          orderId,
+        });
+      }
+      showToast("Styling appointment paid & completed successfully! 🏁", "success");
+    });
+
+    setIsBookingActionOpen(false);
+    setGenericCheckoutOpen(true);
+  };
+
+  const handleCollectWithoutPaymentForSalon = async (item: any) => {
+    if (!activeOrgId || !item) return;
+    setIsSubmitting(true);
+    try {
+      const orderItems = [
+        {
+          productId: item.productId,
+          name: item.productName,
+          qty: 1,
+          price: item.productPrice,
+          staffId: item.stylistId || undefined,
+        }
+      ];
+
+      const orderPayload = {
+        organisationId: activeOrgId as any,
+        customerId: item.customerId || undefined,
+        items: orderItems,
+        subtotal: item.productPrice,
+        discount: 0,
+        total: item.productPrice,
+        paymentMethod: "cash" as const, // default placeholder
+        amountPaid: 0, // unpaid
+        changeGiven: 0,
+        status: "open" as const, // unpaid
+        localCreatedAt: Date.now(),
+      };
+
+      // 1. Create unpaid transaction
+      let orderId = "";
+      if (!isOnline) {
+        orderId = await addOfflineOrderToQueue(orderPayload);
+        const currentOrders = ordersList || [];
+        const localOrder = {
+          _id: orderId,
+          organisationId: activeOrgId,
+          customerId: item.customerId,
+          cashierId: "offline",
+          items: orderItems,
+          subtotal: item.productPrice,
+          discount: 0,
+          total: item.productPrice,
+          paymentMethod: "cash",
+          amountPaid: 0,
+          changeGiven: 0,
+          status: "open",
+          localCreatedAt: Date.now()
+        };
+        await setCachedData(`cache:orders:${activeOrgId}`, [localOrder, ...currentOrders]);
+      } else {
+        const res = await createOrder(orderPayload);
+        orderId = res;
+      }
+
+      // 2. Mark booking completed
+      if (!isOnline) {
+        await addOfflineOpToQueue("salon_status", "api.salon.updateBookingStatus", {
+          organisationId: activeOrgId as any,
+          bookingId: item._id,
+          status: "completed",
+          orderId,
+        });
+        const currentBookings = salonBookings || [];
+        const updatedBookings = currentBookings.map((b: any) => {
+          if (b._id === item._id) return { ...b, status: "completed", orderId };
+          return b;
+        });
+        await setCachedData(`cache:salon_bookings:${activeOrgId}`, updatedBookings);
+      } else {
+        await updateSalonBookingStatus({
+          organisationId: activeOrgId as any,
+          bookingId: item._id,
+          status: "completed",
+          orderId,
+        });
+      }
+
+      showToast("Appointment marked completed without payment 👋", "success");
+      setIsBookingActionOpen(false);
+    } catch (err: any) {
+      showToast(err.message || "Failed to finalize appointment", "error");
     } finally {
       setIsSubmitting(false);
     }
@@ -1016,6 +1497,7 @@ export default function OperationsScreen() {
   // --- Salon Handlers ---
   const handleOpenBookSlot = (hour: number) => {
     setSelectedHour(hour);
+    setBookingStep(0);
     setBookingCustomerId(null);
     setBookingProductId(null);
     setBookingStylistId(null);
@@ -1208,25 +1690,32 @@ export default function OperationsScreen() {
 
   const renderKanbanColumn = (title: string, items: any[], status: string) => {
     let statusLabel = "QUEUE";
-    let badgeBg: string = theme.border;
-    let badgeText: string = theme.textSecondary;
+    let badgeBg: string = "#000000";
+    let badgeText: string = "white";
+    let columnBg: string;
+    let headerTextColor: string = theme.text;
+    let emptyTextColor: string = theme.textMuted;
     
     if (status === "queue") {
       statusLabel = "QUEUE";
-      badgeBg = theme.border;
-      badgeText = theme.textSecondary;
+      columnBg = isDark ? "#334155" : "#E5E7EB";
+      headerTextColor = theme.text;
+      emptyTextColor = theme.textMuted;
     } else if (status === "progress") {
       statusLabel = "WASHING";
-      badgeBg = theme.primaryLight;
-      badgeText = theme.primary;
+      columnBg = isDark ? "#7C2D12" : "#EA580C";
+      headerTextColor = "white";
+      emptyTextColor = "white";
     } else if (status === "completed") {
       statusLabel = "DONE";
-      badgeBg = theme.successLight;
-      badgeText = theme.successText;
+      columnBg = isDark ? "#14532D" : "#16A34A";
+      headerTextColor = "white";
+      emptyTextColor = "white";
     } else if (status === "collected") {
       statusLabel = "COLLECTED";
-      badgeBg = theme.panel;
-      badgeText = theme.textMuted;
+      columnBg = isDark ? "#3B0764" : "#9333EA";
+      headerTextColor = "white";
+      emptyTextColor = "white";
     }
 
     return (
@@ -1236,12 +1725,12 @@ export default function OperationsScreen() {
         padding="md" 
         style={[
           styles.kanbanColumn,
-          { backgroundColor: isDark ? theme.surface : "#F3F4F6" }
+          { backgroundColor: columnBg }
         ]}
       >
         {/* Column Header */}
         <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md }}>
-          <Text variant="bodySm" weight="bold">{title} ({items.length})</Text>
+          <Text variant="bodySm" weight="bold" style={{ color: headerTextColor, paddingLeft: Spacing.xs }}>{title} ({items.length})</Text>
           <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: badgeBg }}>
             <Text variant="caption" weight="bold" style={{ fontSize: 9, color: badgeText, textTransform: "uppercase" }}>
               {statusLabel}
@@ -1257,7 +1746,7 @@ export default function OperationsScreen() {
         >
           {items.length === 0 ? (
             <View centered style={{ paddingVertical: Spacing.xl * 1.5, opacity: 0.5 }}>
-              <Text variant="caption" color="textMuted">No vehicles in this lane</Text>
+              <Text variant="caption" style={{ color: emptyTextColor }}>No vehicles in this lane</Text>
             </View>
           ) : (
             items.map((item) => {
@@ -1268,17 +1757,16 @@ export default function OperationsScreen() {
                   activeOpacity={0.85}
                   onPress={() => handleCardPress(item)}
                 >
-                  <Card 
-                    shadow="sm" 
-                    border={!isActive}
-                    style={{ 
-                      padding: Spacing.md, 
-                      borderColor: theme.border,
-                      borderWidth: isActive ? 0 : 1,
-                      backgroundColor: isActive ? (isDark ? "#0A2E45" : "#EFFBFF") : theme.surface,
-                      gap: Spacing.xs,
-                    }}
-                  >
+                    <Card 
+                      shadow="sm" 
+                      border
+                      style={{ 
+                        padding: Spacing.md, 
+                        borderColor: theme.border,
+                        backgroundColor: theme.surface,
+                        gap: Spacing.xs,
+                      }}
+                    >
                     <View row justify="space-between" align="center">
                       <Text variant="body" weight="bold">{item.vehiclePlate}</Text>
                       {isActive && (
@@ -1295,7 +1783,7 @@ export default function OperationsScreen() {
                     ) : null}
                     
                     <Text variant="caption" weight="bold" color="primaryText" style={{ marginTop: 4 }}>
-                      {item.productName} • R {item.productPrice.toFixed(2)}
+                      {item.productName} • {formatCurrency(item.productPrice)}
                     </Text>
 
                     {(item.washerName !== "Unassigned" || item.bayName !== "Unassigned") && (
@@ -1343,22 +1831,6 @@ export default function OperationsScreen() {
 
     return (
       <View flex style={{ height: "100%" }}>
-        {/* Sub-header controls */}
-        <View row align="center" justify="space-between" paddingX="lg" paddingY="sm" style={{ backgroundColor: theme.surface }}>
-          <View>
-            <Text variant="h3" weight="bold">Car Wash Board</Text>
-            <Text variant="caption" color="textSecondary">Manage active bays and washer queue</Text>
-          </View>
-          <Button 
-            variant="soft" 
-            size="sm" 
-            iconLeft={<Plus size={16} color={theme.primary} />}
-            label="Add Vehicle" 
-            onPress={handleOpenAddVehicle}
-            style={{ borderRadius: Radius.xl }}
-          />
-        </View>
-
         {/* Kanban Board columns lane slider */}
         <ScrollView
           horizontal
@@ -1511,13 +1983,12 @@ export default function OperationsScreen() {
                           }}
                         >
                           <Card 
-                            border={false}
+                            border
                             style={{ 
                               padding: Spacing.md, 
                               borderRadius: Radius.xl,
-                              backgroundColor: isCompleted 
-                                ? (isDark ? "#064E3B" : "#ECFDF5") 
-                                : (isDark ? "#0A2E45" : "#EFFBFF"),
+                              backgroundColor: theme.surface,
+                              borderColor: theme.border,
                               gap: 2,
                             }}
                           >
@@ -1527,7 +1998,7 @@ export default function OperationsScreen() {
                                 rounded="full" 
                                 paddingX="sm" 
                                 paddingY="xs" 
-                                style={{ backgroundColor: isCompleted ? theme.success : theme.primary }}
+                                style={{ backgroundColor: "#000000" }}
                               >
                                 <Text 
                                   variant="caption" 
@@ -1551,7 +2022,7 @@ export default function OperationsScreen() {
                                 </Text>
                               </View>
                               <Text variant="caption" weight="bold" color="primaryText">
-                                R {b.productPrice.toFixed(2)} ({b.durationMinutes} mins)
+                                {formatCurrency(b.productPrice)} ({b.durationMinutes} mins)
                               </Text>
                             </View>
                           </Card>
@@ -1602,21 +2073,6 @@ export default function OperationsScreen() {
         contentContainerStyle={{ padding: Spacing.lg, gap: Spacing.lg, paddingBottom: Spacing.xl }}
         style={{ flex: 1 }}
       >
-        <View row align="center" justify="space-between" style={{ marginBottom: Spacing.xs }}>
-          <View>
-            <Text variant="h3" weight="bold">Dining Floor</Text>
-            <Text variant="caption" color="textSecondary">Interactive table statuses and dining tabs</Text>
-          </View>
-          <Button 
-            variant="soft" 
-            size="sm" 
-            iconLeft={<RefreshCw size={14} color={theme.primary} />}
-            label="Refresh Floor" 
-            onPress={handleRefresh}
-            style={{ borderRadius: Radius.xl }}
-          />
-        </View>
-
         {/* Tables layout grid */}
         <View row gap="md" style={{ flexWrap: "wrap", justifyContent: "space-between", paddingBottom: Spacing.xl }}>
           {restaurantTables.map((table: any) => {
@@ -1628,28 +2084,19 @@ export default function OperationsScreen() {
             let borderColor: string = theme.border;
             let bgColor: string = theme.surface;
             let statusLabel: string = "FREE";
-            let statusColor: string = theme.successText;
-            let statusBg: string = theme.successLight;
+            let statusColor: string = "white";
+            let statusBg: string = "#22C55E";
             let borderEnabled = true;
 
             if (isOccupied) {
-              borderEnabled = false;
-              bgColor = isDark ? "#0A2E45" : "#EFFBFF";
               statusLabel = "DINING";
-              statusColor = "white";
-              statusBg = theme.primary;
+              statusBg = "#F97316";
             } else if (isBilling) {
-              borderEnabled = false;
-              bgColor = isDark ? "#451A03" : "#FEF3C7";
               statusLabel = "BILLING";
-              statusColor = "white";
-              statusBg = theme.warning;
+              statusBg = "#000000";
             } else if (isDirty) {
-              borderEnabled = false;
-              bgColor = theme.panel;
               statusLabel = "DIRTY";
-              statusColor = theme.textSecondary;
-              statusBg = theme.border;
+              statusBg = "#6B7280";
             }
 
             const itemsCount = table.activeOrder?.items?.reduce((sum: number, item: any) => sum + item.qty, 0) || 0;
@@ -1696,13 +2143,13 @@ export default function OperationsScreen() {
                     )}
                     {isOccupied && (
                       <>
-                        <Text variant="body" weight="bold" color="primaryText">R {totalAmount.toFixed(2)}</Text>
+                        <Text variant="body" weight="bold" color="primaryText">{formatCurrency(totalAmount)}</Text>
                         <Text variant="caption" color="textSecondary" style={{ fontSize: 10 }}>{itemsCount} items ordered</Text>
                       </>
                     )}
                     {isBilling && (
                       <>
-                        <Text variant="body" weight="bold" color="warningText">R {totalAmount.toFixed(2)}</Text>
+                        <Text variant="body" weight="bold" color="warningText">{formatCurrency(totalAmount)}</Text>
                         <Text variant="caption" color="warningText" weight="bold" style={{ fontSize: 10 }}>Pending cashout</Text>
                       </>
                     )}
@@ -1777,9 +2224,10 @@ export default function OperationsScreen() {
           >
             {/* Card Header */}
             <View row align="center" justify="space-between">
-              <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: channel.bgColor }}>
+              <View row align="center" gap="xs" rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: channel.bgColor }}>
+                {channel.icon}
                 <Text variant="caption" weight="bold" style={{ fontSize: 9, color: channel.textColor }}>
-                  {channel.icon} {channel.label}
+                  {channel.label}
                 </Text>
               </View>
               <View row align="center" gap="xs">
@@ -1792,9 +2240,12 @@ export default function OperationsScreen() {
 
             {/* Card Body */}
             <View style={{ marginVertical: 2 }}>
-              <Text variant="bodySm" weight="bold">
-                👤 {order.customerName || "Anonymous Customer"}
-              </Text>
+              <View row align="center" gap="xs" style={{ marginBottom: 4 }}>
+                <User size={12} color={theme.textSecondary} />
+                <Text variant="bodySm" weight="bold">
+                  {order.customerName || "Anonymous Customer"}
+                </Text>
+              </View>
               <View style={{ marginTop: 2, gap: 1 }}>
                 {order.items.map((item: any, idx: number) => (
                   <Text key={idx} variant="caption" color="textSecondary" numberOfLines={1}>
@@ -1810,7 +2261,7 @@ export default function OperationsScreen() {
             {/* Card Footer */}
             <View row align="center" justify="space-between">
               <Text variant="bodySm" weight="bold" color="primaryText">
-                R {order.total.toFixed(2)}
+                {formatCurrency(order.total)}
               </Text>
               <View 
                 rounded="full" 
@@ -1828,13 +2279,24 @@ export default function OperationsScreen() {
       );
     };
 
-    const renderRetailKanbanColumn = (title: string, list: any[], icon: React.ReactNode, borderThemeColor: string) => (
+    const renderRetailKanbanColumn = (title: string, list: any[], icon: React.ReactNode, borderThemeColor: string) => {
+      let columnBg: string;
+      if (borderThemeColor === theme.border) {
+        columnBg = isDark ? "#1E293B" : "#64748B";
+      } else if (borderThemeColor === "#6366F1") {
+        columnBg = isDark ? "#1E1B4B" : "#6366F1";
+      } else if (borderThemeColor === "#F59E0B") {
+        columnBg = isDark ? "#451A03" : "#D97706";
+      } else {
+        columnBg = isDark ? "#064E3B" : "#059669";
+      }
+      return (
       <View style={[styles.kanbanColumn, { marginRight: Spacing.xs }]}>
         <Card
           border
           style={{
             flex: 1,
-            backgroundColor: theme.panel,
+            backgroundColor: columnBg,
             borderColor: theme.border,
             borderRadius: Radius.xl,
             padding: Spacing.sm,
@@ -1843,11 +2305,11 @@ export default function OperationsScreen() {
           {/* Column Header */}
           <View row align="center" justify="space-between" style={{ paddingHorizontal: Spacing.xs, paddingBottom: Spacing.sm, borderBottomWidth: 1, borderBottomColor: theme.border, marginBottom: Spacing.md }}>
             <View row align="center" gap="xs">
-              {icon}
-              <Text variant="bodySm" weight="bold">{title}</Text>
+              {React.cloneElement(icon, { color: "white" })}
+              <Text variant="bodySm" weight="bold" style={{ color: "white" }}>{title}</Text>
             </View>
-            <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: theme.border }}>
-              <Text variant="caption" weight="bold" style={{ fontSize: 9 }}>{list.length}</Text>
+            <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: "#000000" }}>
+              <Text variant="caption" weight="bold" style={{ fontSize: 9, color: "white" }}>{list.length}</Text>
             </View>
           </View>
 
@@ -1857,13 +2319,14 @@ export default function OperationsScreen() {
               list.map(order => renderOrderCard(order))
             ) : (
               <View centered style={{ paddingVertical: Spacing.xl, opacity: 0.5 }}>
-                <Text variant="caption" color="textMuted">No orders in this stage</Text>
+                <Text variant="caption" style={{ color: "white" }}>No orders in this stage</Text>
               </View>
             )}
           </ScrollView>
         </Card>
       </View>
     );
+    };
 
     return (
       <View flex style={{ height: "100%" }}>
@@ -2009,22 +2472,6 @@ export default function OperationsScreen() {
           </ScrollView>
         </View>
 
-        {/* Sub-header controls */}
-        <View row align="center" justify="space-between" paddingX="lg" paddingY="sm" style={{ backgroundColor: theme.surface }}>
-          <View>
-            <Text variant="h3" weight="bold">Online Orders</Text>
-            <Text variant="caption" color="textSecondary">Track and fulfill digital channel purchases</Text>
-          </View>
-          <Button 
-            variant="soft" 
-            size="sm" 
-            iconLeft={<Plus size={16} color={theme.primary} />}
-            label="Simulate Order" 
-            onPress={() => setIsSimulateModalOpen(true)}
-            style={{ borderRadius: Radius.xl }}
-          />
-        </View>
-
         {/* Horizontal Kanban Columns */}
         <ScrollView
           horizontal
@@ -2069,7 +2516,7 @@ export default function OperationsScreen() {
       >
         <View row align="center" gap="sm">
           <Text variant="body" weight="bold">
-            {businessType === "retail" ? "Orders" : "Operations Board"}
+            {businessType === "car wash" ? "Car Wash Board" : businessType === "salon" ? "Salon Scheduler" : businessType === "restaurant" ? "Dining Floor" : "Online Orders"}
           </Text>
           {!isOnline && (
             <View 
@@ -2085,9 +2532,58 @@ export default function OperationsScreen() {
             </View>
           )}
         </View>
-        <TouchableOpacity onPress={handleRefresh} style={{ padding: Spacing.xs }}>
-          <RefreshCw size={18} color={theme.text} />
-        </TouchableOpacity>
+        <View row align="center" gap="sm">
+          {businessType === "car wash" && (
+            <Button 
+              variant="solid" 
+              size="sm" 
+              iconLeft={<Plus size={14} color="white" />}
+              label="Add Vehicle" 
+              onPress={handleOpenAddVehicle}
+              style={{ borderRadius: Radius.xl }}
+            />
+          )}
+          {businessType === "retail" && (
+            <Button 
+              variant="solid" 
+              size="sm" 
+              iconLeft={<Plus size={14} color="white" />}
+              label="New Order" 
+              onPress={() => setIsExternalOrderModalOpen(true)}
+              style={{ borderRadius: Radius.xl }}
+            />
+          )}
+          <TouchableOpacity onPress={handleRefresh}
+            style={{
+              backgroundColor: theme.primaryLight,
+              width: 34,
+              height: 34,
+              borderRadius: Radius.full,
+              alignItems: "center",
+              justifyContent: "center",
+              borderWidth: 1,
+              borderColor: theme.primary
+            }}
+          >
+            <RefreshCw size={16} color={theme.primary} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={() => router.push("/settings" as any)}
+            style={{
+              backgroundColor: theme.black,
+              width: 34,
+              height: 34,
+              borderRadius: Radius.full,
+              alignItems: "center",
+              justifyContent: "center",
+              borderWidth: 1,
+              borderColor: theme.black
+            }}
+          >
+            <Settings size={18} color={theme.white} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {renderContent()}
@@ -2098,202 +2594,636 @@ export default function OperationsScreen() {
       <BottomSheet
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
-        snapPoints={["65%", "90%"]}
+        snapPoints={["75%", "90%"]}
       >
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl }}>
-          {/* Header */}
-          <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
-            <View>
-              <Text variant="body" weight="bold">Add Vehicle to Queue</Text>
-              <Text variant="caption" color="textSecondary">Enter vehicle & service details</Text>
-            </View>
-            <TouchableOpacity 
-              activeOpacity={0.7}
-              onPress={() => setIsAddModalOpen(false)}
-              style={{ 
-                backgroundColor: theme.panel, 
-                width: 32, 
-                height: 32, 
-                borderRadius: Radius.full, 
-                alignItems: "center", 
-                justifyContent: "center",
-                borderWidth: 1,
-                borderColor: theme.border
-              }}
-            >
-              <X size={16} color={theme.text} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Form Fields */}
-          <Input 
-            label="License Plate"
-            placeholder="e.g. GP 452 GP"
-            value={vehiclePlate}
-            onChangeText={setVehiclePlate}
-            autoCapitalize="characters"
-          />
-
-          <Input 
-            label="Vehicle Model"
-            placeholder="e.g. VW Golf or Toyota Hilux"
-            value={vehicleModel}
-            onChangeText={setVehicleModel}
-          />
-
-          {/* Customer Selector Chips */}
-          <View gap="xs">
-            <Text variant="bodySm" weight="bold">Attach Customer (Optional)</Text>
-            {customers && customers.length > 0 ? (
-              <ScrollView 
-                horizontal 
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: Spacing.xs, paddingVertical: Spacing.xs }}
+        <View flex style={{ minHeight: 400, justifyContent: "space-between", paddingBottom: Spacing.xl }}>
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md }}>
+            {/* Header */}
+            <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
+              <View>
+                <Text variant="body" weight="bold">Add Vehicle - Step {addStep} of 3</Text>
+                <Text variant="caption" color="textSecondary">
+                  {addStep === 1 && "Identify or register the customer"}
+                  {addStep === 2 && "Select or register the vehicle"}
+                  {addStep === 3 && "Select wash service from catalog"}
+                </Text>
+              </View>
+              <TouchableOpacity 
+                activeOpacity={0.7}
+                onPress={() => setIsAddModalOpen(false)}
+                style={{ 
+                  backgroundColor: theme.panel, 
+                  width: 32, 
+                  height: 32, 
+                  borderRadius: Radius.full, 
+                  alignItems: "center", 
+                  justifyContent: "center",
+                  borderWidth: 1,
+                  borderColor: theme.border
+                }}
               >
+                <X size={16} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+
+            {/* STEP 1: CUSTOMER SELECTION */}
+            {addStep === 1 && (
+              <View gap="md">
+                {/* Customer Search & Create */}
+                <View row align="center" gap="sm">
+                  <View 
+                    row 
+                    align="center" 
+                    bg="panel" 
+                    rounded="2xl" 
+                    paddingX="md" 
+                    style={{ flex: 1, height: 48, borderWidth: 1, borderColor: theme.border }}
+                  >
+                    <Search size={18} color={theme.textMuted} style={{ marginRight: Spacing.sm }} />
+                    <TextInput
+                      placeholder="Search customer by name/phone..."
+                      placeholderTextColor={theme.textMuted}
+                      value={customerSearchQuery}
+                      onChangeText={setCustomerSearchQuery}
+                      style={{ flex: 1, color: theme.text, fontSize: 14 }}
+                    />
+                    {customerSearchQuery ? (
+                      <TouchableOpacity onPress={() => setCustomerSearchQuery("")}>
+                        <X size={16} color={theme.textMuted} />
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                  
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => setIsRegisteringCustomer(true)}
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: Radius.xl,
+                      backgroundColor: theme.primary,
+                      alignItems: "center",
+                      justifyContent: "center"
+                    }}
+                  >
+                    <Plus size={20} color="white" />
+                  </TouchableOpacity>
+                </View>
+
+                {/* Anonymous Cash Option */}
                 <TouchableOpacity
                   activeOpacity={0.8}
-                  onPress={() => setSelectedCustomerId(null)}
+                  onPress={() => {
+                    setSelectedCustomerId("anonymous");
+                    showToast("Anonymous Cash Customer selected", "info");
+                  }}
                   style={{
-                    paddingHorizontal: Spacing.md,
-                    paddingVertical: Spacing.sm,
+                    padding: Spacing.md,
                     borderRadius: Radius.xl,
                     borderWidth: 1.5,
-                    borderColor: selectedCustomerId === null ? theme.primary : theme.border,
-                    backgroundColor: selectedCustomerId === null ? theme.primaryLight : theme.panel,
+                    borderColor: selectedCustomerId === "anonymous" ? theme.primary : theme.border,
+                    backgroundColor: selectedCustomerId === "anonymous" ? theme.primaryLight : theme.panel,
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: Spacing.sm
                   }}
                 >
-                  <Text variant="caption" weight="bold" color={selectedCustomerId === null ? "primaryText" : "textSecondary"}>
+                  <Users size={16} color={selectedCustomerId === "anonymous" ? theme.primary : theme.textSecondary} />
+                  <Text variant="bodySm" weight="bold" color={selectedCustomerId === "anonymous" ? "primaryText" : "textSecondary"}>
                     Anonymous Cash Customer
                   </Text>
                 </TouchableOpacity>
-                {customers.map((cust: any) => {
-                  const isSelected = selectedCustomerId === cust._id;
-                  return (
-                    <TouchableOpacity
-                      key={cust._id}
-                      activeOpacity={0.8}
-                      onPress={() => setSelectedCustomerId(cust._id)}
-                      style={{
-                        paddingHorizontal: Spacing.md,
-                        paddingVertical: Spacing.sm,
-                        borderRadius: Radius.xl,
-                        borderWidth: 1.5,
-                        borderColor: isSelected ? theme.primary : theme.border,
-                        backgroundColor: isSelected ? theme.primaryLight : theme.panel,
-                      }}
-                    >
-                      <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
-                        👤 {cust.name} ({cust.phone || "No Phone"})
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            ) : (
-              <View padding="md" bg="panel" rounded="xl" border style={{ borderColor: theme.border }}>
-                <Text variant="caption" color="textMuted">
-                  No customers registered in CRM yet. Add them in Home or Customer CRM.
-                </Text>
+
+                {/* Filter and render customers */}
+                <View gap="xs">
+                  <Text variant="caption" weight="bold" color="textSecondary">Registered Customers:</Text>
+                  {customers === undefined ? (
+                    <ActivityIndicator size="small" color={theme.primary} style={{ marginVertical: Spacing.lg }} />
+                  ) : (
+                    (() => {
+                      const filtered = customers?.filter(c =>
+                        c.name.toLowerCase().includes(customerSearchQuery.toLowerCase()) ||
+                        (c.phone && c.phone.includes(customerSearchQuery))
+                      ) || [];
+                      
+                      if (filtered.length === 0) {
+                        return (
+                          <View padding="md" bg="panel" rounded="xl" style={{ alignItems: "center" }}>
+                            <Text variant="caption" color="textMuted">No customers registered yet</Text>
+                          </View>
+                        );
+                      }
+
+                      return (
+                        <View gap="xs">
+                          {filtered.slice(0, 5).map((cust: any) => {
+                            const isSelected = selectedCustomerId === cust._id;
+                            return (
+                              <TouchableOpacity
+                                key={cust._id}
+                                activeOpacity={0.8}
+                                onPress={() => {
+                                  setSelectedCustomerId(cust._id);
+                                  // Prefill vehicle search if they have vehicles
+                                  const currentVehicles = cust.vehicles || [];
+                                  if (currentVehicles.length > 0) {
+                                    setVehiclePlate(currentVehicles[0].plate);
+                                    setVehicleModel(currentVehicles[0].model);
+                                  } else {
+                                    setVehiclePlate("");
+                                    setVehicleModel("");
+                                  }
+                                }}
+                                style={{
+                                  padding: Spacing.md,
+                                  borderRadius: Radius.xl,
+                                  borderWidth: 1.5,
+                                  borderColor: isSelected ? theme.primary : theme.border,
+                                  backgroundColor: isSelected ? theme.primaryLight : theme.surface,
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  justifyContent: "space-between"
+                                }}
+                              >
+                                <View row align="center" gap="sm">
+                                  <Avatar name={cust.name} size="sm" />
+                                  <View>
+                                    <Text variant="bodySm" weight="bold">{cust.name}</Text>
+                                    {cust.phone ? <Text variant="caption" color="textSecondary">{formatPhoneNumber(cust.phone)}</Text> : null}
+                                  </View>
+                                </View>
+                                {isSelected && <Check size={16} color={theme.primary} />}
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      );
+                    })()
+                  )}
+                </View>
+
+                <Button
+                  variant="solid"
+                  color="primary"
+                  size="lg"
+                  label="Next: Select Vehicle"
+                  disabled={!selectedCustomerId}
+                  onPress={() => setAddStep(2)}
+                  style={{ borderRadius: Radius.xl, marginTop: Spacing.md }}
+                />
               </View>
             )}
 
-            {/* Choose Customer's Linked Vehicles Quick-Fill Section */}
-            {selectedCustomerId && (
-              (() => {
-                const selectedCustObj = customers?.find((c: any) => c._id === selectedCustomerId);
-                const linkedVehicles = selectedCustObj?.vehicles || [];
-                if (linkedVehicles.length === 0) return null;
-
-                return (
-                  <View gap="xs" style={{ marginTop: Spacing.xs }}>
-                    <Text variant="caption" weight="bold" color="textSecondary">Select Customer's Vehicle:</Text>
-                    <ScrollView 
-                      horizontal 
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={{ gap: Spacing.xs, paddingVertical: Spacing.xs }}
-                    >
-                      {linkedVehicles.map((v: any, index: number) => (
-                        <TouchableOpacity
-                          key={index}
-                          activeOpacity={0.8}
-                          onPress={() => {
-                            setVehiclePlate(v.plate);
-                            setVehicleModel(v.model);
-                            showToast(`Vehicle ${v.plate} auto-selected!`, "info");
-                          }}
-                          style={{
-                            paddingHorizontal: Spacing.md,
-                            paddingVertical: Spacing.sm,
-                            borderRadius: Radius.xl,
-                            borderWidth: 1.5,
-                            borderColor: vehiclePlate.toUpperCase() === v.plate.toUpperCase() ? theme.primary : theme.border,
-                            backgroundColor: vehiclePlate.toUpperCase() === v.plate.toUpperCase() ? theme.primaryLight : theme.panel,
-                          }}
-                        >
-                          <Text variant="caption" weight="bold" color={vehiclePlate.toUpperCase() === v.plate.toUpperCase() ? "primaryText" : "textSecondary"}>
-                            🚗 {v.plate} ({v.model})
-                          </Text>
-                        </TouchableOpacity>
-                      ))}
-                    </ScrollView>
+            {/* STEP 2: VEHICLE SELECTION */}
+            {addStep === 2 && (
+              <View gap="md">
+                {/* Vehicle Search & Create */}
+                <View row align="center" gap="sm">
+                  <View 
+                    row 
+                    align="center" 
+                    bg="panel" 
+                    rounded="2xl" 
+                    paddingX="md" 
+                    style={{ flex: 1, height: 48, borderWidth: 1, borderColor: theme.border }}
+                  >
+                    <Search size={18} color={theme.textMuted} style={{ marginRight: Spacing.sm }} />
+                    <TextInput
+                      placeholder="Search vehicle plate or model..."
+                      placeholderTextColor={theme.textMuted}
+                      value={vehicleSearchQuery}
+                      onChangeText={setVehicleSearchQuery}
+                      style={{ flex: 1, color: theme.text, fontSize: 14 }}
+                    />
+                    {vehicleSearchQuery ? (
+                      <TouchableOpacity onPress={() => setVehicleSearchQuery("")}>
+                        <X size={16} color={theme.textMuted} />
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
-                );
-              })()
-            )}
-          </View>
+                  
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => {
+                      setVehiclePlateInput("");
+                      setVehicleModelInput("");
+                      setIsRegisteringVehicle(true);
+                    }}
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: Radius.xl,
+                      backgroundColor: theme.primary,
+                      alignItems: "center",
+                      justifyContent: "center"
+                    }}
+                  >
+                    <Plus size={20} color="white" />
+                  </TouchableOpacity>
+                </View>
 
-          {/* Service Selector Chips */}
-          <View gap="xs">
-            <Text variant="bodySm" weight="bold">Select Wash Service</Text>
-            {services.length === 0 ? (
-              <View padding="md" bg="panel" rounded="xl" border style={{ borderColor: theme.border }}>
-                <Text variant="caption" color="warningText" weight="medium">
-                  ⚠️ No services are configured inside the catalog. Please seed or add services first!
-                </Text>
+                {/* Display selected vehicle */}
+                {vehiclePlate ? (
+                  <Card border bg="successLight" style={{ padding: Spacing.md, borderColor: theme.success, gap: 2 }}>
+                    <Text variant="caption" weight="bold" color="successText">Selected Vehicle:</Text>
+                    <Text variant="bodySm" weight="bold">{vehiclePlate}</Text>
+                    <Text variant="caption" color="textSecondary">{vehicleModel}</Text>
+                  </Card>
+                ) : null}
+
+                {/* Linked Vehicles Scroll List */}
+                <View gap="xs">
+                  <Text variant="caption" weight="bold" color="textSecondary">Available Vehicles:</Text>
+                  {(() => {
+                    const selectedCustObj = selectedCustomerId && selectedCustomerId !== "anonymous"
+                      ? customers?.find(c => c._id === selectedCustomerId)
+                      : null;
+                    const linkedVehicles = selectedCustObj?.vehicles || [];
+                    const filtered = linkedVehicles.filter((v: any) =>
+                      v.plate.toLowerCase().includes(vehicleSearchQuery.toLowerCase()) ||
+                      v.model.toLowerCase().includes(vehicleSearchQuery.toLowerCase())
+                    );
+
+                    if (filtered.length === 0) {
+                      return (
+                        <View padding="md" bg="panel" rounded="xl" style={{ alignItems: "center", gap: 4 }}>
+                          <Car size={24} color={theme.textMuted} />
+                          <Text variant="caption" color="textMuted">No linked vehicles found</Text>
+                          <Text variant="caption" color="textMuted" style={{ fontSize: 9, textAlign: "center" }}>
+                            Click the &apos;+&apos; button next to search to add a vehicle to this customer profile.
+                          </Text>
+                        </View>
+                      );
+                    }
+
+                    return (
+                      <View gap="xs">
+                        {filtered.map((v: any, index: number) => {
+                          const isSelected = vehiclePlate.toUpperCase() === v.plate.toUpperCase();
+                          return (
+                            <TouchableOpacity
+                              key={index}
+                              activeOpacity={0.8}
+                              onPress={() => {
+                                setVehiclePlate(v.plate);
+                                setVehicleModel(v.model);
+                                showToast(`Vehicle ${v.plate} selected`, "info");
+                              }}
+                              style={{
+                                padding: Spacing.md,
+                                borderRadius: Radius.xl,
+                                borderWidth: 1.5,
+                                borderColor: isSelected ? theme.primary : theme.border,
+                                backgroundColor: isSelected ? theme.primaryLight : theme.surface,
+                                flexDirection: "row",
+                                alignItems: "center",
+                                justifyContent: "space-between"
+                              }}
+                            >
+                              <View>
+                                <Text variant="bodySm" weight="bold">🚗 {v.plate}</Text>
+                                <Text variant="caption" color="textSecondary">{v.model}</Text>
+                              </View>
+                              {isSelected && <Check size={16} color={theme.primary} />}
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    );
+                  })()}
+                </View>
+
+                {/* Back / Next buttons */}
+                <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                  <Button
+                    variant="soft"
+                    color="neutral"
+                    size="lg"
+                    label="Back"
+                    onPress={() => setAddStep(1)}
+                    style={{ flex: 1, borderRadius: Radius.xl }}
+                  />
+                  <Button
+                    variant="solid"
+                    color="primary"
+                    size="lg"
+                    label="Next: Select Service"
+                    disabled={!vehiclePlate || !vehicleModel}
+                    onPress={() => setAddStep(3)}
+                    style={{ flex: 2, borderRadius: Radius.xl }}
+                  />
+                </View>
               </View>
-            ) : (
-              <ScrollView 
-                horizontal 
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: Spacing.xs, paddingVertical: Spacing.xs }}
-              >
-                {services.map((svc: any) => {
-                  const isSelected = selectedProductId === svc._id;
-                  return (
-                    <TouchableOpacity
-                      key={svc._id}
-                      activeOpacity={0.8}
-                      onPress={() => setSelectedProductId(svc._id)}
-                      style={{
-                        paddingHorizontal: Spacing.md,
-                        paddingVertical: Spacing.sm,
-                        borderRadius: Radius.xl,
-                        borderWidth: 1.5,
-                        borderColor: isSelected ? theme.primary : theme.border,
-                        backgroundColor: isSelected ? theme.primaryLight : theme.panel,
-                      }}
-                    >
-                      <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
-                        {svc.name} (R{svc.price})
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
             )}
-          </View>
 
-          <Button 
-            variant="solid"
-            color="primary"
-            size="lg"
-            label="Add Vehicle to Queue"
-            loading={isSubmitting}
-            onPress={handleAddVehicle}
-            style={{ borderRadius: Radius.xl, marginTop: Spacing.md }}
-          />
-        </ScrollView>
+            {/* STEP 3: SERVICE SELECTION */}
+            {addStep === 3 && (
+              <View gap="md">
+                {/* Search Service input */}
+                <View 
+                  row 
+                  align="center" 
+                  bg="panel" 
+                  rounded="2xl" 
+                  paddingX="md" 
+                  style={{ height: 48, borderWidth: 1, borderColor: theme.border }}
+                >
+                  <Search size={18} color={theme.textMuted} style={{ marginRight: Spacing.sm }} />
+                  <TextInput
+                    placeholder="Search wash service..."
+                    placeholderTextColor={theme.textMuted}
+                    value={serviceSearchQuery}
+                    onChangeText={setServiceSearchQuery}
+                    style={{ flex: 1, color: theme.text, fontSize: 14 }}
+                  />
+                  {serviceSearchQuery ? (
+                    <TouchableOpacity onPress={() => setServiceSearchQuery("")}>
+                      <X size={16} color={theme.textMuted} />
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+
+                {/* Selected service summary */}
+                {selectedProductId ? (
+                  (() => {
+                    const svcObj = services.find((s: any) => s._id === selectedProductId);
+                    if (!svcObj) return null;
+                    return (
+                      <Card border bg="successLight" style={{ padding: Spacing.md, borderColor: theme.success }}>
+                        <Text variant="caption" weight="bold" color="successText">Selected Service:</Text>
+                        <Text variant="bodySm" weight="bold" style={{ marginTop: 2 }}>{svcObj.name} ({formatCurrency(svcObj.price)})</Text>
+                      </Card>
+                    );
+                  })()
+                ) : null}
+
+                {/* Services list */}
+                <View gap="xs">
+                  <Text variant="caption" weight="bold" color="textSecondary">Services Catalog:</Text>
+                  {services.length === 0 ? (
+                    <View padding="md" bg="panel" rounded="xl" style={{ alignItems: "center" }}>
+                      <Text variant="caption" color="warningText" weight="medium">
+                        ⚠️ No services configured. Please seed products catalog.
+                      </Text>
+                    </View>
+                  ) : (
+                    (() => {
+                      const filtered = services.filter(s =>
+                        s.name.toLowerCase().includes(serviceSearchQuery.toLowerCase())
+                      );
+
+                      if (filtered.length === 0) {
+                        return (
+                          <View padding="md" bg="panel" rounded="xl" style={{ alignItems: "center" }}>
+                            <Text variant="caption" color="textMuted">No matching services found</Text>
+                          </View>
+                        );
+                      }
+
+                      return (
+                        <View gap="xs">
+                          {filtered.map((svc: any) => {
+                            const isSelected = selectedProductId === svc._id;
+                            return (
+                              <TouchableOpacity
+                                key={svc._id}
+                                activeOpacity={0.8}
+                                onPress={() => setSelectedProductId(svc._id)}
+                                style={{
+                                  padding: Spacing.md,
+                                  borderRadius: Radius.xl,
+                                  borderWidth: 1.5,
+                                  borderColor: isSelected ? theme.primary : theme.border,
+                                  backgroundColor: isSelected ? theme.primaryLight : theme.surface,
+                                  flexDirection: "row",
+                                  alignItems: "center",
+                                  justifyContent: "space-between"
+                                }}
+                              >
+                                <View>
+                                  <Text variant="bodySm" weight="bold">{svc.name}</Text>
+                                  <Text variant="caption" color="textSecondary">{formatCurrency(svc.price)}</Text>
+                                </View>
+                                {isSelected && <Check size={16} color={theme.primary} />}
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
+                      );
+                    })()
+                  )}
+                </View>
+
+                {/* Back / Submit buttons */}
+                <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                  <Button
+                    variant="soft"
+                    color="neutral"
+                    size="lg"
+                    label="Back"
+                    onPress={() => setAddStep(2)}
+                    style={{ flex: 1, borderRadius: Radius.xl }}
+                  />
+                  <Button
+                    variant="solid"
+                    color="success"
+                    size="lg"
+                    label="Add Vehicle to Queue"
+                    loading={isSubmitting}
+                    disabled={!selectedProductId}
+                    onPress={handleAddVehicle}
+                    style={{ flex: 2, borderRadius: Radius.xl }}
+                  />
+                </View>
+              </View>
+            )}
+          </ScrollView>
+        </View>
       </BottomSheet>
+
+      {/* Reusable Customer Registration Popup Modal */}
+      <RegisterCustomerModal
+        isOpen={isRegisteringCustomer}
+        onClose={() => setIsRegisteringCustomer(false)}
+        onSubmit={async (name, phone) => {
+          setIsSavingCustomer(true);
+          try {
+            const tempCustomerId = `offline_cust_${Date.now()}`;
+            const payload = {
+              organisationId: activeOrgId as any,
+              name,
+              phone,
+              tempCustomerId,
+            };
+            if (!isOnline) {
+              await addOfflineOpToQueue("customer_create", "api.customers.create", payload);
+              const localCustomer = {
+                _id: tempCustomerId,
+                name,
+                phone,
+                loyaltyPoints: 0,
+                loyaltyStamps: 0,
+              };
+              const currentCustomers = customers || [];
+              await setCachedData(`cache:customers:${activeOrgId}`, [...currentCustomers, localCustomer]);
+              setSelectedCustomerId(tempCustomerId);
+              setIsRegisteringCustomer(false);
+              showToast(`Customer ${name} registered locally 👥`, "success");
+            } else {
+              const res = await createCustomer(payload);
+              if (res) {
+                setSelectedCustomerId(res);
+                setIsRegisteringCustomer(false);
+                showToast(`Customer ${name} registered successfully`, "success");
+              }
+            }
+          } catch (err: any) {
+            showToast(err.message || "Failed to register customer", "error");
+          } finally {
+            setIsSavingCustomer(false);
+          }
+        }}
+        isSubmitting={isSavingCustomer}
+      />
+
+      {/* Nested Register Vehicle Popup Modal */}
+      <Modal
+        visible={isRegisteringVehicle}
+        animationType="fade"
+        transparent={true}
+        onRequestClose={() => setIsRegisteringVehicle(false)}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={{ flex: 1 }}
+        >
+          <View 
+            flex 
+            centered 
+            style={{ 
+              backgroundColor: "rgba(0,0,0,0.5)", 
+              padding: Spacing.lg,
+              paddingBottom: 120
+            }}
+          >
+            <Card 
+              border 
+              style={{ 
+                width: "100%", 
+                maxWidth: 380, 
+                padding: Spacing.lg, 
+                borderColor: theme.border,
+                backgroundColor: theme.background,
+                gap: Spacing.md
+              }}
+            >
+              {/* PopUp Header */}
+              <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
+                <Text variant="body" weight="bold">Register Vehicle</Text>
+                <TouchableOpacity 
+                  activeOpacity={0.7}
+                  onPress={() => setIsRegisteringVehicle(false)}
+                  style={{ 
+                    backgroundColor: theme.panel, 
+                    width: 28, 
+                    height: 28, 
+                    borderRadius: Radius.full, 
+                    alignItems: "center", 
+                    justifyContent: "center",
+                    borderWidth: 1,
+                    borderColor: theme.border
+                  }}
+                >
+                  <X size={14} color={theme.text} />
+                </TouchableOpacity>
+              </View>
+
+              {/* Input Fields */}
+              <View gap="md">
+                <Input
+                  label="License Plate"
+                  placeholder="e.g. GP 452 GP"
+                  value={vehiclePlateInput}
+                  onChangeText={(val) => setVehiclePlateInput(formatLicensePlate(val))}
+                  autoCapitalize="characters"
+                  autoFocus={true}
+                />
+                <Input
+                  label="Vehicle Model"
+                  placeholder="e.g. Toyota Hilux"
+                  value={vehicleModelInput}
+                  onChangeText={(val) => setVehicleModelInput(capitalizeWords(val))}
+                />
+              </View>
+
+              {/* Submit / Cancel Buttons */}
+              <View row gap="sm" style={{ width: "100%", marginTop: Spacing.sm }}>
+                <Button
+                  variant="soft"
+                  color="neutral"
+                  label="Cancel"
+                  style={{ flex: 1, borderRadius: Radius.xl }}
+                  onPress={() => setIsRegisteringVehicle(false)}
+                />
+                <Button
+                  variant="solid"
+                  color="primary"
+                  loading={isSubmitting}
+                  label="Confirm"
+                  style={{ flex: 2, borderRadius: Radius.xl }}
+                  onPress={async () => {
+                    const plate = formatLicensePlate(vehiclePlateInput);
+                    if (!plate) {
+                      showToast("Please enter a valid license plate", "error");
+                      return;
+                    }
+                    const model = capitalizeWords(vehicleModelInput.trim());
+                    if (!model) {
+                      showToast("Please enter a vehicle model", "error");
+                      return;
+                    }
+
+                    // Save vehicle plate and model to state
+                    setVehiclePlate(plate);
+                    setVehicleModel(model);
+                    setVehiclePlateInput("");
+                    setVehicleModelInput("");
+                    setIsRegisteringVehicle(false);
+
+                    // If a registered customer is selected, automatically add the vehicle to their profile in the database!
+                    if (selectedCustomerId && selectedCustomerId !== "anonymous") {
+                      try {
+                        const customerObj = customers?.find(c => c._id === selectedCustomerId);
+                        const currentVehicles = customerObj?.vehicles || [];
+                        const exists = currentVehicles.some((v: any) => formatLicensePlate(v.plate) === plate);
+                        if (!exists) {
+                          const updatedVehicles = [...currentVehicles, { plate, model }];
+                          
+                          const payload = {
+                            organisationId: activeOrgId as any,
+                            customerId: selectedCustomerId as any,
+                            name: customerObj.name,
+                            phone: customerObj.phone,
+                            email: customerObj.email,
+                            vehicles: updatedVehicles
+                          };
+
+                          await updateCustomer(payload);
+                          showToast(`Vehicle ${plate} registered & linked to ${customerObj.name}!`, "success");
+                        }
+                      } catch (err: any) {
+                        console.warn("Failed to automatically link vehicle:", err);
+                      }
+                    } else {
+                      showToast(`Vehicle ${plate} set for anonymous checkout!`, "success");
+                    }
+                  }}
+                />
+              </View>
+            </Card>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
 
       {/* =======================================================
           B. BottomSheet Overlay: Assign Washer & Bay (From Queue -> In Progress)
@@ -2308,7 +3238,6 @@ export default function OperationsScreen() {
           <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
             <View>
               <Text variant="body" weight="bold">Assign & Start Wash</Text>
-              <Text variant="caption" color="textSecondary">Assign staff & wash bay</Text>
             </View>
             <TouchableOpacity 
               activeOpacity={0.7}
@@ -2339,7 +3268,7 @@ export default function OperationsScreen() {
                 </Text>
               ) : null}
               <Text variant="caption" weight="bold" color="primaryText" style={{ marginTop: Spacing.xs }}>
-                {selectedQueueItem.productName} • R {selectedQueueItem.productPrice.toFixed(2)}
+                {selectedQueueItem.productName} • {formatCurrency(selectedQueueItem.productPrice)}
               </Text>
             </Card>
           )}
@@ -2445,14 +3374,13 @@ export default function OperationsScreen() {
       <BottomSheet
         isOpen={isActionModalOpen}
         onClose={() => setIsActionModalOpen(false)}
-        snapPoints={["50%", "75%"]}
+        snapPoints={["55%", "80%"]}
       >
         <View gap="md">
           {/* Header */}
           <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
             <View>
               <Text variant="body" weight="bold">Wash Actions</Text>
-              <Text variant="caption" color="textSecondary">Manage wash progress</Text>
             </View>
             <TouchableOpacity 
               activeOpacity={0.7}
@@ -2508,7 +3436,7 @@ export default function OperationsScreen() {
                 onPress={() => handleUpdateStatus("completed")}
                 style={{ borderRadius: Radius.xl }}
               />
-              
+
               <Button 
                 variant="soft"
                 color="primary"
@@ -2527,13 +3455,24 @@ export default function OperationsScreen() {
                 variant="solid"
                 color="success"
                 size="lg"
-                iconLeft={<PackageCheck size={18} color="white" />}
-                label="Vehicle Collected by Customer"
+                iconLeft={<ShoppingCart size={18} color="white" />}
+                label="Complete Payment"
                 loading={isSubmitting}
-                onPress={() => handleUpdateStatus("collected")}
+                onPress={() => handleStartPaymentForCarWash(selectedQueueItem)}
                 style={{ borderRadius: Radius.xl }}
               />
-              
+
+              <Button 
+                variant="soft"
+                color="success"
+                size="lg"
+                iconLeft={<PackageCheck size={18} color={theme.successText} />}
+                label="Collect without Payment"
+                loading={isSubmitting}
+                onPress={() => handleCollectWithoutPaymentForCarWash(selectedQueueItem)}
+                style={{ borderRadius: Radius.xl }}
+              />
+
               <Button 
                 variant="soft"
                 color="primary"
@@ -2547,14 +3486,37 @@ export default function OperationsScreen() {
           )}
 
           {selectedQueueItem && selectedQueueItem.status === "collected" && (
-            <View centered padding="lg">
+            <View centered padding="lg" gap="sm">
               <Sparkles size={32} color={theme.textMuted} />
-              <Text variant="body" weight="bold" color="textSecondary" style={{ marginTop: Spacing.sm }}>
+              <Text variant="body" weight="bold" color="textSecondary">
                 Wash Handover Archive
               </Text>
-              <Text variant="caption" color="textMuted" style={{ textAlign: "center", marginTop: 2 }}>
-                This vehicle has been fully washed, paid for, and collected by the customer.
+              <Text variant="caption" color="textMuted" style={{ textAlign: "center" }}>
+                This vehicle has been fully washed and collected.
               </Text>
+              {(() => {
+                const order = ordersList?.find(o => o._id === selectedQueueItem.orderId);
+                const isUnpaid = order ? order.status === "open" : true;
+                if (isUnpaid) {
+                  return (
+                    <Button 
+                      variant="solid"
+                      color="primary"
+                      size="md"
+                      iconLeft={<ShoppingCart size={16} color="white" />}
+                      label="Make Payment"
+                      loading={isSubmitting}
+                      onPress={() => handleStartPaymentForCarWash(selectedQueueItem)}
+                      style={{ borderRadius: Radius.xl, marginTop: Spacing.xs, width: "100%" }}
+                    />
+                  );
+                }
+                return (
+                  <Text variant="caption" color="successText" weight="bold">
+                    ✅ Paid successfully
+                  </Text>
+                );
+              })()}
             </View>
           )}
         </View>
@@ -2568,14 +3530,11 @@ export default function OperationsScreen() {
         onClose={() => setIsBookModalOpen(false)}
         snapPoints={["65%", "90%"]}
       >
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl }}>
+        <View flex style={{ height: "100%", gap: Spacing.sm }}>
           {/* Header */}
-          <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
+          <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
             <View>
               <Text variant="body" weight="bold">Book Appointment</Text>
-              <Text variant="caption" color="textSecondary">
-                Schedule slot for {selectedDate.toDateString()} at {selectedHour < 10 ? `0${selectedHour}:00` : `${selectedHour}:00`}
-              </Text>
             </View>
             <TouchableOpacity 
               activeOpacity={0.7}
@@ -2595,194 +3554,286 @@ export default function OperationsScreen() {
             </TouchableOpacity>
           </View>
 
-          {/* Select Customer Chips */}
-          <View gap="xs">
-            <Text variant="bodySm" weight="bold">Attach Customer Profile</Text>
-            {customers && customers.length > 0 ? (
-              <ScrollView 
-                horizontal 
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: Spacing.xs, paddingVertical: Spacing.xs }}
-              >
-                {customers.map((cust: any) => {
-                  const isSelected = bookingCustomerId === cust._id;
-                  return (
-                    <TouchableOpacity
-                      key={cust._id}
-                      activeOpacity={0.8}
-                      onPress={() => setBookingCustomerId(cust._id)}
-                      style={{
-                        paddingHorizontal: Spacing.md,
-                        paddingVertical: Spacing.sm,
-                        borderRadius: Radius.xl,
-                        borderWidth: 1.5,
-                        borderColor: isSelected ? theme.primary : theme.border,
-                        backgroundColor: isSelected ? theme.primaryLight : theme.panel,
-                      }}
-                    >
-                      <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
-                        👤 {cust.name} ({cust.phone || "No Phone"})
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            ) : (
-              <View padding="md" bg="panel" rounded="xl" border style={{ borderColor: theme.border }}>
-                <Text variant="caption" color="textMuted">
-                  No customers registered in CRM yet. Please add a customer first!
-                </Text>
-              </View>
-            )}
-          </View>
+          {/* Wizard Steps indicator */}
+          <View row align="center" gap="sm" style={{ marginVertical: Spacing.xs, paddingHorizontal: Spacing.xs }}>
+            {([0, 1, 2, 3] as const).map((s) => {
+              const isActive = bookingStep >= s;
+              let label = "";
+              if (s === 0) label = "Customer";
+              else if (s === 1) label = "Service";
+              else if (s === 2) label = "Details";
+              else if (s === 3) label = "Summary";
 
-          {/* Select Salon Service Chips */}
-          <View gap="xs">
-            <Text variant="bodySm" weight="bold">Select Styling Service</Text>
-            {services.length === 0 ? (
-              <View padding="md" bg="panel" rounded="xl" border style={{ borderColor: theme.border }}>
-                <Text variant="caption" color="warningText" weight="medium">
-                  ⚠️ No styling services configured inside the catalog. Please add some first!
-                </Text>
-              </View>
-            ) : (
-              <ScrollView 
-                horizontal 
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: Spacing.xs, paddingVertical: Spacing.xs }}
-              >
-                {services.map((svc: any) => {
-                  const isSelected = bookingProductId === svc._id;
-                  return (
-                    <TouchableOpacity
-                      key={svc._id}
-                      activeOpacity={0.8}
-                      onPress={() => setBookingProductId(svc._id)}
-                      style={{
-                        paddingHorizontal: Spacing.md,
-                        paddingVertical: Spacing.sm,
-                        borderRadius: Radius.xl,
-                        borderWidth: 1.5,
-                        borderColor: isSelected ? theme.primary : theme.border,
-                        backgroundColor: isSelected ? theme.primaryLight : theme.panel,
-                      }}
-                    >
-                      <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
-                        {svc.name} (R{svc.price})
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            )}
-          </View>
-
-          {/* Assign Stylist (Team member list) */}
-          <View gap="xs">
-            <Text variant="bodySm" weight="bold">Assign Stylist (Optional)</Text>
-            {members && members.length > 0 ? (
-              <ScrollView 
-                horizontal 
-                showsHorizontalScrollIndicator={false} 
-                contentContainerStyle={{ gap: Spacing.sm, paddingVertical: Spacing.xs }}
-              >
-                <TouchableOpacity
-                  onPress={() => setBookingStylistId(null)}
-                  style={{
-                    padding: Spacing.sm,
-                    borderRadius: Radius.xl,
-                    borderWidth: 1.5,
-                    borderColor: bookingStylistId === null ? theme.primary : theme.border,
-                    backgroundColor: bookingStylistId === null ? theme.primaryLight : theme.panel,
-                    alignItems: "center",
-                    justifyContent: "center",
-                    minWidth: 80,
-                  }}
-                >
-                  <Users size={18} color={bookingStylistId === null ? theme.primary : theme.textSecondary} />
-                  <Text variant="caption" weight="bold" color={bookingStylistId === null ? "primaryText" : "textSecondary"} style={{ marginTop: Spacing.xs }}>
-                    Unassigned
+              return (
+                <View key={s} flex style={{ gap: 4 }}>
+                  <View 
+                    style={{ 
+                      height: 3, 
+                      borderRadius: Radius.full, 
+                      backgroundColor: isActive ? theme.primary : theme.border 
+                    }} 
+                  />
+                  <Text 
+                    variant="caption" 
+                    weight="bold" 
+                    color={isActive ? "primaryText" : "textMuted"} 
+                    style={{ fontSize: 9, textAlign: "center" }}
+                  >
+                    {label}
                   </Text>
-                </TouchableOpacity>
+                </View>
+              );
+            })}
+          </View>
 
-                {members.map((member: any) => {
-                  const isSelected = bookingStylistId === member.userId;
-                  return (
+          <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl }}>
+            {bookingStep === 0 && (
+              <View gap="md">
+                {/* Select Customer Chips */}
+                <Text variant="bodySm" weight="bold">Attach Customer Profile</Text>
+                {customers && customers.length > 0 ? (
+                  <View style={{ flexWrap: "wrap", flexDirection: "row", gap: Spacing.xs }}>
+                    {customers.map((cust: any) => {
+                      const isSelected = bookingCustomerId === cust._id;
+                      return (
+                        <TouchableOpacity
+                          key={cust._id}
+                          activeOpacity={0.8}
+                          onPress={() => setBookingCustomerId(cust._id)}
+                          style={{
+                            paddingHorizontal: Spacing.md,
+                            paddingVertical: Spacing.sm,
+                            borderRadius: Radius.xl,
+                            borderWidth: 1.5,
+                            borderColor: isSelected ? theme.primary : theme.border,
+                            backgroundColor: isSelected ? theme.primaryLight : theme.panel,
+                          }}
+                        >
+                          <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
+                            👤 {cust.name} ({formatPhoneNumber(cust.phone)})
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                ) : (
+                  <View padding="md" bg="panel" rounded="xl" border style={{ borderColor: theme.border }}>
+                    <Text variant="caption" color="textMuted">
+                      No customers registered in CRM yet. Please add a customer first!
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {bookingStep === 1 && (
+              <View gap="md">
+                {/* Select Salon Service Chips */}
+                <Text variant="bodySm" weight="bold">Select Styling Service</Text>
+                {services.length === 0 ? (
+                  <View padding="md" bg="panel" rounded="xl" border style={{ borderColor: theme.border }}>
+                    <Text variant="caption" color="warningText" weight="medium">
+                      ⚠️ No styling services configured inside the catalog. Please add some first!
+                    </Text>
+                  </View>
+                ) : (
+                  <View style={{ flexWrap: "wrap", flexDirection: "row", gap: Spacing.xs }}>
+                    {services.map((svc: any) => {
+                      const isSelected = bookingProductId === svc._id;
+                      return (
+                        <TouchableOpacity
+                          key={svc._id}
+                          activeOpacity={0.8}
+                          onPress={() => setBookingProductId(svc._id)}
+                          style={{
+                            paddingHorizontal: Spacing.md,
+                            paddingVertical: Spacing.sm,
+                            borderRadius: Radius.xl,
+                            borderWidth: 1.5,
+                            borderColor: isSelected ? theme.primary : theme.border,
+                            backgroundColor: isSelected ? theme.primaryLight : theme.panel,
+                          }}
+                        >
+                          <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
+                            {svc.name} ({formatCurrency(svc.price)})
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                )}
+              </View>
+            )}
+
+            {bookingStep === 2 && (
+              <View gap="md">
+                {/* Assign Stylist (Team member list) */}
+                <Text variant="bodySm" weight="bold">Assign Stylist (Optional)</Text>
+                {members && members.length > 0 ? (
+                  <ScrollView 
+                    horizontal 
+                    showsHorizontalScrollIndicator={false} 
+                    contentContainerStyle={{ gap: Spacing.sm, paddingVertical: Spacing.xs }}
+                  >
                     <TouchableOpacity
-                      key={member.memberId}
-                      onPress={() => setBookingStylistId(member.userId)}
+                      onPress={() => setBookingStylistId(null)}
                       style={{
                         padding: Spacing.sm,
                         borderRadius: Radius.xl,
                         borderWidth: 1.5,
-                        borderColor: isSelected ? theme.primary : theme.border,
-                        backgroundColor: isSelected ? theme.primaryLight : theme.panel,
+                        borderColor: bookingStylistId === null ? theme.primary : theme.border,
+                        backgroundColor: bookingStylistId === null ? theme.primaryLight : theme.panel,
                         alignItems: "center",
-                        gap: Spacing.xs,
+                        justifyContent: "center",
                         minWidth: 80,
                       }}
                     >
-                      <Avatar name={member.name} size="sm" />
-                      <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
-                        {member.firstName}
+                      <Users size={18} color={bookingStylistId === null ? theme.primary : theme.textSecondary} />
+                      <Text variant="caption" weight="bold" color={bookingStylistId === null ? "primaryText" : "textSecondary"} style={{ marginTop: Spacing.xs }}>
+                        Unassigned
                       </Text>
                     </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
+
+                    {members.map((member: any) => {
+                      const isSelected = bookingStylistId === member.userId;
+                      return (
+                        <TouchableOpacity
+                          key={member.memberId}
+                          onPress={() => setBookingStylistId(member.userId)}
+                          style={{
+                            padding: Spacing.sm,
+                            borderRadius: Radius.xl,
+                            borderWidth: 1.5,
+                            borderColor: isSelected ? theme.primary : theme.border,
+                            backgroundColor: isSelected ? theme.primaryLight : theme.panel,
+                            alignItems: "center",
+                            gap: Spacing.xs,
+                            minWidth: 80,
+                          }}
+                        >
+                          <Avatar name={member.name} size="sm" />
+                          <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
+                            {member.firstName}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </ScrollView>
+                ) : (
+                  <Text variant="caption" color="textMuted">No team members available.</Text>
+                )}
+
+                {/* Booking Duration picker row */}
+                <Text variant="bodySm" weight="bold" style={{ marginTop: Spacing.xs }}>Styling Duration</Text>
+                <View row gap="xs">
+                  {[30, 45, 60, 90].map((dur) => {
+                    const isSelected = bookingDuration === dur;
+                    return (
+                      <TouchableOpacity
+                        key={dur}
+                        activeOpacity={0.8}
+                        onPress={() => setBookingDuration(dur)}
+                        style={{
+                          flex: 1,
+                          paddingVertical: Spacing.sm,
+                          borderRadius: Radius.lg,
+                          borderWidth: 1.5,
+                          borderColor: isSelected ? theme.primary : theme.border,
+                          backgroundColor: isSelected ? theme.primaryLight : theme.panel,
+                          alignItems: "center",
+                        }}
+                      >
+                        <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
+                          {dur} mins
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+
+                <Input 
+                  label="Appointment Notes"
+                  placeholder="e.g. Needs extra conditioner or requested senior stylist"
+                  value={bookingNotes}
+                  onChangeText={setBookingNotes}
+                  iconLeft={<FileText size={14} color={theme.textMuted} />}
+                  style={{ marginTop: Spacing.xs }}
+                />
+              </View>
+            )}
+
+            {bookingStep === 3 && (
+              <View gap="md">
+                <Text variant="bodySm" weight="bold">Confirm Booking Summary</Text>
+                <Card border bg="panel" style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.xs }}>
+                  <Text variant="caption" color="textMuted" weight="bold">CUSTOMER:</Text>
+                  <Text variant="bodySm" weight="bold">
+                    👤 {customers?.find(c => c._id === bookingCustomerId)?.name || "Guest Customer"}
+                  </Text>
+                  <Text variant="caption" color="textMuted" weight="bold" style={{ marginTop: Spacing.xs }}>SERVICE & PRICE:</Text>
+                  <Text variant="bodySm" weight="bold">
+                    ✂️ {services?.find(s => s._id === bookingProductId)?.name || "Styling Service"} • {formatCurrency(services?.find(s => s._id === bookingProductId)?.price || 0)}
+                  </Text>
+                  <Text variant="caption" color="textMuted" weight="bold" style={{ marginTop: Spacing.xs }}>STYLIST & DURATION:</Text>
+                  <Text variant="bodySm" weight="bold">
+                    💆 {members?.find(m => m.userId === bookingStylistId)?.name || "Unassigned"} ({bookingDuration} Mins)
+                  </Text>
+                  {bookingNotes ? (
+                    <>
+                      <Text variant="caption" color="textMuted" weight="bold" style={{ marginTop: Spacing.xs }}>NOTES:</Text>
+                      <Text variant="bodySm" style={{ fontStyle: "italic" }}>"{bookingNotes}"</Text>
+                    </>
+                  ) : null}
+                </Card>
+
+                <Button 
+                  variant="solid"
+                  color="primary"
+                  size="lg"
+                  label="Create Booking"
+                  loading={isSubmitting}
+                  onPress={handleCreateBooking}
+                  style={{ borderRadius: Radius.xl, marginTop: Spacing.sm }}
+                />
+              </View>
+            )}
+          </ScrollView>
+
+          {/* Footer Controls */}
+          <View row gap="sm" style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingTop: Spacing.md }}>
+            {bookingStep > 0 ? (
+              <Button
+                variant="soft"
+                color="neutral"
+                size="md"
+                label="Back"
+                onPress={() => setBookingStep(prev => (prev - 1) as any)}
+                style={{ flex: 1, borderRadius: Radius.xl }}
+              />
             ) : (
-              <Text variant="caption" color="textMuted">No team members available.</Text>
+              <Button
+                variant="soft"
+                color="neutral"
+                size="md"
+                label="Close"
+                onPress={() => setIsBookModalOpen(false)}
+                style={{ flex: 1, borderRadius: Radius.xl }}
+              />
+            )}
+
+            {bookingStep < 3 && (
+              <Button
+                variant="solid"
+                color="primary"
+                size="md"
+                label="Next"
+                disabled={(bookingStep === 0 && !bookingCustomerId) || (bookingStep === 1 && !bookingProductId)}
+                onPress={() => setBookingStep(prev => (prev + 1) as any)}
+                style={{ flex: 2, borderRadius: Radius.xl }}
+              />
             )}
           </View>
-
-          {/* Booking Duration picker row */}
-          <View gap="xs">
-            <Text variant="bodySm" weight="bold">Styling Duration</Text>
-            <View row gap="xs">
-              {[30, 45, 60, 90].map((dur) => {
-                const isSelected = bookingDuration === dur;
-                return (
-                  <TouchableOpacity
-                    key={dur}
-                    activeOpacity={0.8}
-                    onPress={() => setBookingDuration(dur)}
-                    style={{
-                      flex: 1,
-                      paddingVertical: Spacing.sm,
-                      borderRadius: Radius.lg,
-                      borderWidth: 1.5,
-                      borderColor: isSelected ? theme.primary : theme.border,
-                      backgroundColor: isSelected ? theme.primaryLight : theme.panel,
-                      alignItems: "center",
-                    }}
-                  >
-                    <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
-                      {dur} mins
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
-          <Input 
-            label="Appointment Notes"
-            placeholder="e.g. Needs extra conditioner or requested senior stylist"
-            value={bookingNotes}
-            onChangeText={setBookingNotes}
-            iconLeft={<FileText size={14} color={theme.textMuted} />}
-          />
-
-          <Button 
-            variant="solid"
-            color="primary"
-            size="lg"
-            label="Create Booking"
-            loading={isSubmitting}
-            onPress={handleCreateBooking}
-            style={{ borderRadius: Radius.xl, marginTop: Spacing.md }}
-          />
-        </ScrollView>
+        </View>
       </BottomSheet>
 
       {/* =======================================================
@@ -2798,7 +3849,6 @@ export default function OperationsScreen() {
           <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
             <View>
               <Text variant="body" weight="bold">Appointment Actions</Text>
-              <Text variant="caption" color="textSecondary">Manage stylist booking</Text>
             </View>
             <TouchableOpacity 
               activeOpacity={0.7}
@@ -2892,13 +3942,24 @@ export default function OperationsScreen() {
                 variant="solid"
                 color="success"
                 size="lg"
-                iconLeft={<CheckCircle2 size={18} color="white" />}
-                label="Mark Appointment as Completed"
+                iconLeft={<ShoppingCart size={18} color="white" />}
+                label="Complete & Pay"
                 loading={isSubmitting}
-                onPress={() => handleUpdateBookingStatus("completed")}
+                onPress={() => handleStartPaymentForSalon(selectedBooking)}
                 style={{ borderRadius: Radius.xl }}
               />
-              
+
+              <Button 
+                variant="soft"
+                color="success"
+                size="lg"
+                iconLeft={<PackageCheck size={18} color={theme.successText} />}
+                label="Complete without Payment"
+                loading={isSubmitting}
+                onPress={() => handleCollectWithoutPaymentForSalon(selectedBooking)}
+                style={{ borderRadius: Radius.xl }}
+              />
+
               <Button 
                 variant="soft"
                 color="error"
@@ -2912,14 +3973,49 @@ export default function OperationsScreen() {
             </View>
           )}
 
-          {selectedBooking && selectedBooking.status !== "pending" && (
+          {selectedBooking && selectedBooking.status === "completed" && (
+            <View centered padding="lg" gap="sm">
+              <Sparkles size={32} color={theme.textMuted} />
+              <Text variant="body" weight="bold" color="textSecondary">
+                Appointment Handover Archive
+              </Text>
+              <Text variant="caption" color="textMuted" style={{ textAlign: "center" }}>
+                This styling service has been completed.
+              </Text>
+              {(() => {
+                const order = ordersList?.find(o => o._id === selectedBooking.orderId);
+                const isUnpaid = order ? order.status === "open" : true;
+                if (isUnpaid) {
+                  return (
+                    <Button 
+                      variant="solid"
+                      color="primary"
+                      size="md"
+                      iconLeft={<ShoppingCart size={16} color="white" />}
+                      label="Make Payment"
+                      loading={isSubmitting}
+                      onPress={() => handleStartPaymentForSalon(selectedBooking)}
+                      style={{ borderRadius: Radius.xl, marginTop: Spacing.xs, width: "100%" }}
+                    />
+                  );
+                }
+                return (
+                  <Text variant="caption" color="successText" weight="bold">
+                    ✅ Paid successfully
+                  </Text>
+                );
+              })()}
+            </View>
+          )}
+
+          {selectedBooking && selectedBooking.status === "cancelled" && (
             <View centered padding="lg">
               <Sparkles size={32} color={theme.textMuted} />
               <Text variant="body" weight="bold" color="textSecondary" style={{ marginTop: Spacing.sm }}>
                 Historical Appointment Details
               </Text>
               <Text variant="caption" color="textMuted" style={{ textAlign: "center", marginTop: 2 }}>
-                This appointment is currently archived with status: {selectedBooking.status}.
+                This appointment is currently cancelled.
               </Text>
             </View>
           )}
@@ -2943,13 +4039,6 @@ export default function OperationsScreen() {
             <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
               <View>
                 <Text variant="body" weight="bold">{selectedTable.name} Tab Details</Text>
-                <Text variant="caption" color="textSecondary">
-                  Status: <Text variant="caption" weight="bold" style={{
-                    color: selectedTable.status === "free" ? theme.successText :
-                           selectedTable.status === "occupied" ? theme.primary :
-                           selectedTable.status === "billing" ? theme.warningText : theme.textMuted
-                  }}>{selectedTable.status.toUpperCase()}</Text>
-                </Text>
               </View>
               <TouchableOpacity 
                 activeOpacity={0.7}
@@ -3049,7 +4138,7 @@ export default function OperationsScreen() {
                             ) : null}
                           </View>
                           <Text variant="bodySm" weight="bold">
-                            {item.qty} x R {item.price.toFixed(2)}
+                            {item.qty} x {formatCurrency(item.price)}
                           </Text>
                         </View>
                       ))}
@@ -3062,17 +4151,17 @@ export default function OperationsScreen() {
                   <Card bg="panel" style={{ padding: Spacing.md, gap: 4 }}>
                     <View row justify="space-between">
                       <Text variant="caption" color="textSecondary">SUBTOTAL</Text>
-                      <Text variant="bodySm" weight="bold">R {selectedTable.activeOrder.subtotal.toFixed(2)}</Text>
+                      <Text variant="bodySm" weight="bold">{formatCurrency(selectedTable.activeOrder.subtotal)}</Text>
                     </View>
                     <View row justify="space-between">
                       <Text variant="caption" color="textSecondary">DISCOUNT</Text>
-                      <Text variant="bodySm" weight="bold">R {selectedTable.activeOrder.discount.toFixed(2)}</Text>
+                      <Text variant="bodySm" weight="bold">{formatCurrency(selectedTable.activeOrder.discount)}</Text>
                     </View>
                     <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 2 }} />
                     <View row justify="space-between">
                       <Text variant="bodySm" weight="bold" color="primaryText">TOTAL DUE</Text>
                       <Text variant="body" weight="bold" color="primaryText">
-                        R {selectedTable.activeOrder.total.toFixed(2)}
+                        {formatCurrency(selectedTable.activeOrder.total)}
                       </Text>
                     </View>
                     {selectedTable.activeOrder.customerName && (
@@ -3155,15 +4244,59 @@ export default function OperationsScreen() {
                     />
                   </View>
                   
-                  <Button
-                    variant="ghost"
-                    color="error"
-                    size="md"
-                    label="Clear / Release Table"
-                    onPress={() => {
-                      setIsStatusSheetOpen(true);
-                    }}
-                  />
+                  <View row gap="sm">
+                    <Button
+                      variant="soft"
+                      color="warning"
+                      size="lg"
+                      label="Release Unpaid"
+                      onPress={async () => {
+                        setIsSubmitting(true);
+                        const payload = {
+                          organisationId: activeOrgId as any,
+                          tableId: selectedTable._id as any,
+                          status: "dirty" as const,
+                        };
+                        try {
+                          if (!isOnline) {
+                            await addOfflineOpToQueue("restaurant_table_status", "api.restaurant.updateTableStatus", payload);
+                            const currentTables = restaurantTables || [];
+                            const updatedTables = currentTables.map(t => {
+                              if (t._id === selectedTable._id) {
+                                return { ...t, status: "dirty", activeOrder: null };
+                              }
+                              return t;
+                            });
+                            await setCachedData(`cache:restaurant_tables:${activeOrgId}`, updatedTables);
+                            showToast("Table released without payment locally 🍽️", "success");
+                            setIsTableDrawerOpen(false);
+                            setSelectedTable(null);
+                            return;
+                          }
+                          await updateTableStatus(payload);
+                          showToast("Table released! Unpaid order preserved in history log.", "success");
+                          setIsTableDrawerOpen(false);
+                          setSelectedTable(null);
+                        } catch (e: any) {
+                          showToast(e.message || "Failed to release table", "error");
+                        } finally {
+                          setIsSubmitting(false);
+                        }
+                      }}
+                      style={{ flex: 1, borderRadius: Radius.xl }}
+                    />
+
+                    <Button
+                      variant="soft"
+                      color="neutral"
+                      size="lg"
+                      label="Clear / Overrides"
+                      onPress={() => {
+                        setIsStatusSheetOpen(true);
+                      }}
+                      style={{ flex: 1, borderRadius: Radius.xl }}
+                    />
+                  </View>
                 </View>
               </View>
             )}
@@ -3189,7 +4322,6 @@ export default function OperationsScreen() {
             <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
               <View>
                 <Text variant="body" weight="bold">Add Items to {selectedTable.name}</Text>
-                <Text variant="caption" color="textSecondary">Select food or drink items</Text>
               </View>
               <TouchableOpacity 
                 activeOpacity={0.7}
@@ -3251,7 +4383,7 @@ export default function OperationsScreen() {
                         }}
                       >
                         <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
-                          👤 {cust.name} ({cust.phone || "No Phone"})
+                          👤 {cust.name} ({formatPhoneNumber(cust.phone)})
                         </Text>
                       </TouchableOpacity>
                     );
@@ -3279,7 +4411,7 @@ export default function OperationsScreen() {
                           <View flex style={{ marginRight: Spacing.md }}>
                             <Text variant="bodySm" weight="bold">{prod.name}</Text>
                             <Text variant="caption" color="textSecondary">
-                              R {prod.price.toFixed(2)} • {prod.type === "service" ? "Kitchen Item" : "Inventory"}
+                              {formatCurrency(prod.price)} • {prod.type === "service" ? "Kitchen Item" : "Inventory"}
                             </Text>
                           </View>
                           
@@ -3452,7 +4584,6 @@ export default function OperationsScreen() {
             <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
               <View>
                 <Text variant="body" weight="bold">Clear {selectedTable.name}</Text>
-                <Text variant="caption" color="textSecondary">Manually override table status</Text>
               </View>
               <TouchableOpacity 
                 activeOpacity={0.7}
@@ -3608,14 +4739,32 @@ export default function OperationsScreen() {
         />
       )}
 
+      {genericCheckoutOpen && (
+        <CheckoutWizard
+          isOpen={genericCheckoutOpen}
+          onClose={() => setGenericCheckoutOpen(false)}
+          cart={genericCheckoutCart}
+          total={genericCheckoutTotal}
+          initialCustomerId={genericCheckoutCustomerId}
+          initialStep={genericCheckoutStep}
+          initialOrderId={genericCheckoutOrderId}
+          onComplete={() => {
+            setGenericCheckoutOpen(false);
+            if (genericOnCompleteCallback) {
+              genericOnCompleteCallback();
+            }
+          }}
+        />
+      )}
+
       {/* =======================================================
-          J. BottomSheet Overlay: Simulate Online Order (Retail)
+          J. BottomSheet Overlay: New External Order (Retail)
           ======================================================= */}
       <BottomSheet
-        isOpen={isSimulateModalOpen}
+        isOpen={isExternalOrderModalOpen}
         onClose={() => {
-          setIsSimulateModalOpen(false);
-          resetSimForm();
+          setIsExternalOrderModalOpen(false);
+          resetOrderForm();
         }}
         snapPoints={["75%", "95%"]}
       >
@@ -3623,12 +4772,11 @@ export default function OperationsScreen() {
           {/* Header */}
           <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
             <View>
-              <Text variant="body" weight="bold">Simulate Online Order</Text>
-              <Text variant="caption" color="textSecondary">Create simulated channel order</Text>
+              <Text variant="body" weight="bold">New External Order</Text>
             </View>
             <TouchableOpacity 
               activeOpacity={0.7}
-              onPress={() => setIsSimulateModalOpen(false)}
+              onPress={() => setIsExternalOrderModalOpen(false)}
               style={{ 
                 backgroundColor: theme.panel, 
                 width: 32, 
@@ -3650,12 +4798,12 @@ export default function OperationsScreen() {
             <View row gap="sm">
               {(["whatsapp", "ecommerce", "marketplace"] as const).map((src) => {
                 const config = getChannelConfig(src);
-                const isSelected = simSource === src;
+                const isSelected = orderSource === src;
                 return (
                   <TouchableOpacity
                     key={src}
                     activeOpacity={0.8}
-                    onPress={() => setSimSource(src)}
+                    onPress={() => setOrderSource(src)}
                     style={{
                       flex: 1,
                       paddingVertical: Spacing.md,
@@ -3694,31 +4842,31 @@ export default function OperationsScreen() {
                 <TouchableOpacity
                   activeOpacity={0.8}
                   onPress={() => {
-                    setSimCustomerId(null);
-                    setSimGuestName("");
+                    setOrderCustomerId(null);
+                    setOrderGuestName("");
                   }}
                   style={{
                     paddingHorizontal: Spacing.md,
                     paddingVertical: Spacing.sm,
                     borderRadius: Radius.xl,
-                    borderWidth: simCustomerId === null ? 1.5 : 1,
-                    borderColor: simCustomerId === null ? theme.primary : theme.border,
-                    backgroundColor: simCustomerId === null ? theme.primaryLight : theme.panel,
+                    borderWidth: orderCustomerId === null ? 1.5 : 1,
+                    borderColor: orderCustomerId === null ? theme.primary : theme.border,
+                    backgroundColor: orderCustomerId === null ? theme.primaryLight : theme.panel,
                   }}
                 >
-                  <Text variant="caption" weight="bold" color={simCustomerId === null ? "primaryText" : "textSecondary"}>
+                  <Text variant="caption" weight="bold" color={orderCustomerId === null ? "primaryText" : "textSecondary"}>
                     Guest / Anonymous
                   </Text>
                 </TouchableOpacity>
                 {customers.map((cust: any) => {
-                  const isSelected = simCustomerId === cust._id;
+                  const isSelected = orderCustomerId === cust._id;
                   return (
                     <TouchableOpacity
                       key={cust._id}
                       activeOpacity={0.8}
                       onPress={() => {
-                        setSimCustomerId(cust._id);
-                        setSimGuestName(cust.name);
+                        setOrderCustomerId(cust._id);
+                        setOrderGuestName(cust.name);
                       }}
                       style={{
                         paddingHorizontal: Spacing.md,
@@ -3738,12 +4886,12 @@ export default function OperationsScreen() {
               </ScrollView>
             ) : null}
 
-            {simCustomerId === null && (
+            {orderCustomerId === null && (
               <Input
                 label="Customer Name"
                 placeholder="e.g. Sipho Kumalo"
-                value={simGuestName}
-                onChangeText={setSimGuestName}
+                value={orderGuestName}
+                onChangeText={setOrderGuestName}
               />
             )}
           </View>
@@ -3754,13 +4902,13 @@ export default function OperationsScreen() {
             {productsList && productsList.length > 0 ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.xs, paddingVertical: 4 }}>
                 {productsList.filter((p: any) => !p.archived).map((prod: any) => {
-                  const qty = simItems[prod._id] || 0;
+                  const qty = orderItems[prod._id] || 0;
                   return (
                     <TouchableOpacity
                       key={prod._id}
                       activeOpacity={0.8}
                       onPress={() => {
-                        setSimItems(prev => ({
+                        setOrderItems(prev => ({
                           ...prev,
                           [prod._id]: qty + 1,
                         }));
@@ -3778,7 +4926,7 @@ export default function OperationsScreen() {
                       }}
                     >
                       <Text variant="caption" weight="bold" color={qty > 0 ? "primaryText" : "text"}>
-                        {prod.name} (R{prod.price})
+                        {prod.name} ({formatCurrency(prod.price)})
                       </Text>
                       {qty > 0 && (
                         <View rounded="full" paddingX="xs" style={{ backgroundColor: theme.primary, minWidth: 18, alignItems: "center" }}>
@@ -3790,23 +4938,23 @@ export default function OperationsScreen() {
                 })}
               </ScrollView>
             ) : (
-              <Text variant="caption" color="textMuted">No products found in catalog. Seed mock products first.</Text>
+              <Text variant="caption" color="textMuted">No products found in catalog. Add products to catalog first.</Text>
             )}
 
             {/* Selected Items Summary list */}
-            {Object.keys(simItems).length > 0 && (
+            {Object.keys(orderItems).length > 0 && (
               <Card border bg="panel" style={{ padding: Spacing.md, marginTop: Spacing.xs, borderColor: theme.border, gap: Spacing.xs }}>
                 <Text variant="caption" weight="bold" color="textSecondary">Selected Items:</Text>
-                {Object.entries(simItems).map(([id, qty]) => {
+                {Object.entries(orderItems).map(([id, qty]) => {
                   const prod = productsList?.find(p => p._id === id);
                   if (!prod) return null;
                   return (
                     <View key={id} row justify="space-between" align="center">
                       <Text variant="caption" weight="medium">{qty}x {prod.name}</Text>
                       <View row gap="sm" align="center">
-                        <Text variant="caption" weight="bold">R{(prod.price * qty).toFixed(2)}</Text>
+                        <Text variant="caption" weight="bold">{formatCurrency(prod.price * qty)}</Text>
                         <TouchableOpacity onPress={() => {
-                          setSimItems(prev => {
+                          setOrderItems(prev => {
                             const copy = { ...prev };
                             if (copy[id] <= 1) delete copy[id];
                             else copy[id] -= 1;
@@ -3827,15 +4975,15 @@ export default function OperationsScreen() {
           <Input
             label="Delivery Address (Optional)"
             placeholder="e.g. 142 Gwigwi Mrwebi St, Newtown"
-            value={simAddress}
-            onChangeText={setSimAddress}
+            value={orderAddress}
+            onChangeText={setOrderAddress}
           />
 
           <Input
             label="Order Notes (Optional)"
             placeholder="e.g. Leave with security guard at front gate"
-            value={simNotes}
-            onChangeText={setSimNotes}
+            value={orderNotes}
+            onChangeText={setOrderNotes}
           />
 
           {/* Prepaid Checkbox */}
@@ -3846,14 +4994,14 @@ export default function OperationsScreen() {
             </View>
             <TouchableOpacity
               activeOpacity={0.8}
-              onPress={() => setSimPrepaid(!simPrepaid)}
+              onPress={() => setOrderPrepaid(!orderPrepaid)}
               style={{
                 width: 44,
                 height: 24,
                 borderRadius: Radius.full,
-                backgroundColor: simPrepaid ? theme.success : theme.border,
+                backgroundColor: orderPrepaid ? theme.success : theme.border,
                 padding: 2,
-                justifyContent: simPrepaid ? "flex-end" : "flex-start",
+                justifyContent: orderPrepaid ? "flex-end" : "flex-start",
                 flexDirection: "row",
               }}
             >
@@ -3862,7 +5010,7 @@ export default function OperationsScreen() {
           </View>
 
           {/* Payment Method (conditional on Prepaid) */}
-          {simPrepaid && (
+          {orderPrepaid && (
             <View gap="xs">
               <Text variant="bodySm" weight="bold">Payment Method</Text>
               <View row gap="xs">
@@ -3870,14 +5018,14 @@ export default function OperationsScreen() {
                   <TouchableOpacity
                     key={method}
                     activeOpacity={0.8}
-                    onPress={() => setSimPaymentMethod(method)}
+                    onPress={() => setOrderPaymentMethod(method)}
                     style={{
                       flex: 1,
                       paddingVertical: Spacing.sm,
                       borderRadius: Radius.lg,
-                      borderWidth: simPaymentMethod === method ? 1.5 : 1,
-                      borderColor: simPaymentMethod === method ? theme.primary : theme.border,
-                      backgroundColor: simPaymentMethod === method ? theme.primaryLight : theme.panel,
+                      borderWidth: orderPaymentMethod === method ? 1.5 : 1,
+                      borderColor: orderPaymentMethod === method ? theme.primary : theme.border,
+                      backgroundColor: orderPaymentMethod === method ? theme.primaryLight : theme.panel,
                       alignItems: "center",
                     }}
                   >
@@ -3890,14 +5038,14 @@ export default function OperationsScreen() {
             </View>
           )}
 
-          {/* Create Simulated Order Button */}
+          {/* Create External Order Button */}
           <Button
             variant="solid"
             color="primary"
             size="lg"
-            label="Simulate Incoming Order"
+            label="Create External Order"
             loading={isSubmitting}
-            onPress={handleCreateSimulatedOrder}
+            onPress={handleCreateExternalOrder}
             style={{ borderRadius: Radius.xl, marginTop: Spacing.md }}
           />
         </ScrollView>
@@ -3925,15 +5073,15 @@ export default function OperationsScreen() {
                     {(() => {
                       const channel = getChannelConfig(selectedOrder.orderSource);
                       return (
-                        <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: channel.bgColor }}>
+                        <View row align="center" gap="xs" rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: channel.bgColor }}>
+                          {channel.icon}
                           <Text variant="caption" weight="bold" style={{ fontSize: 9, color: channel.textColor }}>
-                            {channel.icon} {channel.label}
+                            {channel.label}
                           </Text>
                         </View>
                       );
                     })()}
                   </View>
-                  <Text variant="caption" color="textSecondary">Created {getOrderAge(selectedOrder.localCreatedAt)}</Text>
                 </View>
                 <TouchableOpacity 
                   activeOpacity={0.7}
@@ -3957,7 +5105,7 @@ export default function OperationsScreen() {
               <View style={{ paddingVertical: Spacing.sm }}>
                 <Text variant="caption" weight="bold" color="textMuted" style={{ marginBottom: Spacing.sm }}>FULFILLMENT STATUS</Text>
                 
-                {/* Simulated visual progress timeline track */}
+                {/* Visual progress timeline track */}
                 <View row align="center" justify="space-between" style={{ paddingHorizontal: Spacing.lg, position: "relative" }}>
                   {/* Timeline connectors behind nodes */}
                   <View 
@@ -4063,17 +5211,29 @@ export default function OperationsScreen() {
                     </Text>
                   </View>
                 </View>
-                <Text variant="bodySm" weight="bold">
-                  👤 {selectedOrder.customerName || selectedOrder.guestName || "Anonymous Customer"}
-                </Text>
+                <View row align="center" gap="xs" style={{ marginVertical: 2 }}>
+                  <User size={14} color={theme.text} />
+                  <Text variant="bodySm" weight="bold">
+                    {selectedOrder.customerName || selectedOrder.guestName || "Anonymous Customer"}
+                  </Text>
+                </View>
                 {selectedOrder.customerPhone && (
-                  <Text variant="caption" color="textSecondary">📞 {selectedOrder.customerPhone}</Text>
+                  <View row align="center" gap="xs" style={{ marginVertical: 2 }}>
+                    <Phone size={10} color={theme.textSecondary} />
+                    <Text variant="caption" color="textSecondary">{selectedOrder.customerPhone}</Text>
+                  </View>
                 )}
                 {selectedOrder.deliveryAddress && (
-                  <Text variant="caption" color="textSecondary" style={{ marginTop: 2 }}>📍 Address: {selectedOrder.deliveryAddress}</Text>
+                  <View row align="center" gap="xs" style={{ marginVertical: 2 }}>
+                    <MapPin size={10} color={theme.textSecondary} />
+                    <Text variant="caption" color="textSecondary">Address: {selectedOrder.deliveryAddress}</Text>
+                  </View>
                 )}
                 {selectedOrder.notes && (
-                  <Text variant="caption" color="warningText" weight="medium" style={{ marginTop: 2 }}>📝 Note: {selectedOrder.notes}</Text>
+                  <View row align="center" gap="xs" style={{ marginVertical: 2 }}>
+                    <FileText size={10} color={theme.warning} />
+                    <Text variant="caption" color="warningText" weight="medium">Note: {selectedOrder.notes}</Text>
+                  </View>
                 )}
               </Card>
 
@@ -4085,9 +5245,9 @@ export default function OperationsScreen() {
                     <View key={idx} row justify="space-between" align="center">
                       <View>
                         <Text variant="bodySm" weight="bold">{item.qty}x {item.name}</Text>
-                        <Text variant="caption" color="textSecondary">R{item.price.toFixed(2)} each</Text>
+                        <Text variant="caption" color="textSecondary">{formatCurrency(item.price)} each</Text>
                       </View>
-                      <Text variant="bodySm" weight="bold">R{(item.price * item.qty).toFixed(2)}</Text>
+                      <Text variant="bodySm" weight="bold">{formatCurrency(item.price * item.qty)}</Text>
                     </View>
                   ))}
                   
@@ -4096,17 +5256,17 @@ export default function OperationsScreen() {
                   {/* Summary block */}
                   <View row justify="space-between" align="center">
                     <Text variant="caption" color="textSecondary">Subtotal</Text>
-                    <Text variant="caption" color="textSecondary" weight="medium">R{selectedOrder.subtotal.toFixed(2)}</Text>
+                    <Text variant="caption" color="textSecondary" weight="medium">{formatCurrency(selectedOrder.subtotal)}</Text>
                   </View>
                   {selectedOrder.discount > 0 && (
                     <View row justify="space-between" align="center">
                       <Text variant="caption" color="error">Discount</Text>
-                      <Text variant="caption" color="error" weight="bold">-R{selectedOrder.discount.toFixed(2)}</Text>
+                      <Text variant="caption" color="error" weight="bold">-{formatCurrency(selectedOrder.discount)}</Text>
                     </View>
                   )}
                   <View row justify="space-between" align="center">
                     <Text variant="body" weight="bold">Total Amount</Text>
-                    <Text variant="body" weight="bold" color="primaryText">R{selectedOrder.total.toFixed(2)}</Text>
+                    <Text variant="body" weight="bold" color="primaryText">{formatCurrency(selectedOrder.total)}</Text>
                   </View>
                 </Card>
               </View>
@@ -4140,16 +5300,85 @@ export default function OperationsScreen() {
                 )}
 
                 {(selectedOrder.fulfillmentStatus === "ready" || selectedOrder.fulfillmentStatus === "shipped") && (
-                  <Button 
-                    variant="solid"
-                    color="success"
-                    size="lg"
-                    iconLeft={<PackageCheck size={18} color="white" />}
-                    label="Mark Delivered & Complete Order"
-                    loading={isSubmitting}
-                    onPress={() => handleFulfillmentTransition("completed")}
-                    style={{ borderRadius: Radius.xl }}
-                  />
+                  <>
+                    {selectedOrder.status !== "paid" ? (
+                      <>
+                        <Button 
+                          variant="solid"
+                          color="success"
+                          size="lg"
+                          iconLeft={<ShoppingCart size={18} color="white" />}
+                          label="Mark as Paid & Complete"
+                          loading={isSubmitting}
+                          onPress={async () => {
+                            setIsSubmitting(true);
+                            try {
+                              if (!isOnline) {
+                                showToast("Cannot check out retail orders offline yet", "error");
+                                return;
+                              }
+
+                              await updateFulfillmentStatus({
+                                organisationId: activeOrgId as any,
+                                orderId: selectedOrder._id,
+                                fulfillmentStatus: "completed",
+                              });
+
+                              setGenericCheckoutCart(selectedOrder.items.map((item: any) => ({
+                                product: {
+                                  _id: item.productId || "",
+                                  name: item.name,
+                                  price: item.price,
+                                },
+                                qty: item.qty,
+                                selectedAddons: item.selectedAddons || [],
+                                pricePaid: item.price
+                              })));
+                              setGenericCheckoutTotal(selectedOrder.total);
+                              setGenericCheckoutCustomerId(selectedOrder.customerId || undefined);
+                              setGenericCheckoutOrderId(selectedOrder._id);
+                              setGenericCheckoutStep(3);
+
+                              setGenericOnCompleteCallback(() => {
+                                showToast("Order paid & completed successfully! 📦", "success");
+                              });
+
+                              setIsOrderDetailModalOpen(false);
+                              setSelectedOrder(null);
+                              setGenericCheckoutOpen(true);
+                            } catch (e: any) {
+                              showToast(e.message || "Failed to update order", "error");
+                            } finally {
+                              setIsSubmitting(false);
+                            }
+                          }}
+                          style={{ borderRadius: Radius.xl }}
+                        />
+
+                        <Button 
+                          variant="soft"
+                          color="success"
+                          size="lg"
+                          iconLeft={<PackageCheck size={18} color={theme.successText} />}
+                          label="Complete without Payment"
+                          loading={isSubmitting}
+                          onPress={() => handleFulfillmentTransition("completed")}
+                          style={{ borderRadius: Radius.xl }}
+                        />
+                      </>
+                    ) : (
+                      <Button 
+                        variant="solid"
+                        color="success"
+                        size="lg"
+                        iconLeft={<PackageCheck size={18} color="white" />}
+                        label="Mark Delivered & Complete Order"
+                        loading={isSubmitting}
+                        onPress={() => handleFulfillmentTransition("completed")}
+                        style={{ borderRadius: Radius.xl }}
+                      />
+                    )}
+                  </>
                 )}
 
                 {/* WhatsApp Alert Deep-link */}

@@ -186,6 +186,7 @@ export const updateStatus = mutation({
     organisationId: v.id("organisations"),
     queueItemId: v.id("carWashQueue"),
     status: v.union(v.literal("queue"), v.literal("progress"), v.literal("completed"), v.literal("collected")),
+    orderId: v.optional(v.id("orders")),
     localCreatedAt: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -208,10 +209,15 @@ export const updateStatus = mutation({
     const previousStatus = item.status;
     const previousBayId = item.bayId;
 
-    await ctx.db.patch(args.queueItemId, {
+    const updates: any = {
       status: args.status,
       lastModified: args.localCreatedAt || Date.now(),
-    });
+    };
+    if (args.orderId) {
+      updates.orderId = args.orderId;
+    }
+
+    await ctx.db.patch(args.queueItemId, updates);
 
     // If moving out of progress, free up the bay
     if (previousStatus === "progress" && args.status !== "progress" && previousBayId) {

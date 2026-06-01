@@ -41,7 +41,26 @@ export const list = query({
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
       .collect();
 
-    return products;
+    const results = [];
+    for (const p of products) {
+      let imageSignedUrl = undefined;
+      if (p.imageUrl) {
+        if (p.imageUrl.startsWith("http")) {
+          imageSignedUrl = p.imageUrl;
+        } else {
+          try {
+            imageSignedUrl = (await ctx.storage.getUrl(p.imageUrl)) || undefined;
+          } catch (e) {
+            imageSignedUrl = p.imageUrl;
+          }
+        }
+      }
+      results.push({
+        ...p,
+        imageUrl: imageSignedUrl,
+      });
+    }
+    return results;
   },
 });
 

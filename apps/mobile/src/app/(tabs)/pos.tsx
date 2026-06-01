@@ -1,0 +1,426 @@
+import React, { useState, useEffect } from "react";
+import { formatCurrency } from "@/lib/formatters";
+import { StyleSheet, TouchableOpacity, Platform } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Settings, ShoppingCart, Trash2, ChevronUp, ArrowLeft, RefreshCw } from "lucide-react-native";
+
+// UI System Components
+import { View } from "@/components/ui/View";
+import { Text } from "@/components/ui/Text";
+import { Button } from "@/components/ui/Button";
+import { useToast } from "@/components/ui/Toast";
+import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
+import { Spacing, Radius, Shadows } from "@/components/ui/theme";
+import { useOrganization } from "@/context/OrganizationContext";
+import { useRouter, useLocalSearchParams } from "expo-router";
+import { api } from "../../../../../convex/_generated/api";
+import { CheckoutWizard } from "@/components/CheckoutWizard";
+import { ProductCatalogSelector } from "@/components/ProductCatalogSelector";
+import { useOfflineMutation } from "@/hooks/useOfflineMutation";
+import { useSync } from "@/context/SyncContext";
+import { useConnection } from "@/context/ConnectionContext";
+import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
+
+interface Product {
+  _id: string;
+  _creationTime: number;
+  organisationId: string;
+  name: string;
+  description?: string;
+  imageUrl?: string;
+  price: number;
+  cost?: number;
+  qtyAvailable?: number;
+  type?: "product" | "service";
+  addons?: string[];
+  archived?: boolean;
+}
+
+interface CartItem {
+  product: Product;
+  qty: number;
+  selectedAddons: string[];
+  pricePaid: number; // base price + selected addons cost
+}
+
+export default function PosHome() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const theme = useThemeColors();
+  const { isDark } = useTheme();
+  const { showToast } = useToast();
+
+  const { activeOrg, activeOrgId } = useOrganization();
+  const { isOnline } = useConnection();
+  const { offlineQueue, offlineOpsQueue, triggerManualSync } = useSync();
+
+  const pendingCount = (offlineQueue?.length || 0) + (offlineOpsQueue?.length || 0);
+
+  // Cart State
+  const [cart, setCart] = useState<CartItem[]>([]);
+
+  const params = useLocalSearchParams<{ convertFromOps?: string }>();
+  const [initialCustomerId, setInitialCustomerId] = useState<string | undefined>(undefined);
+  const [conversionContext, setConversionContext] = useState<{ opsId: string; businessType: string } | null>(null);
+
+  // Mutations for completing converted flows
+  const { mutate: updateCarWashStatus } = useOfflineMutation(api.carWash.updateStatus);
+  const { mutate: updateSalonBookingStatus } = useOfflineMutation(api.salon.updateBookingStatus);
+  const { mutate: updateRestaurantTableStatus } = useOfflineMutation(api.restaurant.updateTableStatus);
+  const { mutate: updateRetailFulfillmentStatus } = useOfflineMutation(api.orders.updateFulfillmentStatus);
+
+  const [checkoutWizardOpen, setCheckoutWizardOpen] = useState(false);
+
+  // Sync conversion params from operations flow
+  useEffect(() => {
+    if (params.convertFromOps) {
+      try {
+        const data = JSON.parse(params.convertFromOps);
+        if (data.items && Array.isArray(data.items)) {
+          const newCartItems = data.items.map((it: any) => ({
+            product: {
+              _id: it.productId,
+              name: it.name,
+              price: it.price,
+              cost: it.cost,
+              type: it.type || "service"
+            },
+            qty: it.qty || 1,
+            selectedAddons: it.addons || [],
+            pricePaid: it.price
+          }));
+          setCart(newCartItems);
+          
+          if (data.customerId) {
+            setInitialCustomerId(data.customerId);
+          } else {
+            setInitialCustomerId(undefined);
+          }
+          
+          setConversionContext({ opsId: data.opsId, businessType: data.businessType });
+          setCheckoutWizardOpen(true);
+          showToast(`Converted operations flow to POS sale! 🛒`, "success");
+          
+          router.setParams({ convertFromOps: undefined });
+        }
+      } catch (e) {
+        console.error("Failed to parse convertFromOps param", e);
+      }
+    }
+  }, [params.convertFromOps]);
+
+  // Vibration / Haptic Feedback Helper
+  const triggerHaptic = () => {
+    // Disabled as requested
+  };
+  const triggerHaptic = () => {
+    // Disabled as requested
+  };
+
+  // Cart Management Functions
+  const addToCart = (product: Product, chosenAddons: string[] = [], customPrice?: number) => {
+    triggerHaptic();
+
+    // Determine target price (base price + sum of selected addons)
+    const finalPrice = customPrice !== undefined
+      ? customPrice
+      : (product.price + chosenAddons.reduce((sum, addon) => sum + parseAddonPrice(addon), 0));
+
+    setCart(prev => {
+      // Check if exact same item with exact same addons already exists in cart
+      const existingIndex = prev.findIndex(item =>
+        item.product._id === product._id &&
+        JSON.stringify(item.selectedAddons.sort()) === JSON.stringify(chosenAddons.sort())
+      );
+
+      if (existingIndex > -1) {
+        const nextCart = [...prev];
+        nextCart[existingIndex].qty += 1;
+        return nextCart;
+      } else {
+        return [...prev, { product, qty: 1, selectedAddons: chosenAddons, pricePaid: finalPrice }];
+      }
+    });
+  };
+
+  const removeFromCart = (productId: string, chosenAddons: string[] = []) => {
+    triggerHaptic();
+    setCart(prev => {
+      const existingIndex = prev.findIndex(item =>
+        item.product._id === productId &&
+        JSON.stringify(item.selectedAddons.sort()) === JSON.stringify(chosenAddons.sort())
+      );
+
+      if (existingIndex > -1) {
+        const nextCart = [...prev];
+        if (nextCart[existingIndex].qty > 1) {
+          nextCart[existingIndex].qty -= 1;
+        } else {
+          nextCart.splice(existingIndex, 1);
+        }
+        return nextCart;
+      }
+      return prev;
+    });
+  };
+
+  const deleteFromCart = (productId: string, chosenAddons: string[] = []) => {
+    triggerHaptic();
+    setCart(prev =>
+      prev.filter(item =>
+        !(item.product._id === productId &&
+          JSON.stringify(item.selectedAddons.sort()) === JSON.stringify(chosenAddons.sort()))
+      )
+    );
+  };
+
+  const clearCart = () => {
+    triggerHaptic();
+    setCart([]);
+    showToast("Cart cleared successfully", "info");
+  };
+
+  const handleCheckoutComplete = async () => {
+    if (conversionContext && activeOrgId) {
+      const { opsId, businessType } = conversionContext;
+      try {
+        if (businessType === "car wash") {
+          await updateCarWashStatus({
+            organisationId: activeOrgId as any,
+            queueItemId: opsId as any,
+            status: "collected"
+          });
+          showToast("Car Wash queue item updated to Completed & Collected!", "success");
+        } else if (businessType === "salon") {
+          await updateSalonBookingStatus({
+            organisationId: activeOrgId as any,
+            bookingId: opsId as any,
+            status: "completed"
+          });
+          showToast("Salon appointment updated to Completed!", "success");
+        } else if (businessType === "restaurant") {
+          await updateRestaurantTableStatus({
+            organisationId: activeOrgId as any,
+            tableId: opsId as any,
+            status: "dirty"
+          });
+          showToast("Restaurant table released and marked as Dirty!", "success");
+        } else if (businessType === "retail") {
+          await updateRetailFulfillmentStatus({
+            organisationId: activeOrgId as any,
+            orderId: opsId as any,
+            status: "completed"
+          });
+          showToast("Retail order marked as Delivered & Completed!", "success");
+        }
+      } catch (e) {
+        console.error("Failed to update operations item status after checkout", e);
+      }
+    }
+
+    setCart([]);
+    setConversionContext(null);
+    setInitialCustomerId(undefined);
+    setCheckoutWizardOpen(false);
+  };
+
+  // Derive aggregates
+  const cartCount = cart.reduce((sum, item) => sum + item.qty, 0);
+  const cartTotal = cart.reduce((sum, item) => sum + (item.pricePaid * item.qty), 0);
+
+  return (
+    <View flex bg="background" style={{ paddingTop: insets.top }}>
+      {/* 1. Consistent Topbar Header */}
+      <View
+        row
+        align="center"
+        justify="space-between"
+        paddingX="lg"
+        paddingY="sm"
+        border="bottom"
+        style={{ height: 56, borderBottomColor: theme.border }}
+      >
+        <View row align="center" gap="sm">
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={() => router.back()}
+            style={{
+              backgroundColor: theme.panel,
+              width: 34,
+              height: 34,
+              borderRadius: Radius.full,
+              alignItems: "center",
+              justifyContent: "center",
+              borderWidth: 1,
+              borderColor: theme.border
+            }}
+          >
+            <ArrowLeft size={18} color={theme.text} />
+          </TouchableOpacity>
+          <View style={{ gap: 0 }}>
+            <Text variant="bodySm" weight="bold" color="text">
+              POS Calculator
+            </Text>
+            <Text variant="caption" color="textSecondary" style={{ fontSize: 11, marginTop: -1 }}>
+              {cartCount > 0 ? `${cartCount} items in cart` : "Cart is empty"}
+            </Text>
+          </View>
+        </View>
+
+        <View row align="center" gap="sm">
+          {/* Action: Clear Cart */}
+          {cartCount > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              label="Clear"
+              onPress={clearCart}
+              style={{ borderRadius: Radius.full, borderColor: theme.error }}
+            />
+          )}
+
+          {/* Sync Button */}
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={triggerManualSync}
+            style={{
+              backgroundColor: theme.primaryLight,
+              width: 34,
+              height: 34,
+              borderRadius: Radius.full,
+              alignItems: "center",
+              justifyContent: "center",
+              borderWidth: 1,
+              borderColor: theme.primary,
+              position: "relative"
+            }}
+          >
+            <RefreshCw size={16} color={theme.primary} />
+            {pendingCount > 0 && (
+              <View
+                centered
+                style={{
+                  position: "absolute",
+                  top: -2,
+                  right: -2,
+                  backgroundColor: theme.error,
+                  borderRadius: 8,
+                  width: 16,
+                  height: 16,
+                }}
+              >
+                <Text variant="caption" color="white" weight="bold" style={{ fontSize: 8 }}>
+                  {pendingCount}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+
+          {/* Settings Icon */}
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={() => router.push("/settings" as any)}
+            style={{
+              backgroundColor: theme.black,
+              width: 34,
+              height: 34,
+              borderRadius: Radius.full,
+              alignItems: "center",
+              justifyContent: "center",
+              borderWidth: 1,
+              borderColor: theme.black
+            }}
+          >
+            <Settings size={18} color={theme.white} />
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <View flex style={{ paddingHorizontal: Spacing.lg, paddingTop: Spacing.md }}>
+        <ProductCatalogSelector
+          activeItems={cart}
+          onSelectItems={(items) => setCart(items)}
+        />
+      </View>
+
+      {/* FLOATING CHECKOUT SUMMARY FOOTER */}
+      {cartCount > 0 && !checkoutWizardOpen && (
+        <Animated.View
+          entering={FadeInDown.duration(300)}
+          exiting={FadeOutDown.duration(250)}
+          style={[
+            styles.floatingFooterContainer,
+            {
+              bottom: Platform.OS === "ios" ? 10 : 12,
+              paddingHorizontal: Spacing.lg
+            }
+          ]}
+        >
+          <TouchableOpacity
+            activeOpacity={0.9}
+            onPress={() => setCheckoutWizardOpen(true)}
+            style={[
+              styles.floatingButton,
+              {
+                backgroundColor: theme.success,
+                shadowColor: theme.success,
+                borderRadius: Radius.full,
+                ...Shadows.lg
+              }
+            ]}
+          >
+            <View row align="center" justify="space-between" style={{ width: "100%", height: 54, paddingHorizontal: Spacing.lg }}>
+              <View row align="center" gap="sm">
+                <View bg="transparent" centered rounded="full" style={{ backgroundColor: "#FFFFFF", width: 30, height: 30, opacity: 0.9 }}>
+                  <ShoppingCart size={15} color={theme.success} />
+                </View>
+                <Text variant="body" weight="bold" color="white">
+                  View Order
+                </Text>
+              </View>
+
+              <View row align="center" gap="sm">
+                <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: "rgba(255, 255, 255, 0.2)" }}>
+                  <Text variant="caption" color="white" weight="bold" style={{ fontSize: 10 }}>
+                    {cartCount} {cartCount === 1 ? "item" : "items"}
+                  </Text>
+                </View>
+                <Text variant="body" weight="bold" color="white" style={{ fontSize: 16 }}>
+                  {formatCurrency(cartTotal)}
+                </Text>
+                <ChevronUp size={18} color="white" />
+              </View>
+            </View>
+          </TouchableOpacity>
+        </Animated.View>
+      )}
+
+      <CheckoutWizard
+        isOpen={checkoutWizardOpen}
+        onClose={() => setCheckoutWizardOpen(false)}
+        cart={cart}
+        total={cartTotal}
+        onComplete={handleCheckoutComplete}
+        addToCart={addToCart as any}
+        removeFromCart={removeFromCart as any}
+        deleteFromCart={deleteFromCart as any}
+        clearCart={clearCart}
+        initialCustomerId={initialCustomerId}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  floatingFooterContainer: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    zIndex: 50,
+  },
+  floatingButton: {
+    height: 54,
+    width: "100%",
+    elevation: 8,
+  },
+});

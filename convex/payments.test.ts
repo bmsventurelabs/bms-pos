@@ -156,3 +156,75 @@ test("POS Payments: Optional Loyalty Discount Redemption & Balance Earning", asy
   });
   expect(customer?.cashbackBalance).toBe(68);
 });
+
+test("POS Payments: Positive Credit Wallet via Excess Repayments", async () => {
+  let t = convexTest(schema, modules);
+
+  const cashier = await t.run(async (ctx) => {
+    return await ctx.db.insert("users", { name: "Cashier" });
+  });
+  t = t.withIdentity({ subject: cashier }) as any;
+
+  const orgId = await t.mutation(api.organisations.create, {
+    name: "Groceries POS 2",
+    businessType: "retail",
+  });
+
+  const custId = await t.mutation(api.customers.create, {
+    organisationId: orgId,
+    name: "Mandla Prepaid",
+    phone: "0823335555",
+  });
+
+  // Set Mandla's credit limit to R500
+  await t.mutation(api.customers.updateCreditLimit, {
+    organisationId: orgId,
+    customerId: custId,
+    creditLimit: 500,
+  });
+
+  // Charge R100 to credit
+  await t.mutation(api.customers.adjustDebt, {
+    organisationId: orgId,
+    customerId: custId,
+    amount: 100,
+  });
+
+  // Record a payment of R150 (exceeds R100 debt by R50)
+  await t.mutation(api.customers.recordPayment, {
+    organisationId: orgId,
+    customerId: custId,
+    amount: 150,
+  });
+
+  // Outstanding debt should be -R50 (meaning they have R50 wallet/account credit)
+  let customer = await t.run(async (ctx) => {
+    return await ctx.db.get(custId);
+  });
+  expect(customer?.creditBalance).toBe(-50);
+
+  // Spend R30 using credit wallet at checkout
+  await t.mutation(api.orders.create, {
+    organisationId: orgId,
+    customerId: custId,
+    items: [{ name: "Milk", qty: 1, price: 30 }],
+    subtotal: 30,
+    discount: 0,
+    total: 30,
+    paymentMethod: "cash",
+    amountPaid: 30,
+    changeGiven: 0,
+    status: "paid",
+    localCreatedAt: Date.now(),
+    payments: [
+      { method: "credit_wallet", amount: 30 },
+    ],
+  });
+
+  // Outstanding debt should now be -R20 (representing remaining R20 wallet credit)
+  customer = await t.run(async (ctx) => {
+    return await ctx.db.get(custId);
+  });
+  expect(customer?.creditBalance).toBe(-20);
+});
+

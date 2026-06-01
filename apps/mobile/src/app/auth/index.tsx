@@ -44,6 +44,7 @@ import { Spacing, Radius } from "@/components/ui/theme";
 import { getFriendlyErrorMessage } from "@/lib/errors";
 import { api } from "../../../../../convex/_generated/api";
 import { useOrganization } from "@/context/OrganizationContext";
+import { useSecurity } from "@/context/SecurityContext";
 
 
 export default function AuthScreen() {
@@ -66,12 +67,20 @@ export default function AuthScreen() {
   // Global organisation context
   const { memberships, isLoading: isOrgLoading, setActiveOrgId } = useOrganization();
 
+  // Security lock screen PIN settings context
+  const { hasPinSet, setupPin } = useSecurity();
+
   // Navigation / Step state
   const [step, setStep] = useState<
-    "phone" | "otp" | "name" | "orgName" | "orgLogo" | "businessType" | "currency" | "loyaltyType" | "loyaltyRewards" | "firstProduct"
+    "phone" | "otp" | "pinSetup" | "pinConfirm" | "name" | "orgName" | "orgLogo" | "businessType" | "currency" | "loyaltyType" | "loyaltyRewards" | "firstProduct"
   >("phone");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [globalError, setGlobalError] = useState("");
+
+  // PIN lock screen onboarding states
+  const [tempPin, setTempPin] = useState("");
+  const [confirmPin, setConfirmPin] = useState("");
+  const [pinError, setPinError] = useState("");
 
   // Step 1: Phone input states
   const [phoneFormatted, setPhoneFormatted] = useState("");
@@ -134,13 +143,24 @@ export default function AuthScreen() {
     if (isAuthLoading || isOrgLoading || user === undefined) return;
 
     if (isAuthenticated && user) {
+      // Don't interrupt PIN setup screens if they are currently active
+      if (step === "pinSetup" || step === "pinConfirm") {
+        return;
+      }
+
+      // If PIN is not set yet, route them to pinSetup first
+      if (!hasPinSet) {
+        setStep("pinSetup");
+        return;
+      }
+
       if (!user.firstName && !user.name) {
         // Name is missing -> Show first/last name screen
         setStep("name");
       } else if (memberships.length === 0 || isCreatingNewOrgFlow) {
         // If they are currently configuring organisation, preserve their active onboarding step!
         // Also if they explicitly requested to create a new organization, let them proceed.
-        const onboardingSteps = ["orgName", "orgLogo", "businessType", "currency", "loyaltyType", "loyaltyRewards", "firstProduct"];
+        const onboardingSteps = ["orgName", "orgLogo", "businessType", "loyaltyType", "loyaltyRewards", "firstProduct"];
         if (!onboardingSteps.includes(step)) {
           setStep("orgName");
         }
@@ -149,7 +169,7 @@ export default function AuthScreen() {
         router.replace("/");
       }
     }
-  }, [isAuthLoading, isOrgLoading, isAuthenticated, user, memberships, step, isCreatingNewOrgFlow]);
+  }, [isAuthLoading, isOrgLoading, isAuthenticated, user, memberships, step, isCreatingNewOrgFlow, hasPinSet]);
 
   // Clear timer on unmount
   useEffect(() => {
@@ -619,6 +639,124 @@ export default function AuthScreen() {
                   />
                 </View>
               </View>
+            ) : step === "pinSetup" ? (
+              // STEP: ENTER SECURITY PASSCODE
+              <View gap="lg">
+                <View gap="xs">
+                  <Text variant="h3" weight="bold">Set Terminal PIN</Text>
+                  <Text variant="bodySm" color="textSecondary">
+                    Choose a 4-digit security PIN to lock the POS dashboard when idle and protect your business data.
+                  </Text>
+                </View>
+
+                <Input
+                  label="Enter 4-Digit Passcode"
+                  placeholder="••••"
+                  secureTextEntry={true}
+                  keyboardType="numeric"
+                  maxLength={4}
+                  value={tempPin}
+                  onChangeText={(val) => {
+                    setTempPin(val);
+                    if (pinError) setPinError("");
+                  }}
+                  error={pinError}
+                  autoFocus={true}
+                />
+
+                <Button
+                  variant="solid"
+                  color="primary"
+                  label="Continue"
+                  disabled={tempPin.length !== 4}
+                  onPress={() => {
+                    if (tempPin.length !== 4 || isNaN(Number(tempPin))) {
+                      setPinError("PIN must be a 4-digit number");
+                      return;
+                    }
+                    setPinError("");
+                    setStep("pinConfirm");
+                  }}
+                  style={{ height: 50, borderRadius: Radius.xl }}
+                />
+
+                <View row align="center" style={{ marginTop: Spacing.xs }}>
+                  <Button
+                    variant="ghost"
+                    color="neutral"
+                    label="Back"
+                    iconLeft={<ArrowLeft size={15} color={theme.textSecondary} />}
+                    onPress={() => {
+                      setTempPin("");
+                      setStep("otp");
+                    }}
+                    style={{ paddingHorizontal: Spacing.sm }}
+                  />
+                </View>
+              </View>
+            ) : step === "pinConfirm" ? (
+              // STEP: CONFIRM SECURITY PASSCODE
+              <View gap="lg">
+                <View gap="xs">
+                  <Text variant="h3" weight="bold">Confirm Terminal PIN</Text>
+                  <Text variant="bodySm" color="textSecondary">
+                    Type the 4-digit passcode again to verify correct input.
+                  </Text>
+                </View>
+
+                <Input
+                  label="Confirm 4-Digit Passcode"
+                  placeholder="••••"
+                  secureTextEntry={true}
+                  keyboardType="numeric"
+                  maxLength={4}
+                  value={confirmPin}
+                  onChangeText={(val) => {
+                    setConfirmPin(val);
+                    if (pinError) setPinError("");
+                  }}
+                  error={pinError}
+                  autoFocus={true}
+                />
+
+                <Button
+                  variant="solid"
+                  color="primary"
+                  label="Confirm & Activate"
+                  disabled={confirmPin.length !== 4}
+                  loading={isSubmitting}
+                  onPress={async () => {
+                    if (confirmPin !== tempPin) {
+                      setPinError("PINs do not match");
+                      return;
+                    }
+                    setIsSubmitting(true);
+                    try {
+                      await setupPin(confirmPin);
+                      showToast("Security PIN established successfully!", "success");
+                    } catch (e: any) {
+                      setPinError(e.message || "Failed to set PIN");
+                    } finally {
+                      setIsSubmitting(false);
+                    }
+                  }}
+                  style={{ height: 50, borderRadius: Radius.xl }}
+                />
+
+                <View row align="center" style={{ marginTop: Spacing.xs }}>
+                  <Button
+                    variant="ghost"
+                    color="neutral"
+                    label="Back"
+                    iconLeft={<ArrowLeft size={15} color={theme.textSecondary} />}
+                    onPress={() => {
+                      setConfirmPin("");
+                      setStep("pinSetup");
+                    }}
+                    style={{ paddingHorizontal: Spacing.sm }}
+                  />
+                </View>
+              </View>
             ) : step === "name" ? (
               // STEP 3: ENTER FIRST & LAST NAME
               <View gap="lg">
@@ -861,7 +999,7 @@ export default function AuthScreen() {
                     variant="solid"
                     color="primary"
                     label={businessType ? "Continue" : "Skip & Continue"}
-                    onPress={() => setStep("currency")}
+                    onPress={() => setStep("loyaltyType")}
                     style={{ paddingHorizontal: Spacing.xl, height: 48, borderRadius: Radius.xl }}
                   />
                 </View>
@@ -1014,7 +1152,7 @@ export default function AuthScreen() {
                     color="neutral"
                     label="Back"
                     iconLeft={<ArrowLeft size={15} color={theme.textSecondary} />}
-                    onPress={() => setStep("currency")}
+                    onPress={() => setStep("businessType")}
                     style={{ paddingHorizontal: Spacing.sm }}
                   />
 

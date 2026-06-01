@@ -14,6 +14,10 @@ export default defineSchema({
     firstName: v.optional(v.string()),
     lastName: v.optional(v.string()),
     pin: v.optional(v.string()),
+    pendingPhone: v.optional(v.string()),
+    currentPhoneCode: v.optional(v.string()),
+    newPhoneCode: v.optional(v.string()),
+    phoneVerificationExpires: v.optional(v.number()),
   })
     .index("phone", ["phone"])
     .index("email", ["email"]),
@@ -39,7 +43,27 @@ export default defineSchema({
     loyaltyPointsRatio: v.optional(v.number()),
     loyaltyStampsGoal: v.optional(v.number()),
     loyaltyCashbackRate: v.optional(v.number()),
+    orderChannels: v.optional(v.array(v.string())),
   }),
+  expenseCategories: defineTable({
+    organisationId: v.id("organisations"),
+    name: v.string(),
+    description: v.optional(v.string()),
+    archived: v.optional(v.boolean()),
+  })
+    .index("by_organisation_id", ["organisationId"])
+    .index("by_organisation_id_and_archived", ["organisationId", "archived"]),
+  expenses: defineTable({
+    organisationId: v.id("organisations"),
+    categoryId: v.id("expenseCategories"),
+    amount: v.number(),
+    description: v.string(),
+    date: v.number(),
+    cashierId: v.id("users"),
+    localCreatedAt: v.number(),
+  })
+    .index("by_organisation_id", ["organisationId"])
+    .index("by_category_id", ["categoryId"]),
   products: defineTable({
     organisationId: v.id("organisations"),
     name: v.string(),
@@ -105,6 +129,7 @@ export default defineSchema({
         })
       )
     ),
+    addresses: v.optional(v.array(v.string())),
   })
     .index("by_organisation_id", ["organisationId"])
     .index("by_phone", ["phone"])

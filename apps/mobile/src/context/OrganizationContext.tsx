@@ -83,7 +83,6 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
   useEffect(() => {
     if (!isAuthLoading && !isAuthenticated) {
       setActiveOrgIdState(null);
-      SecureStore.deleteItemAsync(SECURE_STORE_KEY).catch(() => {});
     }
   }, [isAuthenticated, isAuthLoading]);
 

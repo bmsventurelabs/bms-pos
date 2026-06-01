@@ -301,7 +301,7 @@ export const updateTableStatus = mutation({
       lastModified: args.localCreatedAt || Date.now(),
     };
     
-    if (args.status === "free") {
+    if (args.status === "free" || args.status === "dirty") {
       patchData.activeOrderId = undefined;
     }
 

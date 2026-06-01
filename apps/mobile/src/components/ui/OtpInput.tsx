@@ -98,7 +98,7 @@ export const OtpInput: React.FC<OtpInputProps> = ({
 
       {/* Main Pressable target that activates the hidden text input */}
       <Pressable onPress={handlePress} style={styles.otpWrapper}>
-        <View row justify="flex-start" style={{ gap: 10 }} pointerEvents="none">
+        <View row justify="center" style={{ gap: 10 }} pointerEvents="none">
           {Array.from({ length }).map((_, index) => {
             const digit = value[index] || "";
             const isCellFocused = isFocused && index === value.length;

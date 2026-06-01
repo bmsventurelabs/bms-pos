@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
-import { StyleSheet, ScrollView, TouchableOpacity, Platform, ActivityIndicator } from "react-native";
+import { formatCurrency } from "@/lib/formatters";
+import { StyleSheet, ScrollView, TouchableOpacity, Platform, ActivityIndicator, Alert } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery, useMutation } from "convex/react";
@@ -121,11 +122,11 @@ export default function LoyaltyModal() {
   const calculatedPointsVal = parseFloat(pointsRatio) || 0;
   const sampleEarning = 150 * calculatedPointsVal;
   // Let's assume R1 = 10 points, and 100 points = R1.00 discount (i.e. 1 point = R0.01 value)
-  const sampleCashbackVal = (sampleEarning * 0.01).toFixed(2);
+  const sampleCashbackVal = formatCurrency(sampleEarning * 0.01);
 
   // Helper estimation for cashback
   const calculatedCashbackVal = parseFloat(cashbackRate) || 0;
-  const sampleCashbackReturn = (200 * (calculatedCashbackVal / 100)).toFixed(2);
+  const sampleCashbackReturn = formatCurrency(200 * (calculatedCashbackVal / 100));
 
   if (org === undefined) {
     return (
@@ -207,7 +208,25 @@ export default function LoyaltyModal() {
               <TouchableOpacity
                 key={tab}
                 activeOpacity={0.8}
-                onPress={() => setActiveTab(tab)}
+                onPress={() => {
+                  const originalType = org?.loyaltyType || "points";
+                  if (tab !== originalType) {
+                    Alert.alert(
+                      "⚠️ Warning: Loyalty Change",
+                      "Changing your customer loyalty strategy will wipe all existing customer loyalty balances and rewards history. Please inform your customers of this change first to avoid them getting upset and losing their business.\n\nAre you sure you want to proceed?",
+                      [
+                        { text: "Discard", style: "cancel" },
+                        { 
+                          text: "Proceed", 
+                          style: "destructive", 
+                          onPress: () => setActiveTab(tab) 
+                        }
+                      ]
+                    );
+                  } else {
+                    setActiveTab(tab);
+                  }
+                }}
                 style={[
                   styles.tabButton,
                   {
@@ -264,7 +283,7 @@ export default function LoyaltyModal() {
               <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
               <View row align="center" justify="space-between">
                 <Text variant="caption" color="textSecondary">Customer spends:</Text>
-                <Text variant="bodySm" weight="bold">R 150.00</Text>
+                <Text variant="bodySm" weight="bold">{formatCurrency(150)}</Text>
               </View>
               <View row align="center" justify="space-between" style={{ marginTop: 2 }}>
                 <Text variant="caption" color="textSecondary">Points accumulated:</Text>
@@ -275,7 +294,7 @@ export default function LoyaltyModal() {
               <View row align="center" justify="space-between" style={{ marginTop: 2 }}>
                 <Text variant="caption" color="textSecondary">Cash value credit (at R0.01/pt):</Text>
                 <Text variant="bodySm" weight="bold" color="successText">
-                  R {sampleCashbackVal}
+                  {sampleCashbackVal}
                 </Text>
               </View>
             </Card>
@@ -432,7 +451,7 @@ export default function LoyaltyModal() {
               <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
               <View row align="center" justify="space-between">
                 <Text variant="caption" color="textSecondary">Sale total receipt cost:</Text>
-                <Text variant="bodySm" weight="bold">R 200.00</Text>
+                <Text variant="bodySm" weight="bold">{formatCurrency(200)}</Text>
               </View>
               <View row align="center" justify="space-between" style={{ marginTop: 2 }}>
                 <Text variant="caption" color="textSecondary">Rebate rate percentage:</Text>
@@ -443,7 +462,7 @@ export default function LoyaltyModal() {
               <View row align="center" justify="space-between" style={{ marginTop: 2 }}>
                 <Text variant="caption" color="textSecondary">Credited to customer wallet:</Text>
                 <Text variant="bodySm" weight="bold" color="successText">
-                  R {sampleCashbackReturn}
+                  {sampleCashbackReturn}
                 </Text>
               </View>
             </Card>

@@ -93,7 +93,7 @@ function IndexContent() {
   }
 
   // 4. Authenticated POS: Redirect to Tabs!
-  return <Redirect href="/(tabs)" />;
+  return <Redirect href="/(tabs)/operations" />;
 }
 
 export default function Index() {

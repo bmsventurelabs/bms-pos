@@ -133,6 +133,8 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       onChange={handleSheetChanges}
       enablePanDownToClose
       backdropComponent={renderBackdrop}
+      keyboardBehavior="interactive"
+      keyboardBlurBehavior="restore"
       backgroundStyle={[
         styles.sheetBackground,
         {

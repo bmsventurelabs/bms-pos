@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from "react";
+import { formatCurrency } from "@/lib/formatters";
 import { StyleSheet, ScrollView, TextInput, TouchableOpacity, ActivityIndicator, Modal, KeyboardAvoidingView, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Search, Plus, Tag, X, Save, Trash2, Clock, Layers, TrendingUp, Archive, RefreshCw } from "lucide-react-native";
+import { useRouter } from "expo-router";
+import { Search, Plus, Tag, X, Save, Trash2, Clock, Layers, TrendingUp, Archive, RefreshCw, ChevronRight, Package, Sparkles, Settings } from "lucide-react-native";
 import { useOfflineQuery } from "@/hooks/useOfflineQuery";
 import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { useConnection } from "@/context/ConnectionContext";
@@ -20,6 +22,7 @@ import { Spacing, Radius } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
 import { api } from "../../../../../convex/_generated/api";
 import { Tabs } from "@/components/ui/Tabs";
+import { BottomSheet } from "@/components/ui/BottomSheet";
 
 interface Product {
   _id: string;
@@ -45,6 +48,7 @@ interface Product {
 }
 
 export default function CatalogScreen() {
+  const router = useRouter();
   const insets = useSafeAreaInsets();
   const theme = useThemeColors();
   const { isDark } = useTheme();
@@ -55,7 +59,8 @@ export default function CatalogScreen() {
 
   // Offline context hooks
   const { isOnline } = useConnection();
-  const { addOfflineOpToQueue } = useSync();
+  const { addOfflineOpToQueue, offlineQueue, offlineOpsQueue, triggerManualSync } = useSync();
+  const pendingCount = (offlineQueue?.length || 0) + (offlineOpsQueue?.length || 0);
 
   // Queries & Mutations with offline AsyncStorage cache fallback
   const { data: productsList, isOfflineData: isProductsOffline } = useOfflineQuery<Product[]>(
@@ -134,6 +139,7 @@ export default function CatalogScreen() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<Product | null>(null);
   const [activeModalTab, setActiveModalTab] = useState<"general" | "pricing" | "stock">("general");
+  const [isAddonModalOpen, setIsAddonModalOpen] = useState(false);
 
   // Form Fields State
   const [name, setName] = useState("");
@@ -146,7 +152,9 @@ export default function CatalogScreen() {
 
   // Modifiers Added One-by-One State
   const [addons, setAddons] = useState<string[]>([]);
-  const [newAddon, setNewAddon] = useState("");
+  const [newAddonName, setNewAddonName] = useState("");
+  const [newAddonCost, setNewAddonCost] = useState("");
+  const [newAddonPrice, setNewAddonPrice] = useState("");
 
   // Stock History popup and log states
   const [stockHistory, setStockHistory] = useState<any[]>([]);
@@ -177,7 +185,9 @@ export default function CatalogScreen() {
     setCost("0");
     setQtyAvailable("");
     setAddons([]);
-    setNewAddon("");
+    setNewAddonName("");
+    setNewAddonCost("");
+    setNewAddonPrice("");
     setStockHistory([]);
     setAdjustmentPopupOpen(false);
     setErrors({});
@@ -198,7 +208,9 @@ export default function CatalogScreen() {
     setCost(item.cost !== undefined ? String(item.cost) : "0");
     setQtyAvailable(item.qtyAvailable !== undefined ? String(item.qtyAvailable) : "");
     setAddons(item.addons || []);
-    setNewAddon("");
+    setNewAddonName("");
+    setNewAddonCost("");
+    setNewAddonPrice("");
     setStockHistory(item.stockHistory || []);
     setAdjustmentPopupOpen(false);
     setErrors({});
@@ -459,30 +471,91 @@ export default function CatalogScreen() {
 
   return (
     <View flex bg="background" style={{ paddingTop: Platform.OS === "ios" ? insets.top : Spacing.md }}>
-      {/* 1. Header */}
+      {/* 1. Consistent Topbar Header */}
       <View 
         row 
         align="center" 
         justify="space-between" 
         paddingX="lg" 
-        paddingY="md"
+        paddingY="sm"
         border="bottom"
-        style={{ height: 60, borderBottomColor: theme.border }}
+        style={{ height: 56, borderBottomColor: theme.border }}
       >
-        <Text variant="h3" weight="bold">Catalogue & Stock{isProductsOffline ? " (Offline)" : ""}</Text>
-        <Button 
-          variant="soft" 
-          size="sm" 
-          iconLeft={<Plus size={16} color={theme.primary} />}
-          label="Add Item" 
-          onPress={handleOpenAdd}
-          style={{ height: 36, borderRadius: Radius.xl }}
-        />
+        {/* Left: Page Title */}
+        <Text variant="h3" weight="bold">Inventory</Text>
+
+        {/* Right Items */}
+        <View row align="center" gap="sm">
+          {/* Add Item */}
+          <Button 
+            variant="solid" 
+            size="sm" 
+            iconLeft={<Plus size={14} color="white" />}
+            label="Add Item" 
+            onPress={handleOpenAdd}
+            style={{ borderRadius: Radius.full, height: 32 }}
+          />
+          {/* Sync status */}
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={triggerManualSync}
+            style={{
+              backgroundColor: theme.primaryLight,
+              width: 34,
+              height: 34,
+              borderRadius: Radius.full,
+              alignItems: "center",
+              justifyContent: "center",
+              borderWidth: 1,
+              borderColor: theme.primary,
+              position: "relative"
+            }}
+          >
+            <RefreshCw size={16} color={theme.primary} />
+            {pendingCount > 0 && (
+              <View
+                centered
+                style={{
+                  position: "absolute",
+                  top: -2,
+                  right: -2,
+                  backgroundColor: theme.error,
+                  borderRadius: 8,
+                  width: 16,
+                  height: 16,
+                }}
+              >
+                <Text variant="caption" color="white" weight="bold" style={{ fontSize: 8 }}>
+                  {pendingCount}
+                </Text>
+              </View>
+            )}
+          </TouchableOpacity>
+
+          {/* Settings Icon */}
+          <TouchableOpacity
+            activeOpacity={0.7}
+            onPress={() => router.push("/settings" as any)}
+            style={{
+              backgroundColor: theme.black,
+              width: 34,
+              height: 34,
+              borderRadius: Radius.full,
+              alignItems: "center",
+              justifyContent: "center",
+              borderWidth: 1,
+              borderColor: theme.black
+            }}
+          >
+            <Settings size={18} color={theme.white} />
+          </TouchableOpacity>
+        </View>
       </View>
 
-      {/* 2. Search & Filter Bar */}
-      <View paddingX="lg" style={{ marginTop: Spacing.md }}>
+      {/* 2. Search & Filter Bar with Sleek Archive toggle next to it */}
+      <View paddingX="lg" row gap="sm" align="center" style={{ marginTop: Spacing.md }}>
         <View 
+          flex
           row 
           align="center" 
           bg="panel" 
@@ -504,6 +577,24 @@ export default function CatalogScreen() {
             </TouchableOpacity>
           ) : null}
         </View>
+
+        {/* Sleek Archive icon button */}
+        <TouchableOpacity
+          activeOpacity={0.7}
+          onPress={() => setShowArchived(!showArchived)}
+          style={{
+            backgroundColor: showArchived ? theme.primaryLight : theme.panel,
+            borderColor: showArchived ? theme.primary : theme.border,
+            borderWidth: 1,
+            width: 48,
+            height: 48,
+            borderRadius: Radius.xl,
+            alignItems: "center",
+            justifyContent: "center"
+          }}
+        >
+          <Archive size={20} color={showArchived ? theme.primaryText : theme.textMuted} />
+        </TouchableOpacity>
       </View>
 
       {/* 3. Segmented Slider Tabs Toggle */}
@@ -542,44 +633,12 @@ export default function CatalogScreen() {
         </View>
       </View>
 
-      {/* 3b. Archived Items Toggle */}
-      <View paddingX="lg" style={{ marginTop: Spacing.sm }} row align="center" justify="space-between">
-        <Text variant="caption" color="textSecondary" weight="medium">
-          Filter: active items only
-        </Text>
-        <TouchableOpacity
-          activeOpacity={0.8}
-          onPress={() => setShowArchived(!showArchived)}
-          style={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: Spacing.xs,
-            paddingHorizontal: Spacing.sm,
-            paddingVertical: 6,
-            borderRadius: Radius.lg,
-            borderWidth: 1,
-            borderColor: showArchived ? theme.primary : theme.border,
-            backgroundColor: showArchived ? theme.primaryLight : theme.panel,
-          }}
-        >
-          <Archive size={12} color={showArchived ? theme.primaryText : theme.textMuted} />
-          <Text 
-            variant="caption" 
-            weight="bold" 
-            style={{ 
-              color: showArchived ? theme.primaryText : theme.textSecondary,
-              fontSize: 11
-            }}
-          >
-            {showArchived ? "Archived Shown" : "Show Archived"}
-          </Text>
-        </TouchableOpacity>
-      </View>
 
       {/* 4. Scrollable Catalogue Grid */}
       <ScrollView 
         showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ padding: Spacing.lg, paddingBottom: Spacing.xl + 40, gap: Spacing.md }}
+        contentContainerStyle={{ paddingBottom: Spacing.xl + 40 }}
+        style={{ flex: 1 }}
       >
         {productsList === undefined ? (
           <View centered style={{ paddingVertical: Spacing.xl * 2 }}>
@@ -594,92 +653,109 @@ export default function CatalogScreen() {
             </Text>
           </View>
         ) : (
-          filteredItems?.map((item) => {
-            const cost = item.cost || 0;
-            const price = item.price || 0;
-            const isLowStock = activeTab === "products" && (item.qtyAvailable || 0) < 5;
+          <View style={{ width: "100%", marginTop: Spacing.md }}>
+            {filteredItems?.map((item, index) => {
+              const isLast = index === filteredItems.length - 1;
+              const cost = item.cost || 0;
+              const price = item.price || 0;
+              const isLowStock = activeTab === "products" && (item.qtyAvailable || 0) < 5;
 
-            return (
-              <TouchableOpacity
-                key={item._id}
-                activeOpacity={0.8}
-                onPress={() => handleOpenEdit(item)}
-              >
-                <Card 
-                  border 
-                  style={[
-                    styles.rosterCard, 
-                    { 
-                      borderColor: theme.border, 
-                      backgroundColor: theme.surface,
-                      borderRadius: Radius.xl,
-                      padding: Spacing.md,
-                      opacity: item.archived ? 0.6 : 1,
-                    }
-                  ]}
+              return (
+                <TouchableOpacity
+                  key={item._id}
+                  activeOpacity={0.7}
+                  onPress={() => handleOpenEdit(item)}
+                  style={{
+                    paddingHorizontal: Spacing.lg,
+                    paddingVertical: Spacing.md,
+                    borderBottomWidth: isLast ? 0 : 1,
+                    borderBottomColor: theme.border,
+                    opacity: item.archived ? 0.6 : 1,
+                  }}
                 >
                   <View row justify="space-between" align="center">
-                    <View gap="xs" style={{ flex: 1, paddingRight: Spacing.sm }}>
-                      <Text variant="body" weight="bold">{item.name}</Text>
-                      {item.description ? (
-                        <Text variant="caption" color="textSecondary" numberOfLines={1}>
-                          {item.description}
-                        </Text>
-                      ) : null}
+                    <View row align="center" gap="sm" style={{ flex: 1 }}>
+                      <View centered rounded="lg" style={{ 
+                        width: 36, 
+                        height: 36, 
+                        backgroundColor: item.archived 
+                          ? (isDark ? "#384252" : "#F3F4F6")
+                          : item.type === "service" 
+                            ? (isDark ? "#312E81" : "#EEF2FF") 
+                            : (isDark ? "#064E3B" : "#D1FAE5")
+                      }}>
+                        {item.type === "service" ? (
+                          <Sparkles size={16} color={item.archived ? theme.textMuted : "#6366F1"} />
+                        ) : (
+                          <Package size={16} color={item.archived ? theme.textMuted : "#10B981"} />
+                        )}
+                      </View>
+                      <View style={{ flex: 1, marginRight: Spacing.sm }}>
+                        <View row align="center" gap="xs">
+                          <Text variant="bodySm" weight="bold">{item.name}</Text>
+                        </View>
+                        {item.description ? (
+                          <Text variant="caption" color="textSecondary" numberOfLines={1}>
+                            {item.description}
+                          </Text>
+                        ) : null}
+                      </View>
                     </View>
-                    
-                    <Text variant="body" weight="bold" color="primaryText">
-                      R {price.toFixed(2)}
-                    </Text>
-                  </View>
-                  
-                  <View row justify="space-between" align="center" style={{ marginTop: Spacing.sm }}>
-                    {item.archived ? (
-                      <View bg="panel" rounded="full" paddingX="md" paddingY="xs" style={{ backgroundColor: theme.errorLight }}>
-                        <Text variant="caption" color="error" weight="bold" style={{ fontSize: 9 }}>
-                          ARCHIVED
-                        </Text>
-                      </View>
-                    ) : activeTab === "products" ? (
-                      <View 
-                        row 
-                        align="center" 
-                        paddingX="md" 
-                        paddingY="xs" 
-                        rounded="full" 
-                        style={{ backgroundColor: isLowStock ? theme.errorLight : theme.successLight }}
-                      >
-                        <Text 
-                          variant="caption" 
-                          weight="bold" 
-                          style={{ 
-                            color: isLowStock ? theme.error : theme.successText, 
-                            fontSize: 10, 
-                          }}
-                        >
-                          {isLowStock ? "Few stock left" : "In Stock"}: {item.qtyAvailable || 0}
-                        </Text>
-                      </View>
-                    ) : (
-                      <View bg="panel" rounded="full" paddingX="md" paddingY="xs">
-                        <Text variant="caption" color="textSecondary" weight="bold" style={{ fontSize: 9 }}>
-                          SERVICE
-                        </Text>
-                      </View>
-                    )}
 
-                    {item.addons && item.addons.length > 0 && (
-                      <View bg="panel" rounded="full" paddingX="sm" paddingY="xs">
-                        <Text variant="caption" color="textMuted" style={{ fontSize: 8 }}>
-                          {item.addons.length} extras configured
+                    <View row align="center" gap="xs">
+                      <View style={{ alignItems: "flex-end", marginRight: Spacing.xs }}>
+                        <Text variant="body" weight="bold" color="primaryText">
+                          {formatCurrency(price)}
                         </Text>
+                        
+                        <View row gap="xs" align="center" style={{ marginTop: 2 }}>
+                          {item.archived ? (
+                            <View bg="panel" rounded="full" paddingX="xs" style={{ backgroundColor: theme.errorLight }}>
+                              <Text variant="caption" color="error" weight="bold" style={{ fontSize: 7 }}>
+                                ARCHIVED
+                              </Text>
+                            </View>
+                          ) : item.type === "product" ? (
+                            <View 
+                              paddingX="xs" 
+                              rounded="full" 
+                              style={{ backgroundColor: isLowStock ? theme.errorLight : theme.successLight }}
+                            >
+                              <Text 
+                                variant="caption" 
+                                weight="bold" 
+                                style={{ 
+                                  color: isLowStock ? theme.error : theme.successText, 
+                                  fontSize: 7, 
+                                }}
+                              >
+                                {isLowStock ? "Few left" : "In Stock"}: {item.qtyAvailable || 0}
+                              </Text>
+                            </View>
+                          ) : (
+                            <View bg="panel" rounded="full" paddingX="xs">
+                              <Text variant="caption" color="textSecondary" weight="bold" style={{ fontSize: 7 }}>
+                                SERVICE
+                              </Text>
+                            </View>
+                          )}
+
+                          {item.addons && item.addons.length > 0 && (
+                            <View bg="panel" rounded="full" paddingX="xs">
+                              <Text variant="caption" color="textMuted" style={{ fontSize: 7 }}>
+                                {item.addons.length} extras
+                              </Text>
+                            </View>
+                          )}
+                        </View>
                       </View>
-                    )}
+                      <ChevronRight size={16} color={theme.textMuted} />
+                    </View>
                   </View>
-                </Card>
-              </TouchableOpacity>
-            );
-          })
+                </TouchableOpacity>
+              );
+            })}
+          </View>
         )}
       </ScrollView>
 
@@ -795,30 +871,18 @@ export default function CatalogScreen() {
                       </View>
                     ) : (
                       <Text variant="caption" color="textMuted" style={{ marginVertical: Spacing.xs }}>
-                        No modifiers configured yet. Add them one by one below.
+                        No modifiers configured yet. Press Add Modifier to configure.
                       </Text>
                     )}
 
-                    <View row gap="sm" align="center" style={{ width: "100%", marginTop: Spacing.xs }}>
-                      <Input
-                        placeholder="e.g. Tire Shine (+R20)"
-                        value={newAddon}
-                        onChangeText={setNewAddon}
-                        containerStyle={{ flex: 1 }}
-                      />
-                      <Button
-                        variant="soft"
-                        color="primary"
-                        label="Add"
-                        onPress={() => {
-                          if (newAddon.trim()) {
-                            setAddons([...addons, newAddon.trim()]);
-                            setNewAddon("");
-                          }
-                        }}
-                        style={{ height: 48, borderRadius: Radius["2xl"] }}
-                      />
-                    </View>
+                    <Button 
+                      variant="soft" 
+                      size="sm" 
+                      iconLeft={<Plus size={14} color={theme.primary} />}
+                      label="Add Modifier" 
+                      onPress={() => setIsAddonModalOpen(true)}
+                      style={{ borderRadius: Radius.xl, alignSelf: "flex-start", marginTop: Spacing.xs }}
+                    />
                   </View>
                 </View>
               )}
@@ -868,8 +932,8 @@ export default function CatalogScreen() {
                       <TrendingUp size={20} color={calculatedProfit >= 0 ? theme.successText : theme.error} />
                       <Text variant="bodySm" weight="bold" color={calculatedProfit >= 0 ? "successText" : "error"}>
                         {calculatedProfit >= 0 
-                          ? `You make R ${calculatedProfit.toFixed(2)} profit! (${calculatedMargin.toFixed(0)}% profit margin)`
-                          : `Selling at a loss of R ${Math.abs(calculatedProfit).toFixed(2)}`}
+                          ? `You make ${formatCurrency(calculatedProfit)} profit! (${calculatedMargin.toFixed(0)}% profit margin)`
+                          : `Selling at a loss of ${formatCurrency(Math.abs(calculatedProfit))}`}
                       </Text>
                     </View>
                   </Card>
@@ -1035,7 +1099,8 @@ export default function CatalogScreen() {
             centered 
             style={{ 
               backgroundColor: "rgba(0,0,0,0.5)", 
-              padding: Spacing.lg 
+              padding: Spacing.lg,
+              paddingBottom: 120
             }}
           >
             <Card 
@@ -1049,114 +1114,262 @@ export default function CatalogScreen() {
                 gap: Spacing.md
               }}
             >
-              {/* PopUp Header */}
-              <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
-                <Text variant="body" weight="bold">Record Stock Adjustment</Text>
-                <TouchableOpacity onPress={() => setAdjustmentPopupOpen(false)}>
-                  <X size={16} color={theme.textMuted} />
-                </TouchableOpacity>
-              </View>
-
-              {/* Selection buttons */}
-              <View gap="sm">
-                <Text variant="bodySm" weight="medium" color="textSecondary">Adjustment Method</Text>
-                <View row gap="xs" style={{ width: "100%" }}>
-                  {(["addition", "subtraction", "correction"] as const).map((method) => (
-                    <TouchableOpacity
-                      key={method}
-                      activeOpacity={0.8}
-                      onPress={() => setAdjustmentType(method)}
-                      style={{
-                        flex: 1,
-                        paddingVertical: Spacing.sm,
-                        alignItems: "center",
-                        borderRadius: Radius.lg,
-                        borderWidth: 1.5,
-                        borderColor: adjustmentType === method ? theme.primary : theme.border,
-                        backgroundColor: adjustmentType === method ? theme.primaryLight : theme.panel
+              <KeyboardAvoidingView
+                behavior={Platform.OS === "ios" ? "padding" : "height"}
+                style={{ width: "100%" }}
+              >
+                <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: Spacing.md }}>
+                  {/* PopUp Header */}
+                  <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
+                    <Text variant="body" weight="bold">Record Stock Adjustment</Text>
+                    <TouchableOpacity 
+                      activeOpacity={0.7}
+                      onPress={() => setAdjustmentPopupOpen(false)}
+                      style={{ 
+                        backgroundColor: theme.panel, 
+                        width: 28, 
+                        height: 28, 
+                        borderRadius: Radius.full, 
+                        alignItems: "center", 
+                        justifyContent: "center",
+                        borderWidth: 1,
+                        borderColor: theme.border
                       }}
                     >
-                      <Text 
-                        variant="caption" 
-                        weight="bold" 
-                        style={{ 
-                          color: adjustmentType === method ? theme.primaryText : theme.textSecondary,
-                          fontSize: 11
-                        }}
-                      >
-                        {method === "addition" ? "Restock (+)" 
-                          : method === "subtraction" ? "Shrinkage (-)" 
-                          : "Correction (=)"}
-                      </Text>
+                      <X size={14} color={theme.text} />
                     </TouchableOpacity>
-                  ))}
-                </View>
-              </View>
+                  </View>
 
-              {/* Input fields */}
-              <View gap="md">
-                <Input
-                  label="Adjustment Quantity"
-                  placeholder="e.g. 10"
-                  value={adjustmentQty}
-                  onChangeText={setAdjustmentQty}
-                  keyboardType="numeric"
-                  autoFocus={true}
-                />
-                <Input
-                  label="Reason / Reference (Optional)"
-                  placeholder="e.g. Supplier delivery or damage"
-                  value={adjustmentReason}
-                  onChangeText={setAdjustmentReason}
-                />
-              </View>
+                  {/* Selection buttons */}
+                  <View gap="sm">
+                    <Text variant="bodySm" weight="medium" color="textSecondary">Adjustment Method</Text>
+                    <View row gap="xs" style={{ width: "100%" }}>
+                      {(["addition", "subtraction", "correction"] as const).map((method) => (
+                        <TouchableOpacity
+                          key={method}
+                          activeOpacity={0.8}
+                          onPress={() => setAdjustmentType(method)}
+                          style={{
+                            flex: 1,
+                            paddingVertical: Spacing.sm,
+                            alignItems: "center",
+                            borderRadius: Radius.lg,
+                            borderWidth: 1.5,
+                            borderColor: adjustmentType === method ? theme.primary : theme.border,
+                            backgroundColor: adjustmentType === method ? theme.primaryLight : theme.panel
+                          }}
+                        >
+                          <Text 
+                            variant="caption" 
+                            weight="bold" 
+                            style={{ 
+                              color: adjustmentType === method ? theme.primaryText : theme.textSecondary,
+                              fontSize: 11
+                            }}
+                          >
+                            {method === "addition" ? "Restock (+)" 
+                              : method === "subtraction" ? "Shrinkage (-)" 
+                              : "Correction (=)"}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
 
-              {/* Action Buttons */}
-              <View row gap="sm" style={{ width: "100%", marginTop: Spacing.sm }}>
-                <Button
-                  variant="soft"
-                  color="neutral"
-                  label="Cancel"
-                  style={{ flex: 1, borderRadius: Radius.xl }}
-                  onPress={() => setAdjustmentPopupOpen(false)}
-                />
-                <Button
-                  variant="solid"
-                  color="primary"
-                  label="Apply"
-                  style={{ flex: 2, borderRadius: Radius.xl }}
-                  onPress={() => {
-                    const amount = parseInt(adjustmentQty);
-                    if (isNaN(amount) || amount <= 0) {
-                      showToast("Please enter a valid quantity", "error");
-                      return;
-                    }
-                    const currentQty = parseInt(qtyAvailable) || 0;
-                    let newQty = currentQty;
-                    if (adjustmentType === "addition") {
-                      newQty = currentQty + amount;
-                    } else if (adjustmentType === "subtraction") {
-                      newQty = Math.max(0, currentQty - amount);
-                    } else {
-                      newQty = amount;
-                    }
+                  {/* Input fields */}
+                  <View gap="md">
+                    <Input
+                      label="Adjustment Quantity"
+                      placeholder="e.g. 10"
+                      value={adjustmentQty}
+                      onChangeText={setAdjustmentQty}
+                      keyboardType="numeric"
+                      autoFocus={true}
+                    />
+                    <Input
+                      label="Reason / Reference (Optional)"
+                      placeholder="e.g. Supplier delivery or damage"
+                      value={adjustmentReason}
+                      onChangeText={setAdjustmentReason}
+                    />
+                  </View>
 
-                    const log = {
-                      type: adjustmentType,
-                      amount: amount,
-                      prevQty: currentQty,
-                      newQty: newQty,
-                      timestamp: Date.now(),
-                      reason: adjustmentReason.trim() || undefined,
-                    };
+                  {/* Action Buttons */}
+                  <View row gap="sm" style={{ width: "100%", marginTop: Spacing.sm }}>
+                    <Button
+                      variant="soft"
+                      color="neutral"
+                      label="Cancel"
+                      style={{ flex: 1, borderRadius: Radius.xl }}
+                      onPress={() => setAdjustmentPopupOpen(false)}
+                    />
+                    <Button
+                      variant="solid"
+                      color="primary"
+                      label="Apply"
+                      style={{ flex: 2, borderRadius: Radius.xl }}
+                      onPress={() => {
+                        const amount = parseInt(adjustmentQty);
+                        if (isNaN(amount) || amount <= 0) {
+                          showToast("Please enter a valid quantity", "error");
+                          return;
+                        }
+                        const currentQty = parseInt(qtyAvailable) || 0;
+                        let newQty = currentQty;
+                        if (adjustmentType === "addition") {
+                          newQty = currentQty + amount;
+                        } else if (adjustmentType === "subtraction") {
+                          newQty = Math.max(0, currentQty - amount);
+                        } else {
+                          newQty = amount;
+                        }
 
-                    setQtyAvailable(String(newQty));
-                    setStockHistory([...stockHistory, log]);
-                    setAdjustmentPopupOpen(false);
-                    showToast("Stock adjustment applied", "success");
-                  }}
-                />
-              </View>
+                        const log = {
+                          type: adjustmentType,
+                          amount: amount,
+                          prevQty: currentQty,
+                          newQty: newQty,
+                          timestamp: Date.now(),
+                          reason: adjustmentReason.trim() || undefined,
+                        };
+
+                        setQtyAvailable(String(newQty));
+                        setStockHistory([...stockHistory, log]);
+                        setAdjustmentPopupOpen(false);
+                        showToast("Stock adjustment applied", "success");
+                      }}
+                    />
+                  </View>
+                </ScrollView>
+              </KeyboardAvoidingView>
+            </Card>
+          </View>
+        </Modal>
+
+        {/* Addon Modifier Popup Modal */}
+        <Modal
+          visible={isAddonModalOpen}
+          animationType="fade"
+          transparent={true}
+          onRequestClose={() => setIsAddonModalOpen(false)}
+        >
+          <View 
+            flex 
+            centered 
+            style={{ 
+              backgroundColor: "rgba(0,0,0,0.5)", 
+              padding: Spacing.lg,
+              paddingBottom: 120
+            }}
+          >
+            <Card 
+              border 
+              style={{ 
+                width: "100%", 
+                maxWidth: 380, 
+                padding: Spacing.lg, 
+                borderColor: theme.border,
+                backgroundColor: theme.background,
+                gap: Spacing.md
+              }}
+            >
+              <KeyboardAvoidingView
+                behavior={Platform.OS === "ios" ? "padding" : "height"}
+                style={{ width: "100%" }}
+              >
+                <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: Spacing.md }}>
+                  {/* PopUp Header */}
+                  <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
+                    <Text variant="body" weight="bold">Add New Extra / Modifier</Text>
+                    <TouchableOpacity 
+                      activeOpacity={0.7}
+                      onPress={() => setIsAddonModalOpen(false)}
+                      style={{ 
+                        backgroundColor: theme.panel, 
+                        width: 28, 
+                        height: 28, 
+                        borderRadius: Radius.full, 
+                        alignItems: "center", 
+                        justifyContent: "center",
+                        borderWidth: 1,
+                        borderColor: theme.border
+                      }}
+                    >
+                      <X size={14} color={theme.text} />
+                    </TouchableOpacity>
+                  </View>
+
+                  {(() => {
+                    const costVal = parseFloat(newAddonCost) || 0;
+                    const priceVal = parseFloat(newAddonPrice) || 0;
+                    const profitVal = priceVal - costVal;
+                    return (
+                      <View gap="sm">
+                        <Input
+                          placeholder="e.g. Tire Shine"
+                          label="Addon Modifier Name"
+                          value={newAddonName}
+                          onChangeText={setNewAddonName}
+                          autoFocus={true}
+                        />
+
+                        <View row gap="sm" style={{ width: "100%" }}>
+                          <Input
+                            placeholder="5"
+                            label="Supply Cost"
+                            value={newAddonCost}
+                            onChangeText={setNewAddonCost}
+                            keyboardType="numeric"
+                            iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
+                            containerStyle={{ flex: 1 }}
+                          />
+                          <Input
+                            placeholder="20"
+                            label="Selling Price"
+                            value={newAddonPrice}
+                            onChangeText={setNewAddonPrice}
+                            keyboardType="numeric"
+                            iconLeft={<Text variant="caption" weight="bold" color="textSecondary">R</Text>}
+                            containerStyle={{ flex: 1 }}
+                          />
+                        </View>
+
+                        <View row justify="space-between" align="center" style={{ paddingVertical: 4 }}>
+                          <Text variant="caption" color="textSecondary" weight="medium">Addon Profit Margin:</Text>
+                          <Text variant="bodySm" weight="bold" color={profitVal >= 0 ? "successText" : "error"}>
+                            {profitVal >= 0 
+                              ? `${formatCurrency(profitVal)} Profit` 
+                              : `${formatCurrency(Math.abs(profitVal))} Loss`}
+                          </Text>
+                        </View>
+
+                        <Button
+                          variant="solid"
+                          color="primary"
+                          label="Add Modifier to List"
+                          onPress={() => {
+                            if (!newAddonName.trim()) {
+                              showToast("Please enter a name for the addon", "error");
+                              return;
+                            }
+                            const prc = parseFloat(newAddonPrice) || 0;
+                            const cst = parseFloat(newAddonCost) || 0;
+                            const prof = prc - cst;
+                            const formatted = `${newAddonName.trim()} (+${formatCurrency(prc)}, Cost: ${formatCurrency(cst)}, Profit: ${formatCurrency(prof)})`;
+                            setAddons([...addons, formatted]);
+                            setNewAddonName("");
+                            setNewAddonCost("");
+                            setNewAddonPrice("");
+                            setIsAddonModalOpen(false);
+                            showToast("Addon modifier added to item list", "success");
+                          }}
+                          style={{ height: 44, borderRadius: Radius.xl, marginTop: Spacing.sm }}
+                        />
+                      </View>
+                    );
+                  })()}
+                </ScrollView>
+              </KeyboardAvoidingView>
             </Card>
           </View>
         </Modal>
