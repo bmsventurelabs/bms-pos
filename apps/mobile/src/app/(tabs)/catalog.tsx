@@ -59,8 +59,7 @@ export default function CatalogScreen() {
 
   // Offline context hooks
   const { isOnline } = useConnection();
-  const { addOfflineOpToQueue, offlineQueue, offlineOpsQueue, triggerManualSync } = useSync();
-  const pendingCount = (offlineQueue?.length || 0) + (offlineOpsQueue?.length || 0);
+  const { addOfflineOpToQueue } = useSync();
 
   // Queries & Mutations with offline AsyncStorage cache fallback
   const { data: productsList, isOfflineData: isProductsOffline } = useOfflineQuery<Product[]>(
@@ -491,46 +490,11 @@ export default function CatalogScreen() {
             variant="solid" 
             size="sm" 
             iconLeft={<Plus size={14} color="white" />}
-            label="Add Item" 
+            label={activeTab === "products" ? "Add Product" : "Add Service"} 
             onPress={handleOpenAdd}
             style={{ borderRadius: Radius.full, height: 32 }}
           />
-          {/* Sync status */}
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={triggerManualSync}
-            style={{
-              backgroundColor: theme.primaryLight,
-              width: 34,
-              height: 34,
-              borderRadius: Radius.full,
-              alignItems: "center",
-              justifyContent: "center",
-              borderWidth: 1,
-              borderColor: theme.primary,
-              position: "relative"
-            }}
-          >
-            <RefreshCw size={16} color={theme.primary} />
-            {pendingCount > 0 && (
-              <View
-                centered
-                style={{
-                  position: "absolute",
-                  top: -2,
-                  right: -2,
-                  backgroundColor: theme.error,
-                  borderRadius: 8,
-                  width: 16,
-                  height: 16,
-                }}
-              >
-                <Text variant="caption" color="white" weight="bold" style={{ fontSize: 8 }}>
-                  {pendingCount}
-                </Text>
-              </View>
-            )}
-          </TouchableOpacity>
+
 
           {/* Settings Icon */}
           <TouchableOpacity

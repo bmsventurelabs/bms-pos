@@ -3,8 +3,7 @@ import { StyleSheet, ScrollView, TouchableOpacity, Platform, Alert } from "react
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery, useMutation } from "convex/react";
-import { Building, User, Lock, Sliders, Settings, Award, UserCheck, ArrowLeft, LogOut, Plus, Check, ShieldCheck, X, WifiOff, Smartphone, ChevronDown, Hash, ShoppingBag } from "lucide-react-native";
-import { useConnection } from "../context/ConnectionContext";
+import { Building, User, Lock, Sliders, Settings, Award, UserCheck, ArrowLeft, LogOut, Plus, Check, ShieldCheck, X, Smartphone, ChevronDown, Hash, ShoppingBag } from "lucide-react-native";
 
 // UI System Components & Theme
 import { View } from "@/components/ui/View";
@@ -31,7 +30,7 @@ export default function SettingsScreen() {
   const { activeOrg, memberships, setActiveOrgId } = useOrganization();
 
   // Connection persistent states
-  const { isManualOffline, setIsManualOffline } = useConnection();
+
   const updateOrderChannels = useMutation(api.organisations.updateOrderChannels);
 
   const { signOutAndClear } = useSecurity();
@@ -110,21 +109,7 @@ export default function SettingsScreen() {
       iconLeft: <ShieldCheck size={20} color={theme.textSecondary} />,
       onPress: () => router.push("/modals/terminal-security" as any),
     },
-    {
-      key: "offline",
-      label: `Force Offline Mode: ${isManualOffline ? "ACTIVE ⚠️" : "DISABLED"}`,
-      iconLeft: <WifiOff size={20} color={isManualOffline ? theme.warning : theme.textSecondary} />,
-      onPress: async () => {
-        const nextState = !isManualOffline;
-        await setIsManualOffline(nextState);
-        showToast(
-          nextState 
-            ? "POS operating in forced offline mode. All actions saved locally. ⚠️" 
-            : "Live online connection re-enabled. Syncing changes... ⚡",
-          nextState ? "info" : "success"
-        );
-      },
-    },
+
     {
       key: "business-settings",
       label: "Business Settings",

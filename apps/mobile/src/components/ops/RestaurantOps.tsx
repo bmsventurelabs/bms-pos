@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, forwardRef, useImperativeHandle } from "react";
 import { StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, KeyboardAvoidingView, Platform } from "react-native";
 import { Users, Plus, Play, X, Coffee, Sparkles, ShoppingBag, CheckCircle2, ShoppingCart } from "lucide-react-native";
 import { View } from "@/components/ui/View";
@@ -23,7 +23,11 @@ import { ProductCatalogSelector } from "@/components/ProductCatalogSelector";
 import { CheckoutWizard } from "@/components/CheckoutWizard";
 import { getChannelConfig, getOrderAge } from "./opsHelpers";
 
-export function RestaurantOps() {
+export interface RestaurantOpsHandle {
+  openTakeawayOrder: () => void;
+}
+
+export const RestaurantOps = forwardRef<RestaurantOpsHandle, {}>((_, ref) => {
   const theme = useThemeColors();
   const { isDark } = useTheme();
   const { showToast } = useToast();
@@ -115,6 +119,16 @@ export function RestaurantOps() {
     });
   }, [ordersList, customers]);
 
+  const resetTakeawayForm = () => {
+    setTakeawayCustomerId(null);
+    setTakeawayGuestName("");
+    setTakeawayItems({});
+    setTakeawayNotes("");
+    setIsTakeawayOrderModalOpen(true);
+  };
+
+  useImperativeHandle(ref, () => ({ openTakeawayOrder: resetTakeawayForm }));
+
   if (restaurantTables === undefined) {
     return <View centered flex style={{ padding: Spacing.xl }}><ActivityIndicator size="large" color={theme.primary} /><Text variant="bodySm" color="textSecondary" style={{ marginTop: Spacing.sm }}>Loading dining floor plan...</Text></View>;
   }
@@ -174,20 +188,11 @@ export function RestaurantOps() {
                 );
               })}
             </View>
-            <Button variant="soft" color="primary" size="lg" iconLeft={<ShoppingBag size={18} color={theme.primary} />} label="New Takeaway Order"
-              onPress={() => { setTakeawayCustomerId(null); setTakeawayGuestName(""); setTakeawayItems({}); setTakeawayNotes(""); setIsTakeawayOrderModalOpen(true); }}
-              style={{ borderRadius: Radius.xl, marginTop: Spacing.sm }} />
           </>
         ) : (
           <View gap="md">
-            <View row justify="space-between" align="center">
-              <Text variant="body" weight="bold">Takeaway Queue</Text>
-              <Button variant="solid" color="primary" size="sm" iconLeft={<Plus size={14} color="white" />} label="New Order"
-                onPress={() => { setTakeawayCustomerId(null); setTakeawayGuestName(""); setTakeawayItems({}); setTakeawayNotes(""); setIsTakeawayOrderModalOpen(true); }}
-                style={{ borderRadius: Radius.full, height: 32 }} />
-            </View>
             {takeawayOrders.length === 0 ? (
-              <View centered style={{ paddingVertical: Spacing.xl }}><ShoppingBag size={32} color={theme.textMuted} /><Text variant="bodySm" color="textMuted" style={{ marginTop: Spacing.sm }}>No active takeaway orders</Text><Text variant="caption" color="textMuted">Tap "New Order" to create one</Text></View>
+              <View centered style={{ paddingVertical: Spacing.xl }}><ShoppingBag size={32} color={theme.textMuted} /><Text variant="bodySm" color="textMuted" style={{ marginTop: Spacing.sm }}>No active takeaway orders</Text></View>
             ) : takeawayOrders.map((order: any) => (
               <TouchableOpacity key={order._id} activeOpacity={0.8} onPress={() => { setSelectedOrder(order); setIsOrderDetailModalOpen(true); }}>
                 <Card border style={{ padding: Spacing.md, borderRadius: Radius.xl, borderColor: theme.border, backgroundColor: theme.surface }}>
@@ -551,7 +556,7 @@ export function RestaurantOps() {
       </BottomSheet>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
 

@@ -9,7 +9,7 @@ import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { useConnection } from "@/context/ConnectionContext";
 import { useSync } from "@/context/SyncContext";
 import { setCachedData } from "@/lib/storage";
-import { X, UserPlus, User, Search, Phone, Mail, Coins, Ticket, Sparkles, CreditCard, Save, Plus, ArrowUpRight, Camera, Edit2, Trash2, Clock, History, ChevronRight, RefreshCw, Settings } from "lucide-react-native";
+import { X, UserPlus, User, Search, Phone, Mail, Coins, Ticket, Sparkles, CreditCard, Save, Plus, ArrowUpRight, Camera, Edit2, Trash2, Clock, History, ChevronRight, Settings } from "lucide-react-native";
 import * as ImagePicker from "expo-image-picker";
 
 import { View } from "@/components/ui/View";
@@ -52,8 +52,7 @@ export default function CustomersScreen() {
   const { showToast } = useToast();
   
   const { isOnline } = useConnection();
-  const { addOfflineOpToQueue, offlineQueue, offlineOpsQueue, triggerManualSync } = useSync();
-  const pendingCount = (offlineQueue?.length || 0) + (offlineOpsQueue?.length || 0);
+  const { addOfflineOpToQueue } = useSync();
   
   const { activeOrgId, activeOrg } = useOrganization();
 
@@ -543,25 +542,7 @@ export default function CustomersScreen() {
             onPress={handleOpenAdd}
             style={{ borderRadius: Radius.full, height: 32 }}
           />
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={triggerManualSync}
-            style={{
-              backgroundColor: theme.primaryLight,
-              width: 34, height: 34,
-              borderRadius: Radius.full,
-              alignItems: "center", justifyContent: "center",
-              borderWidth: 1, borderColor: theme.primary,
-              position: "relative"
-            }}
-          >
-            <RefreshCw size={16} color={theme.primary} />
-            {pendingCount > 0 && (
-              <View centered style={{ position: "absolute", top: -2, right: -2, backgroundColor: theme.error, borderRadius: 8, width: 16, height: 16 }}>
-                <Text variant="caption" color="white" weight="bold" style={{ fontSize: 8 }}>{pendingCount}</Text>
-              </View>
-            )}
-          </TouchableOpacity>
+
           <TouchableOpacity
             activeOpacity={0.7}
             onPress={() => router.push("/settings" as any)}
@@ -953,7 +934,7 @@ export default function CustomersScreen() {
                   <View gap="md">
                     <Card border style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.sm, backgroundColor: theme.surface }}>
                       <View row align="center" justify="space-between" style={{ paddingBottom: Spacing.xs }}>
-                        <Text variant="bodySm" weight="bold">Car Wash Vehicles Registry</Text>
+                        <Text variant="bodySm" weight="bold">Vehicles</Text>
                         <Button variant="soft" color="primary" size="sm" label="Add Vehicle" iconLeft={<Plus size={14} color={theme.primary} />} onPress={() => { setVehiclePlateInput(""); setVehicleModelInput(""); setVehiclePopupOpen(true); }} style={{ borderRadius: Radius.lg, height: 32 }} />
                       </View>
                       <View style={{ height: 1, backgroundColor: theme.border }} />
@@ -973,9 +954,7 @@ export default function CustomersScreen() {
                             </View>
                             <View row justify="space-between" align="center" style={{ marginTop: 2 }}>
                               <Text variant="caption" color="textSecondary">{v.model || "Unknown Model"}</Text>
-                              <View bg="primaryLight" paddingX="xs" paddingY="xs" rounded="xl">
-                                <Text variant="caption" color="primaryText" weight="bold" style={{ fontSize: 9 }}>Car Wash Registry</Text>
-                              </View>
+
                             </View>
                           </View>
                         ))

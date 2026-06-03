@@ -5,13 +5,13 @@ import { useToast } from "@/components/ui/Toast";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useOrganization } from "@/context/OrganizationContext";
 import { useConnection } from "@/context/ConnectionContext";
-import { useSync } from "@/context/SyncContext";
 import { CheckoutWizard } from "@/components/CheckoutWizard";
 import { OpsHeader } from "@/components/ops/OpsHeader";
 import { CarWashOps } from "@/components/ops/CarWashOps";
 import type { CheckoutConfig } from "@/components/ops/CarWashOps";
 import { SalonOps } from "@/components/ops/SalonOps";
 import { RestaurantOps } from "@/components/ops/RestaurantOps";
+import type { RestaurantOpsHandle } from "@/components/ops/RestaurantOps";
 import { RetailOps } from "@/components/ops/RetailOps";
 import type { RetailOpsHandle } from "@/components/ops/RetailOps";
 
@@ -19,13 +19,13 @@ export default function OperationsScreen() {
   const insets = useSafeAreaInsets();
   const { activeOrg } = useOrganization();
   const { isOnline } = useConnection();
-  const { triggerManualSync } = useSync();
   const { showToast } = useToast();
 
   const businessType = activeOrg?.businessType || "car wash";
 
   const carWashRef = useRef<{ openAddVehicle: () => void }>(null);
   const retailRef = useRef<RetailOpsHandle>(null);
+  const restaurantRef = useRef<RestaurantOpsHandle>(null);
 
   // Generic checkout state shared by car wash and salon
   const [genericCheckoutOpen, setGenericCheckoutOpen] = useState(false);
@@ -46,24 +46,19 @@ export default function OperationsScreen() {
     setGenericCheckoutOpen(true);
   }, []);
 
-  const handleRefresh = useCallback(() => {
-    triggerManualSync?.();
-    showToast("Syncing operations board...", "success");
-  }, [triggerManualSync, showToast]);
-
   return (
     <View flex bg="background" style={{ paddingTop: insets.top }}>
       <OpsHeader
         businessType={businessType}
         isOnline={isOnline}
-        onRefresh={handleRefresh}
         onAddVehicle={businessType === "car wash" ? () => carWashRef.current?.openAddVehicle() : undefined}
         onNewOrder={businessType === "retail" ? () => retailRef.current?.openNewOrder() : undefined}
+        onNewTakeawayOrder={businessType === "restaurant" ? () => restaurantRef.current?.openTakeawayOrder() : undefined}
       />
 
       {businessType === "car wash" && <CarWashOps ref={carWashRef} onCheckout={handleCheckout} />}
       {businessType === "salon" && <SalonOps onCheckout={handleCheckout} />}
-      {businessType === "restaurant" && <RestaurantOps />}
+      {businessType === "restaurant" && <RestaurantOps ref={restaurantRef} />}
       {businessType === "retail" && <RetailOps ref={retailRef} />}
 
       {genericCheckoutOpen && (

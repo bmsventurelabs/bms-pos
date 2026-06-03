@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { formatCurrency } from "@/lib/formatters";
 import { StyleSheet, TouchableOpacity, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Settings, ShoppingCart, Trash2, ChevronUp, ArrowLeft, RefreshCw } from "lucide-react-native";
+import { Settings, ShoppingCart, Trash2, ChevronUp, ArrowLeft } from "lucide-react-native";
 
 // UI System Components
 import { View } from "@/components/ui/View";
@@ -17,7 +17,6 @@ import { api } from "../../../../../convex/_generated/api";
 import { CheckoutWizard } from "@/components/CheckoutWizard";
 import { ProductCatalogSelector } from "@/components/ProductCatalogSelector";
 import { useOfflineMutation } from "@/hooks/useOfflineMutation";
-import { useSync } from "@/context/SyncContext";
 import { useConnection } from "@/context/ConnectionContext";
 import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
 
@@ -52,9 +51,6 @@ export default function PosHome() {
 
   const { activeOrg, activeOrgId } = useOrganization();
   const { isOnline } = useConnection();
-  const { offlineQueue, offlineOpsQueue, triggerManualSync } = useSync();
-
-  const pendingCount = (offlineQueue?.length || 0) + (offlineOpsQueue?.length || 0);
 
   // Cart State
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -276,42 +272,7 @@ export default function PosHome() {
             />
           )}
 
-          {/* Sync Button */}
-          <TouchableOpacity
-            activeOpacity={0.7}
-            onPress={triggerManualSync}
-            style={{
-              backgroundColor: theme.primaryLight,
-              width: 34,
-              height: 34,
-              borderRadius: Radius.full,
-              alignItems: "center",
-              justifyContent: "center",
-              borderWidth: 1,
-              borderColor: theme.primary,
-              position: "relative"
-            }}
-          >
-            <RefreshCw size={16} color={theme.primary} />
-            {pendingCount > 0 && (
-              <View
-                centered
-                style={{
-                  position: "absolute",
-                  top: -2,
-                  right: -2,
-                  backgroundColor: theme.error,
-                  borderRadius: 8,
-                  width: 16,
-                  height: 16,
-                }}
-              >
-                <Text variant="caption" color="white" weight="bold" style={{ fontSize: 8 }}>
-                  {pendingCount}
-                </Text>
-              </View>
-            )}
-          </TouchableOpacity>
+
 
           {/* Settings Icon */}
           <TouchableOpacity
