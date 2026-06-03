@@ -298,7 +298,8 @@ export const createOnlineOrder = mutation({
     amountPaid: v.number(),
     changeGiven: v.number(),
     status: v.union(v.literal("paid"), v.literal("refunded"), v.literal("open")),
-    orderSource: v.union(v.literal("whatsapp"), v.literal("ecommerce"), v.literal("marketplace")),
+    orderSource: v.union(v.literal("whatsapp"), v.literal("ecommerce"), v.literal("marketplace"), v.literal("pos")),
+    orderType: v.optional(v.union(v.literal("online"), v.literal("takeaway"), v.literal("dinein"))),
     fulfillmentStatus: v.union(
       v.literal("pending"),
       v.literal("preparing"),
@@ -334,6 +335,7 @@ export const createOnlineOrder = mutation({
       status: args.status,
       localCreatedAt: Date.now(),
       orderSource: args.orderSource,
+      orderType: args.orderType,
       fulfillmentStatus: args.fulfillmentStatus,
       deliveryAddress: args.deliveryAddress,
       notes: args.notes,

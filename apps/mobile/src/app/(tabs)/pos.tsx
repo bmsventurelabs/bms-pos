@@ -113,9 +113,6 @@ export default function PosHome() {
   const triggerHaptic = () => {
     // Disabled as requested
   };
-  const triggerHaptic = () => {
-    // Disabled as requested
-  };
 
   // Cart Management Functions
   const addToCart = (product: Product, chosenAddons: string[] = [], customPrice?: number) => {

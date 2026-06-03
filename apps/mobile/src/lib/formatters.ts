@@ -81,31 +81,61 @@ export function formatPhoneNumber(
 
 // ─── Currency Formatting ────────────────────────────────────────────────────
 
+export interface FormatCurrencyOptions {
+  /**
+   * Compact label form (no thousands separator, no space after "R", and no
+   * decimal portion). Suitable for small chips / tags such as
+   * addon prices: `"+R15"`.
+   */
+  compact?: boolean;
+  /**
+   * Number of decimal places. Defaults to `2` (or `0` when `compact` is true).
+   */
+  decimals?: number;
+}
+
 /**
  * Format a numeric value as South African Rand for display.
  *
- * Examples:
+ * Examples (default):
  *   150       →  "R 150.00"
  *   1234.5    →  "R 1 234.50"
  *   0         →  "R 0.00"
  *   -42.1     →  "R -42.10"
  *
+ * Examples (compact):
+ *   15        →  "R15"
+ *   150       →  "R150"
+ *
  * Uses space-separated thousands for readability (SA convention).
  *
- * @param value  The numeric amount (number or numeric string).
+ * @param value   The numeric amount (number or numeric string).
+ * @param options Optional formatting flags (see `FormatCurrencyOptions`).
  */
-export function formatCurrency(value: number | string): string {
+export function formatCurrency(
+  value: number | string,
+  options: FormatCurrencyOptions = {},
+): string {
+  const { compact = false } = options;
+  const decimals = options.decimals ?? (compact ? 0 : 2);
+
   const num = typeof value === "string" ? parseFloat(value) : value;
-  if (isNaN(num)) return "R 0.00";
+  if (isNaN(num)) {
+    return compact ? "R0" : "R 0.00";
+  }
 
   const isNegative = num < 0;
   const abs = Math.abs(num);
 
-  // Fixed to 2 decimal places
-  const [intPart, decPart] = abs.toFixed(2).split(".");
+  const fixed = abs.toFixed(decimals);
+  const [intPart, decPart] = fixed.split(".");
 
-  // Insert thousands separator (space)
+  if (compact) {
+    return `R${isNegative ? "-" : ""}${intPart}${decPart ? `.${decPart}` : ""}`;
+  }
+
+  // Insert thousands separator (space) — non-compact mode
   const withSep = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
 
-  return `R ${isNegative ? "-" : ""}${withSep}.${decPart}`;
+  return `R ${isNegative ? "-" : ""}${withSep}${decPart ? `.${decPart}` : ""}`;
 }

@@ -2,8 +2,8 @@ import React, { useState } from "react";
 import { StyleSheet, ScrollView, TouchableOpacity, Platform, Alert } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { useQuery } from "convex/react";
-import { Building, User, Lock, Sliders, Settings, Award, UserCheck, ArrowLeft, LogOut, Plus, Check, ShieldCheck, X, WifiOff, Smartphone, ChevronDown } from "lucide-react-native";
+import { useQuery, useMutation } from "convex/react";
+import { Building, User, Lock, Sliders, Settings, Award, UserCheck, ArrowLeft, LogOut, Plus, Check, ShieldCheck, X, WifiOff, Smartphone, ChevronDown, Hash, ShoppingBag } from "lucide-react-native";
 import { useConnection } from "../context/ConnectionContext";
 
 // UI System Components & Theme
@@ -32,62 +32,12 @@ export default function SettingsScreen() {
 
   // Connection persistent states
   const { isManualOffline, setIsManualOffline } = useConnection();
+  const updateOrderChannels = useMutation(api.organisations.updateOrderChannels);
 
-  const { hasPinSet, lockTimeout, setupPin, clearPin, updateLockTimeout, verifyPin, signOutAndClear } = useSecurity();
-  const [securitySheetOpen, setSecuritySheetOpen] = useState(false);
+  const { signOutAndClear } = useSecurity();
   const [orgSheetOpen, setOrgSheetOpen] = useState(false);
-  const [pinStep, setPinStep] = useState<"menu" | "setup" | "confirm" | "remove">("menu");
-  const [tempPin, setTempPin] = useState("");
-  const [confirmPin, setConfirmPin] = useState("");
-  const [removeVerifyPin, setRemoveVerifyPin] = useState("");
-  const [securityError, setSecurityError] = useState("");
-
-  const handleOpenSecuritySheet = () => {
-    setPinStep("menu");
-    setTempPin("");
-    setConfirmPin("");
-    setRemoveVerifyPin("");
-    setSecurityError("");
-    setSecuritySheetOpen(true);
-  };
-
-  const handlePinSetup = () => {
-    if (tempPin.length !== 4 || isNaN(Number(tempPin))) {
-      setSecurityError("PIN must be a 4-digit number");
-      return;
-    }
-    setSecurityError("");
-    setPinStep("confirm");
-  };
-
-  const handlePinConfirm = async () => {
-    if (confirmPin !== tempPin) {
-      setSecurityError("PINs do not match");
-      return;
-    }
-    try {
-      await setupPin(confirmPin);
-      showToast("Security PIN established successfully!", "success");
-      setSecuritySheetOpen(false);
-    } catch (e: any) {
-      setSecurityError(e.message || "Failed to set PIN");
-    }
-  };
-
-  const handlePinRemove = async () => {
-    const isValid = await verifyPin(removeVerifyPin);
-    if (!isValid) {
-      setSecurityError("Incorrect verification PIN");
-      return;
-    }
-    try {
-      await clearPin();
-      showToast("Terminal PIN Lock disabled.", "success");
-      setSecuritySheetOpen(false);
-    } catch (e: any) {
-      setSecurityError(e.message || "Failed to disable PIN");
-    }
-  };
+  const [channelsSheetOpen, setChannelsSheetOpen] = useState(false);
+  const [newChannelName, setNewChannelName] = useState("");
 
   // Query authenticated cashier details
   const user = useQuery(api.users.viewer);
@@ -158,7 +108,7 @@ export default function SettingsScreen() {
       key: "security",
       label: "Terminal Security Lock",
       iconLeft: <ShieldCheck size={20} color={theme.textSecondary} />,
-      onPress: handleOpenSecuritySheet,
+      onPress: () => router.push("/modals/terminal-security" as any),
     },
     {
       key: "offline",
@@ -181,6 +131,15 @@ export default function SettingsScreen() {
       iconLeft: <Settings size={20} color={theme.textSecondary} />,
       onPress: () => {
         router.push("/modals/business-settings" as any);
+      },
+    },
+    {
+      key: "order-channels",
+      label: "Order Channels",
+      iconLeft: <Hash size={20} color={theme.textSecondary} />,
+      onPress: () => {
+        setNewChannelName("");
+        setChannelsSheetOpen(true);
       },
     },
     {
@@ -392,246 +351,94 @@ export default function SettingsScreen() {
         </View>
       </ScrollView>
 
-      {/* 6. TERMINAL SECURITY CONFIGURATION BOTTOM SHEET */}
+      {/* ORDER CHANNELS BOTTOM SHEET */}
+
+      {/* ORDER CHANNELS BOTTOM SHEET */}
       <BottomSheet
-        isOpen={securitySheetOpen}
-        onClose={() => setSecuritySheetOpen(false)}
-        snapPoints={["45%", "85%"]}
+        isOpen={channelsSheetOpen}
+        onClose={() => setChannelsSheetOpen(false)}
+        snapPoints={["45%", "75%"]}
       >
         <View flex style={{ paddingBottom: Spacing.md }}>
-          {/* Header block */}
           <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
             <View>
-              <Text variant="body" weight="bold">Terminal Security Lock</Text>
+              <Text variant="body" weight="bold">Manage Order Channels</Text>
+              <Text variant="caption" color="textSecondary">Customize retail order sources</Text>
             </View>
             <TouchableOpacity 
               activeOpacity={0.7}
-              onPress={() => setSecuritySheetOpen(false)}
-              style={{ 
-                backgroundColor: theme.panel, 
-                width: 32, 
-                height: 32, 
-                borderRadius: Radius.full, 
-                alignItems: "center", 
-                justifyContent: "center",
-                borderWidth: 1,
-                borderColor: theme.border
-              }}
+              onPress={() => setChannelsSheetOpen(false)}
+              style={{ backgroundColor: theme.panel, width: 32, height: 32, borderRadius: Radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border }}
             >
               <X size={16} color={theme.text} />
             </TouchableOpacity>
           </View>
 
-          {/* STEP 1: Main Config Menu */}
-          {pinStep === "menu" && (
-            <View flex style={{ gap: Spacing.md }}>
-              {!hasPinSet ? (
-                <View gap="md" style={{ paddingVertical: Spacing.sm }}>
-                  <Text variant="bodySm" color="textSecondary" style={{ lineHeight: 20 }}>
-                    Configure a high-security 4-digit PIN lock on this local POS terminal to protect customer CRM accounts, catalog prices, and transaction records from unauthorized eyes.
-                  </Text>
-                  <Button
-                    size="lg"
-                    variant="solid"
-                    color="primary"
-                    iconLeft={<ShieldCheck size={18} color="white" />}
-                    label="Setup Security PIN Lock"
-                    onPress={() => {
-                      setTempPin("");
-                      setSecurityError("");
-                      setPinStep("setup");
-                    }}
-                    style={{ borderRadius: Radius.xl, height: 48, marginTop: Spacing.sm }}
-                  />
+          {/* Current channels */}
+          <View gap="sm">
+            <Text variant="caption" weight="bold" color="textMuted">ACTIVE CHANNELS</Text>
+            {(activeOrg?.orderChannels || ["whatsapp", "ecommerce", "marketplace"]).map((ch: string, idx: number) => (
+              <View key={`${ch}-${idx}`} row align="center" justify="space-between" style={{ paddingVertical: Spacing.sm, paddingHorizontal: Spacing.md, borderRadius: Radius.xl, backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border }}>
+                <View row align="center" gap="sm">
+                  <ShoppingBag size={16} color={theme.primary} />
+                  <Text variant="bodySm" weight="semibold">{ch}</Text>
                 </View>
-              ) : (
-                <View gap="md">
-                  <Text variant="bodySm" weight="bold" color="textSecondary">Auto-Lock Idle Interval Timeout</Text>
-                  <View gap="xs">
-                    {[
-                      { label: "Immediately (10 seconds - Testing)", val: 10 },
-                      { label: "5 Minutes", val: 300 },
-                      { label: "15 Minutes", val: 900 },
-                      { label: "30 Minutes", val: 1800 },
-                      { label: "1 Hour", val: 3600 },
-                    ].map((opt) => {
-                      const isActive = lockTimeout === opt.val;
-                      return (
-                        <TouchableOpacity
-                          key={opt.val}
-                          activeOpacity={0.7}
-                          onPress={async () => {
-                            await updateLockTimeout(opt.val);
-                            showToast(`Auto-lock interval set to ${opt.label.split("(")[0].trim()}`, "success");
-                          }}
-                          style={{
-                            flexDirection: "row",
-                            alignItems: "center",
-                            justifyContent: "space-between",
-                            paddingVertical: Spacing.md,
-                            paddingHorizontal: Spacing.md,
-                            borderRadius: Radius.xl,
-                            backgroundColor: isActive ? theme.primaryLight : theme.panel,
-                            borderWidth: 1,
-                            borderColor: isActive ? theme.primary : theme.border,
-                          }}
-                        >
-                          <Text variant="bodySm" weight="semibold" style={{ color: isActive ? theme.primaryText : theme.text }}>
-                            {opt.label}
-                          </Text>
-                          {isActive && <Check size={16} color={theme.primary} strokeWidth={3} />}
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-
-                  <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
-
-                  <Button
-                    size="md"
-                    variant="soft"
-                    color="error"
-                    label="Disable Security PIN Lock"
-                    onPress={() => {
-                      setRemoveVerifyPin("");
-                      setSecurityError("");
-                      setPinStep("remove");
-                    }}
-                    style={{ borderRadius: Radius.xl, height: 44 }}
-                  />
-                </View>
-              )}
-            </View>
-          )}
-
-          {/* STEP 2: PIN Setup */}
-          {pinStep === "setup" && (
-            <View gap="md">
-              <Text variant="bodySm" color="textSecondary" style={{ lineHeight: 20 }}>
-                Choose a 4-digit security PIN to mask and lock the POS dashboard.
-              </Text>
-              <Input
-                label="Enter 4-Digit Passcode"
-                placeholder="••••"
-                secureTextEntry={true}
-                keyboardType="numeric"
-                maxLength={4}
-                value={tempPin}
-                onChangeText={(val) => {
-                  setTempPin(val);
-                  if (securityError) setSecurityError("");
-                }}
-                error={securityError}
-                autoFocus={true}
-              />
-              <View row gap="sm" style={{ marginTop: Spacing.sm }}>
-                <Button
-                  size="md"
-                  variant="ghost"
-                  color="neutral"
-                  label="Back"
-                  onPress={() => setPinStep("menu")}
-                  style={{ flex: 1 }}
-                />
-                <Button
-                  size="md"
-                  variant="solid"
-                  color="primary"
-                  label="Next"
-                  disabled={tempPin.length !== 4}
-                  onPress={handlePinSetup}
-                  style={{ flex: 2, borderRadius: Radius.xl }}
-                />
-              </View>
-            </View>
-          )}
-
-          {/* STEP 3: PIN Confirm */}
-          {pinStep === "confirm" && (
-            <View gap="md">
-              <Text variant="bodySm" color="textSecondary" style={{ lineHeight: 20 }}>
-                Type the 4-digit passcode again to verify correct input.
-              </Text>
-              <Input
-                label="Confirm 4-Digit Passcode"
-                placeholder="••••"
-                secureTextEntry={true}
-                keyboardType="numeric"
-                maxLength={4}
-                value={confirmPin}
-                onChangeText={(val) => {
-                  setConfirmPin(val);
-                  if (securityError) setSecurityError("");
-                }}
-                error={securityError}
-                autoFocus={true}
-              />
-              <View row gap="sm" style={{ marginTop: Spacing.sm }}>
-                <Button
-                  size="md"
-                  variant="ghost"
-                  color="neutral"
-                  label="Back"
-                  onPress={() => {
-                    setConfirmPin("");
-                    setPinStep("setup");
+                <TouchableOpacity
+                  activeOpacity={0.6}
+                  onPress={async () => {
+                    const current = activeOrg?.orderChannels || ["whatsapp", "ecommerce", "marketplace"];
+                    const updated = current.filter((c: string) => c !== ch);
+                    try {
+                      await updateOrderChannels({ organisationId: activeOrg?.organisationId as any, channels: updated });
+                      showToast(`Channel "${ch}" removed`, "success");
+                    } catch (e: any) {
+                      showToast(e.message || "Failed to remove channel", "error");
+                    }
                   }}
-                  style={{ flex: 1 }}
-                />
-                <Button
-                  size="md"
-                  variant="solid"
-                  color="success"
-                  label="Confirm & Activate"
-                  disabled={confirmPin.length !== 4}
-                  onPress={handlePinConfirm}
-                  style={{ flex: 2, borderRadius: Radius.xl }}
-                />
+                >
+                  <X size={14} color={theme.error} />
+                </TouchableOpacity>
               </View>
-            </View>
-          )}
+            ))}
+          </View>
 
-          {/* STEP 4: Disable / Remove PIN */}
-          {pinStep === "remove" && (
-            <View gap="md">
-              <Text variant="bodySm" color="textSecondary" style={{ lineHeight: 20 }}>
-                Enter the current 4-digit passcode to verify lock removal.
-              </Text>
+          {/* Add new channel */}
+          <View style={{ marginTop: Spacing.lg, gap: Spacing.sm }}>
+            <Text variant="caption" weight="bold" color="textMuted">ADD NEW CHANNEL</Text>
+            <View row gap="sm">
               <Input
-                label="Current Terminal Passcode"
-                placeholder="••••"
-                secureTextEntry={true}
-                keyboardType="numeric"
-                maxLength={4}
-                value={removeVerifyPin}
-                onChangeText={(val) => {
-                  setRemoveVerifyPin(val);
-                  if (securityError) setSecurityError("");
-                }}
-                error={securityError}
-                autoFocus={true}
+                placeholder="e.g. tiktok"
+                value={newChannelName}
+                onChangeText={setNewChannelName}
+                containerStyle={{ flex: 1 }}
               />
-              <View row gap="sm" style={{ marginTop: Spacing.sm }}>
-                <Button
-                  size="md"
-                  variant="ghost"
-                  color="neutral"
-                  label="Back"
-                  onPress={() => setPinStep("menu")}
-                  style={{ flex: 1 }}
-                />
-                <Button
-                  size="md"
-                  variant="solid"
-                  color="error"
-                  label="Verify & Disable"
-                  disabled={removeVerifyPin.length !== 4}
-                  onPress={handlePinRemove}
-                  style={{ flex: 2, borderRadius: Radius.xl }}
-                />
-              </View>
+              <Button
+                variant="solid"
+                color="primary"
+                size="md"
+                iconLeft={<Plus size={16} color="white" />}
+                label="Add"
+                disabled={!newChannelName.trim()}
+                onPress={async () => {
+                  const name = newChannelName.trim().toLowerCase();
+                  if (!name) return;
+                  const current = activeOrg?.orderChannels || ["whatsapp", "ecommerce", "marketplace"];
+                  if (current.includes(name)) {
+                    showToast("Channel already exists", "warning");
+                    return;
+                  }
+                  try {
+                    await updateOrderChannels({ organisationId: activeOrg?.organisationId as any, channels: [...current, name] });
+                    showToast(`Channel "${name}" added!`, "success");
+                    setNewChannelName("");
+                  } catch (e: any) {
+                    showToast(e.message || "Failed to add channel", "error");
+                  }
+                }}
+                style={{ borderRadius: Radius.xl, height: 44 }}
+              />
             </View>
-          )}
+          </View>
         </View>
       </BottomSheet>
 

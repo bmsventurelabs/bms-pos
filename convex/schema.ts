@@ -190,6 +190,7 @@ export default defineSchema({
     ),
     deliveryAddress: v.optional(v.string()),
     notes: v.optional(v.string()),
+    orderType: v.optional(v.union(v.literal("online"), v.literal("takeaway"), v.literal("dinein"))),
   })
     .index("by_organisation_id", ["organisationId"])
     .index("by_customer_id", ["customerId"])

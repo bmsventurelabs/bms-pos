@@ -366,11 +366,11 @@ export default function CustomersScreen() {
           const updatedCustomers = currentCustomers.map(c => c._id === selectedCustomer._id ? { ...c, creditLimit: amountNum } : c);
           await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
           setSelectedCustomer(prev => prev ? { ...prev, creditLimit: amountNum } : null);
-          showToast(`Credit limit updated locally to R${amountNum.toFixed(2)}`, "success");
+          showToast(`Credit limit updated locally to ${formatCurrency(amountNum)}`, "success");
         } else {
           await updateCreditLimit(payload);
           setSelectedCustomer(prev => prev ? { ...prev, creditLimit: amountNum } : null);
-          showToast(`Credit limit updated to R${amountNum.toFixed(2)}`, "success");
+          showToast(`Credit limit updated to ${formatCurrency(amountNum)}`, "success");
         }
       } else if (creditPopupType === "repayment") {
         const payload = { organisationId: activeOrgId as any, customerId: selectedCustomer._id as any, amount: amountNum };
@@ -382,18 +382,18 @@ export default function CustomersScreen() {
           const updatedCustomers = currentCustomers.map(c => c._id === selectedCustomer._id ? { ...c, creditBalance: newDebt } : c);
           await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
           setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
-          showToast(`Payment of R${amountNum.toFixed(2)} recorded locally`, "success");
+          showToast(`Payment of ${formatCurrency(amountNum)} recorded locally`, "success");
         } else {
           await recordPayment(payload);
           setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
-          showToast(`Payment of R${amountNum.toFixed(2)} recorded successfully`, "success");
+          showToast(`Payment of ${formatCurrency(amountNum)} recorded successfully`, "success");
         }
       } else if (creditPopupType === "charge") {
         const currentDebt = selectedCustomer.creditBalance || 0;
         const newDebt = currentDebt + amountNum;
         const limit = selectedCustomer.creditLimit || 0;
         if (newDebt > limit) {
-          showToast(`Transaction denied: Credit limit of R${limit.toFixed(2)} exceeded`, "error");
+          showToast(`Transaction denied: Credit limit of ${formatCurrency(limit)} exceeded`, "error");
           setIsCreditPopupSubmitting(false);
           return;
         }
@@ -404,11 +404,11 @@ export default function CustomersScreen() {
           const updatedCustomers = currentCustomers.map(c => c._id === selectedCustomer._id ? { ...c, creditBalance: newDebt } : c);
           await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
           setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
-          showToast(`R${amountNum.toFixed(2)} credit purchase recorded locally`, "success");
+          showToast(`${formatCurrency(amountNum)} credit purchase recorded locally`, "success");
         } else {
           await adjustDebt(payload);
           setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
-          showToast(`R${amountNum.toFixed(2)} credit purchase recorded!`, "success");
+          showToast(`${formatCurrency(amountNum)} credit purchase recorded!`, "success");
         }
       }
       setCreditPopupOpen(false);
@@ -651,21 +651,21 @@ export default function CustomersScreen() {
                           {orgDetails?.loyaltyType === "cashback" && customer.cashbackBalance !== undefined && customer.cashbackBalance > 0 && (
                             <View row align="center" gap="xs" bg="successLight" rounded="full" paddingX="sm" paddingY="xs">
                               <Sparkles size={8} color={theme.success} />
-                              <Text variant="caption" weight="bold" color="successText" style={{ fontSize: 9 }}>R{customer.cashbackBalance.toFixed(2)}</Text>
+                              <Text variant="caption" weight="bold" color="successText" style={{ fontSize: 9 }}>{formatCurrency(customer.cashbackBalance)}</Text>
                             </View>
                           )}
                         </View>
                         <View row align="center" gap="xs">
                           <Phone size={8} color={theme.textMuted} />
                           <Text variant="caption" color="textSecondary">
-                            {customer.phone || "No phone linked"}
+                            {formatPhoneNumber(customer.phone)}
                           </Text>
                         </View>
                       </View>
                       {hasDebt && (
                         <View bg="warningLight" rounded="full" paddingX="sm" paddingY="xs">
                           <Text variant="caption" weight="bold" color="warningText" style={{ fontSize: 9 }}>
-                            R {outstandingDebt.toFixed(2)}
+                            {formatCurrency(outstandingDebt)}
                           </Text>
                         </View>
                       )}
@@ -711,7 +711,7 @@ export default function CustomersScreen() {
                   )}
                   <View>
                     <Text variant="h3" weight="bold">{selectedCustomer.name}</Text>
-                    <Text variant="caption" color="textSecondary">{selectedCustomer.phone || "No phone linked"}</Text>
+                    <Text variant="caption" color="textSecondary">{formatPhoneNumber(selectedCustomer.phone)}</Text>
                   </View>
                 </View>
                 <View row align="center" gap="xs">
@@ -758,7 +758,7 @@ export default function CustomersScreen() {
                       </View>
                       <View row justify="space-between" align="center">
                         <Text variant="caption" color="textSecondary">Phone Number</Text>
-                        <Text variant="bodySm" weight="semibold">{selectedCustomer.phone || "No phone linked"}</Text>
+                        <Text variant="bodySm" weight="semibold">{formatPhoneNumber(selectedCustomer.phone)}</Text>
                       </View>
                       <View row justify="space-between" align="center">
                         <Text variant="caption" color="textSecondary">Email Address</Text>
@@ -809,7 +809,7 @@ export default function CustomersScreen() {
                             <Sparkles size={22} color={theme.primary} />
                           </View>
                           <Text variant="caption" color="textSecondary" weight="medium">Cashback balance</Text>
-                          <Text variant="h3" weight="bold" color="successText">R {(selectedCustomer.cashbackBalance || 0).toFixed(2)}</Text>
+                          <Text variant="h3" weight="bold" color="successText">{formatCurrency(selectedCustomer.cashbackBalance || 0)}</Text>
                           <Text variant="caption" color="textMuted" style={{ textAlign: "center", marginTop: 4 }}>
                             Cash rewards credited. Use cashback balance during checkout.
                           </Text>
@@ -847,7 +847,7 @@ export default function CustomersScreen() {
                           <View key={order._id} style={{ borderBottomWidth: index === customerOrders.length - 1 ? 0 : 1, borderBottomColor: theme.border, paddingVertical: Spacing.md }}>
                             <View row justify="space-between" align="center">
                               <Text variant="bodySm" weight="bold">Order #{order._id.substring(order._id.length - 6).toUpperCase()}</Text>
-                              <Text variant="bodySm" weight="bold" color="primaryText">R {order.total.toFixed(2)}</Text>
+                              <Text variant="bodySm" weight="bold" color="primaryText">{formatCurrency(order.total)}</Text>
                             </View>
                             <View row justify="space-between" align="center" style={{ marginTop: 6 }}>
                               <Text variant="caption" color="textSecondary">
@@ -860,18 +860,18 @@ export default function CustomersScreen() {
                                   </View>
                                 ) : order.loyaltyDiscount && order.loyaltyDiscount > 0 ? (
                                   <View bg="warningLight" paddingX="xs" paddingY="xs" rounded="xl">
-                                    <Text variant="caption" color="warningText" weight="bold" style={{ fontSize: 9 }}>Saved R{order.loyaltyDiscount.toFixed(2)}</Text>
+                                    <Text variant="caption" color="warningText" weight="bold" style={{ fontSize: 9 }}>Saved {formatCurrency(order.loyaltyDiscount)}</Text>
                                   </View>
                                 ) : order.cashbackRedeemed && order.cashbackRedeemed > 0 ? (
                                   <View bg="warningLight" paddingX="xs" paddingY="xs" rounded="xl">
-                                    <Text variant="caption" color="warningText" weight="bold" style={{ fontSize: 9 }}>Used R{order.cashbackRedeemed.toFixed(2)}</Text>
+                                    <Text variant="caption" color="warningText" weight="bold" style={{ fontSize: 9 }}>Used {formatCurrency(order.cashbackRedeemed)}</Text>
                                   </View>
                                 ) : null}
                                 {order.paymentMethod !== "loyalty" && (
                                   <View bg="successLight" paddingX="xs" paddingY="xs" rounded="xl">
                                     <Text variant="caption" color="successText" weight="bold" style={{ fontSize: 9 }}>
                                       {orgDetails?.loyaltyType === "stamps" ? "+1 Stamp"
-                                        : orgDetails?.loyaltyType === "cashback" ? `+R ${(order.total * ((orgDetails.loyaltyCashbackRate || 0) / 100)).toFixed(2)}`
+                                        : orgDetails?.loyaltyType === "cashback" ? `+${formatCurrency(order.total * ((orgDetails.loyaltyCashbackRate || 0) / 100))}`
                                         : `+${Math.floor(order.total * (orgDetails?.loyaltyPointsRatio || 1))} Pts`} Earned
                                     </Text>
                                   </View>
@@ -895,11 +895,11 @@ export default function CustomersScreen() {
                       <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
                       <View row align="center" justify="space-between">
                         <Text variant="bodySm" color="textSecondary" weight="medium">Outstanding Debt:</Text>
-                        <Text variant="body" weight="bold" color="warningText" style={{ fontSize: 18 }}>R {(selectedCustomer.creditBalance || 0).toFixed(2)}</Text>
+                        <Text variant="body" weight="bold" color="warningText" style={{ fontSize: 18 }}>{formatCurrency(selectedCustomer.creditBalance || 0)}</Text>
                       </View>
                       <View row align="center" justify="space-between" style={{ marginTop: 2 }}>
                         <Text variant="caption" color="textSecondary" weight="medium">Allowable Limit Cap:</Text>
-                        <Text variant="bodySm" weight="semibold">R {(selectedCustomer.creditLimit || 0).toFixed(2)}</Text>
+                        <Text variant="bodySm" weight="semibold">{formatCurrency(selectedCustomer.creditLimit || 0)}</Text>
                       </View>
                       <View style={styles.limitBarTrack}>
                         <View style={[styles.limitBarFill, { backgroundColor: theme.warning, width: `${Math.min(100, (((selectedCustomer.creditBalance || 0) / (selectedCustomer.creditLimit || 1)) * 100))}%` }]} />
@@ -935,11 +935,11 @@ export default function CustomersScreen() {
                                   <Text variant="bodySm" weight="bold" style={{ color: typeColor }}>{tx.type === "limit_change" ? "LIMIT ADJUSTED" : tx.type.toUpperCase()}</Text>
                                   <Text variant="caption" color="textMuted">by {tx.cashierName}</Text>
                                 </View>
-                                <Text variant="bodySm" weight="bold" style={{ color: typeColor }}>{prefix} R {tx.amount.toFixed(2)}</Text>
+                                <Text variant="bodySm" weight="bold" style={{ color: typeColor }}>{prefix} {formatCurrency(tx.amount)}</Text>
                               </View>
                               <View row justify="space-between" align="center" style={{ marginTop: 2 }}>
                                 <Text variant="caption" color="textSecondary">{new Date(tx.timestamp).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</Text>
-                                <Text variant="caption" color="textMuted">Balance: R {tx.previousBalance.toFixed(2)} → R {tx.newBalance.toFixed(2)}</Text>
+                                <Text variant="caption" color="textMuted">Balance: {formatCurrency(tx.previousBalance)} → {formatCurrency(tx.newBalance)}</Text>
                               </View>
                             </View>
                           );
@@ -1030,7 +1030,7 @@ export default function CustomersScreen() {
                     <View row gap="xs" style={{ flexWrap: "wrap", marginTop: Spacing.xs }}>
                       {["50", "100", "200", "500"].map((preset) => (
                         <TouchableOpacity key={preset} activeOpacity={0.8} onPress={() => setCreditPopupAmount(preset)} style={{ paddingHorizontal: Spacing.md, paddingVertical: Spacing.xs, borderRadius: Radius.lg, borderWidth: 1.5, borderColor: theme.border, backgroundColor: theme.panel }}>
-                          <Text variant="caption" weight="bold" color="textSecondary">+R{preset}</Text>
+                          <Text variant="caption" weight="bold" color="textSecondary">+{formatCurrency(preset, { compact: true })}</Text>
                         </TouchableOpacity>
                       ))}
                     </View>

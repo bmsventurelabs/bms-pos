@@ -48,7 +48,7 @@ const parseAddon = (addonStr: string) => {
   if (match) {
     const priceVal = parseFloat(match[1]);
     const nameVal = addonStr.replace(priceRegex, "").trim();
-    return { name: nameVal, price: priceVal, displayPrice: `+R${priceVal.toFixed(0)}` };
+    return { name: nameVal, price: priceVal, displayPrice: `+${formatCurrency(priceVal, { compact: true })}` };
   }
   return { name: addonStr, price: 0, displayPrice: "" };
 };
@@ -426,6 +426,7 @@ export const ProductCatalogSelector: React.FC<ProductCatalogSelectorProps> = ({
         isOpen={selectedProductForAddons !== null}
         onClose={() => setSelectedProductForAddons(null)}
         snapPoints={["60%", "85%"]}
+        portal
       >
         {selectedProductForAddons && (
           <View flex style={{ gap: Spacing.md }}>

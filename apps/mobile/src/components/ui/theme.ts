@@ -90,22 +90,22 @@ export type RadiusKey = keyof typeof Radius;
 
 export const Typography = {
   sizes: {
-    h1: 30,
-    h2: 22,
-    h3: 18,
-    body: 15,
-    bodySm: 13,
-    caption: 11,
-    code: 11,
-  },
-  lineHeights: {
-    h1: 36,
-    h2: 28,
-    h3: 24,
-    body: 22,
-    bodySm: 18,
+    h1: 32,
+    h2: 24,
+    h3: 19,
+    body: 16,
+    bodySm: 15,
     caption: 14,
     code: 14,
+  },
+  lineHeights: {
+    h1: 40,
+    h2: 32,
+    h3: 26,
+    body: 24,
+    bodySm: 20,
+    caption: 18,
+    code: 18,
   },
   weights: {
     normal: "400",

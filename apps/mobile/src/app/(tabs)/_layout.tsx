@@ -27,7 +27,7 @@ export default function TabsLayout() {
   let OperationsIcon: any = Store;
 
   if (businessType === "salon") {
-    operationsTitle = "Bookings";
+    operationsTitle = "Slots";
     OperationsIcon = Calendar;
   } else if (businessType === "car wash") {
     operationsTitle = "Queue";

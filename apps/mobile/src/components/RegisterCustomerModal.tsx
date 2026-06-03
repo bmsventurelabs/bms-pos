@@ -70,101 +70,81 @@ export const RegisterCustomerModal: React.FC<RegisterCustomerModalProps> = ({
   return (
     <Modal
       visible={isOpen}
-      animationType="fade"
-      transparent={true}
+      animationType="slide"
+      transparent={false}
+      presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : "height"}
-        style={{ flex: 1 }}
-      >
-        <View 
-          flex 
-          centered 
-          style={{ 
-            backgroundColor: "rgba(0,0,0,0.5)", 
-            padding: Spacing.lg,
-            paddingBottom: 120
-          }}
+      <View flex style={{ backgroundColor: theme.background, padding: Spacing.lg }}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : "height"}
+          style={{ width: "100%", flex: 1 }}
         >
-          <Card 
-            border 
-            style={{ 
-              width: "100%", 
-              maxWidth: 380, 
-              padding: Spacing.lg, 
-              borderColor: theme.border,
-              backgroundColor: theme.background,
-              gap: Spacing.md
-            }}
-          >
-            {/* PopUp Header */}
-            <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
-              <View>
-                <Text variant="body" weight="bold">Register Customer</Text>
-              </View>
-              <TouchableOpacity 
-                activeOpacity={0.7}
-                onPress={onClose}
-                style={{ 
-                  backgroundColor: theme.panel, 
-                  width: 28, 
-                  height: 28, 
-                  borderRadius: Radius.full, 
-                  alignItems: "center", 
-                  justifyContent: "center",
-                  borderWidth: 1,
-                  borderColor: theme.border
-                }}
-              >
-                <X size={14} color={theme.text} />
-              </TouchableOpacity>
+          <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
+            <View>
+              <Text variant="body" weight="bold">Register Customer</Text>
             </View>
-            
-            <ScrollView 
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={{ gap: Spacing.md }}
-              keyboardShouldPersistTaps="handled"
+            <TouchableOpacity 
+              activeOpacity={0.7}
+              onPress={onClose}
+              style={{ 
+                backgroundColor: theme.panel, 
+                width: 28, 
+                height: 28, 
+                borderRadius: Radius.full, 
+                alignItems: "center", 
+                justifyContent: "center",
+                borderWidth: 1,
+                borderColor: theme.border
+              }}
             >
-              <Input
-                label="Customer Full Name"
-                placeholder="e.g. Jack Ndlovu"
-                value={name}
-                onChangeText={(val) => {
-                  setName(val);
-                  if (errors.name) setErrors(prev => ({ ...prev, name: "" }));
-                }}
-                error={errors.name}
-                iconLeft={<User size={14} color={theme.textMuted} />}
-                autoFocus={true}
-              />
+              <X size={14} color={theme.text} />
+            </TouchableOpacity>
+          </View>
+          
+          <ScrollView 
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ gap: Spacing.md, paddingTop: Spacing.md }}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Input
+              label="Customer Full Name"
+              placeholder="e.g. Jack Ndlovu"
+              value={name}
+              onChangeText={(val) => {
+                setName(val);
+                if (errors.name) setErrors(prev => ({ ...prev, name: "" }));
+              }}
+              error={errors.name}
+              iconLeft={<User size={14} color={theme.textMuted} />}
+              autoFocus={true}
+            />
 
-              <PhoneInput
-                label="Phone Number (Optional)"
-                value={phone}
-                onChangeText={(formatted, raw, country) => {
-                  setPhone(formatted);
-                  setRawPhone(raw);
-                  setSelectedCountry(country);
-                  if (errors.phone) setErrors(prev => ({ ...prev, phone: "" }));
-                }}
-                error={errors.phone}
-              />
+            <PhoneInput
+              label="Phone Number (Optional)"
+              value={phone}
+              onChangeText={(formatted, raw, country) => {
+                setPhone(formatted);
+                setRawPhone(raw);
+                setSelectedCountry(country);
+                if (errors.phone) setErrors(prev => ({ ...prev, phone: "" }));
+              }}
+              error={errors.phone}
+            />
 
-              <Button
-                size="lg"
-                variant="solid"
-                color="primary"
-                loading={isSubmitting}
-                iconLeft={<Save size={18} color="white" />}
-                label="Provision Customer Profile"
-                onPress={handleRegister}
-                style={{ borderRadius: Radius.xl, height: 48, marginTop: Spacing.sm }}
-              />
-            </ScrollView>
-          </Card>
-        </View>
-      </KeyboardAvoidingView>
+            <Button
+              size="lg"
+              variant="solid"
+              color="primary"
+              loading={isSubmitting}
+              iconLeft={<Save size={18} color="white" />}
+              label="Provision Customer Profile"
+              onPress={handleRegister}
+              style={{ borderRadius: Radius.xl, height: 48, marginTop: Spacing.sm }}
+            />
+          </ScrollView>
+        </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 };

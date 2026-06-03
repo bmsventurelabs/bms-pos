@@ -66,6 +66,7 @@ function RootLayoutContent() {
         <Stack.Screen name="modals/business-settings" options={{ presentation: "modal" }} />
         <Stack.Screen name="modals/loyalty" options={{ presentation: "modal" }} />
         <Stack.Screen name="modals/team" options={{ presentation: "modal" }} />
+        <Stack.Screen name="modals/terminal-security" options={{ presentation: "modal" }} />
       </Stack>
 
       {/* Render circular PIN lockscreen overlay masking POS registers */}

@@ -27,6 +27,7 @@ export interface BottomSheetProps {
   snapPoints?: (string | number)[];
   children: React.ReactNode;
   containerStyle?: ViewStyle;
+  portal?: boolean;
 }
 
 export const BottomSheet: React.FC<BottomSheetProps> = ({
@@ -35,6 +36,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
   snapPoints,
   children,
   containerStyle,
+  portal,
 }) => {
   const theme = useThemeColors();
   const sheetRef = useRef<any>(null);
@@ -87,6 +89,50 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
     []
   );
 
+  const ContentContainer = BottomSheetView || View;
+
+  // Portal mode: render Gorhom inside an OS-level Modal to avoid nesting constraints
+  if (portal && Platform.OS !== "web") {
+    return (
+      <Modal visible={isOpen} transparent animationType="none" onRequestClose={onClose}>
+        <GorhomBottomSheet
+          ref={sheetRef}
+          index={isOpen ? targetIndex : -1}
+          snapPoints={finalSnapPoints}
+          onChange={handleSheetChanges}
+          enablePanDownToClose
+          backdropComponent={renderBackdrop}
+          keyboardBehavior="interactive"
+          keyboardBlurBehavior="restore"
+          backgroundStyle={[
+            styles.sheetBackground,
+            {
+              backgroundColor: theme.surface,
+              borderColor: theme.border,
+            },
+          ]}
+          handleIndicatorStyle={{
+            backgroundColor: theme.textMuted,
+            width: 36,
+            height: 4.5,
+          }}
+        >
+          <ContentContainer
+            style={[
+              styles.contentContainer,
+              {
+                backgroundColor: theme.surface,
+              },
+              containerStyle,
+            ]}
+          >
+            {children}
+          </ContentContainer>
+        </GorhomBottomSheet>
+      </Modal>
+    );
+  }
+
   // 🌐 1. Elegant Web Fallback (ZERO pointerEvents warnings or Gorhom crashes)
   if (Platform.OS === "web") {
     return (
@@ -121,8 +167,6 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       </Modal>
     );
   }
-
-  const ContentContainer = BottomSheetView || View;
 
   // 📱 2. High-Performance Native Gorhom Bottom Sheet
   return (
