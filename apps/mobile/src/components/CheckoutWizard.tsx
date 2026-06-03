@@ -29,7 +29,7 @@ interface Product {
   price: number;
   cost?: number;
   type?: "product" | "service";
-  addons?: string[];
+  addons?: { name: string; price: number }[];
   imageUrl?: string;
 }
 

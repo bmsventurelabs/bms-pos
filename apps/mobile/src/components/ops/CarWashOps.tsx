@@ -23,6 +23,21 @@ import { setCachedData } from "@/lib/storage";
 import { ProductCatalogSelector } from "@/components/ProductCatalogSelector";
 import { RegisterCustomerModal } from "@/components/RegisterCustomerModal";
 
+const normalizeDigits = (s: string) => s.replace(/\D/g, "");
+
+const matchesPhoneQuery = (storedPhone: string | undefined, rawQuery: string): boolean => {
+  if (!storedPhone || !rawQuery.trim()) return true;
+  const queryDigits = normalizeDigits(rawQuery);
+  if (!queryDigits) return true;
+  const storedDigits = normalizeDigits(storedPhone);
+  if (storedDigits.includes(queryDigits)) return true;
+  if (queryDigits.startsWith("0")) {
+    const noPrefix = queryDigits.slice(1);
+    if (storedDigits.endsWith(noPrefix)) return true;
+  }
+  return false;
+};
+
 const formatLicensePlate = (text: string): string => {
   const cleaned = text.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
   const chunks = cleaned.match(/.{1,2}/g);
@@ -452,7 +467,7 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
                         <View gap="xs">
                           <Text variant="caption" weight="bold" color="textSecondary">Registered Customers:</Text>
                           {customers === undefined ? <ActivityIndicator size="small" color={theme.primary} style={{ marginVertical: Spacing.lg }} /> : (() => {
-                            const filtered = customers?.filter(c => c.name.toLowerCase().includes(customerSearchQuery.toLowerCase()) || (c.phone && c.phone.includes(customerSearchQuery))) || [];
+                             const filtered = customers?.filter(c => c.name.toLowerCase().includes(customerSearchQuery.toLowerCase()) || matchesPhoneQuery(c.phone, customerSearchQuery)) || [];
                             if (filtered.length === 0) return <View padding="md" bg="panel" rounded="xl" style={{ alignItems: "center" }}><Text variant="caption" color="textMuted">No customers registered yet</Text></View>;
                             return <View gap="xs">{filtered.slice(0, 5).map((cust: any) => {
                               const isSelected = selectedCustomerId === cust._id;
@@ -500,7 +515,6 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
                     )}
                     {addStep === 3 && (
                       <View gap="md" style={{ flex: 1, minHeight: 300 }}>
-                        <Text variant="bodySm" weight="bold">Select Wash Service</Text>
                         <ProductCatalogSelector onSelectItems={setCarWashSelectedItems} activeItems={carWashSelectedItems} />
                       </View>
                     )}

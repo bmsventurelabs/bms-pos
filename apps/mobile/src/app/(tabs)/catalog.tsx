@@ -35,7 +35,7 @@ interface Product {
   cost?: number;
   qtyAvailable?: number;
   type?: "product" | "service";
-  addons?: string[];
+  addons?: { name: string; price: number }[];
   archived?: boolean;
   stockHistory?: Array<{
     type: "addition" | "subtraction" | "correction";
@@ -150,7 +150,7 @@ export default function CatalogScreen() {
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Modifiers Added One-by-One State
-  const [addons, setAddons] = useState<string[]>([]);
+  const [addons, setAddons] = useState<{ name: string; price: number }[]>([]);
   const [newAddonName, setNewAddonName] = useState("");
   const [newAddonCost, setNewAddonCost] = useState("");
   const [newAddonPrice, setNewAddonPrice] = useState("");
@@ -206,7 +206,13 @@ export default function CatalogScreen() {
     setPrice(String(item.price));
     setCost(item.cost !== undefined ? String(item.cost) : "0");
     setQtyAvailable(item.qtyAvailable !== undefined ? String(item.qtyAvailable) : "");
-    setAddons(item.addons || []);
+    setAddons((item.addons || []).map((a: any) => {
+      if (typeof a === "string") {
+        const m = a.match(/\(\+?R?(\d+(\.\d{1,2})?)/);
+        return { name: a.slice(0, m?.index).trim(), price: m ? parseFloat(m[1]) : 0 };
+      }
+      return { name: a.name, price: a.price };
+    }));
     setNewAddonName("");
     setNewAddonCost("");
     setNewAddonPrice("");
@@ -826,7 +832,7 @@ export default function CatalogScreen() {
                               gap: 6
                             }}
                           >
-                            <Text variant="caption" color="text" style={{ fontSize: 11 }}>{addon}</Text>
+                            <Text variant="caption" color="text" style={{ fontSize: 11 }}>{addon.name} (+{formatCurrency(addon.price, { compact: true })})</Text>
                             <TouchableOpacity onPress={() => setAddons(addons.filter((_, idx) => idx !== index))}>
                               <X size={12} color={theme.error} />
                             </TouchableOpacity>
@@ -1317,10 +1323,7 @@ export default function CatalogScreen() {
                               return;
                             }
                             const prc = parseFloat(newAddonPrice) || 0;
-                            const cst = parseFloat(newAddonCost) || 0;
-                            const prof = prc - cst;
-                            const formatted = `${newAddonName.trim()} (+${formatCurrency(prc)}, Cost: ${formatCurrency(cst)}, Profit: ${formatCurrency(prof)})`;
-                            setAddons([...addons, formatted]);
+                            setAddons([...addons, { name: newAddonName.trim(), price: prc }]);
                             setNewAddonName("");
                             setNewAddonCost("");
                             setNewAddonPrice("");

@@ -66,7 +66,7 @@ export const Button: React.FC<ButtonProps> = ({
     textColor = isNeutral ? theme.textSecondary : (theme[`${color}Text` as keyof typeof theme] || theme[color as keyof typeof theme]) as string;
   } else if (variant === "soft") {
     bgColor = isNeutral 
-      ? (isDark ? "rgba(31, 41, 55, 0.5)" : "rgba(241, 245, 249, 0.8)")
+      ? (isDark ? "rgba(31, 41, 55, 0.7)" : "rgba(229, 231, 235, 0.9)")
       : (theme[`${color}Light` as keyof typeof theme] || "rgba(79, 70, 229, 0.1)") as string;
     textColor = isNeutral ? theme.text : (theme[`${color}Text` as keyof typeof theme] || theme[color as keyof typeof theme]) as string;
   }

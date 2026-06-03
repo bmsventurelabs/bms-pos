@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from "react";
-import { StyleSheet, ScrollView, TouchableOpacity, Grid, Dimensions, ActivityIndicator } from "react-native";
-import { Search, Plus, Minus, Check, Tag, ChevronRight, Sparkles, Layers } from "lucide-react-native";
+import { StyleSheet, ScrollView, TouchableOpacity, Grid, Dimensions, ActivityIndicator, Image } from "react-native";
+import { Search, Plus, Minus, Check, Tag, ChevronRight, Sparkles, Layers, Package } from "lucide-react-native";
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from "react-native-reanimated";
 import { View } from "./ui/View";
 import { Text } from "./ui/Text";
@@ -16,6 +16,23 @@ import { useThemeColors } from "./ui/theme-provider";
 import { formatCurrency } from "@/lib/formatters";
 import { BottomSheet } from "./ui/BottomSheet";
 
+const normalizeAddon = (a: any): Addon => {
+  if (typeof a === "string") {
+    const priceRegex = /\(\+?R?(\d+(\.\d{1,2})?)/;
+    const match = a.match(priceRegex);
+    if (match) {
+      return { name: a.slice(0, match.index).trim(), price: parseFloat(match[1]) };
+    }
+    return { name: a, price: 0 };
+  }
+  return { name: a.name, price: a.price };
+};
+
+export interface Addon {
+  name: string;
+  price: number;
+}
+
 export interface Product {
   _id: string;
   name: string;
@@ -23,7 +40,7 @@ export interface Product {
   price: number;
   cost?: number;
   type?: "product" | "service";
-  addons?: string[];
+  addons?: Addon[];
   imageUrl?: string;
   qtyAvailable?: number;
 }
@@ -39,19 +56,6 @@ interface ProductCatalogSelectorProps {
   onSelectItems: (items: SelectedItem[]) => void;
   activeItems: SelectedItem[];
 }
-
-// Helper to parse addon name and price
-// Example formats: "Extra Cheese (+R15)", "Whip Cream (+20)", "Regular"
-const parseAddon = (addonStr: string) => {
-  const priceRegex = /\(\+?R?(\d+(\.\d{1,2})?)\)/;
-  const match = addonStr.match(priceRegex);
-  if (match) {
-    const priceVal = parseFloat(match[1]);
-    const nameVal = addonStr.replace(priceRegex, "").trim();
-    return { name: nameVal, price: priceVal, displayPrice: `+${formatCurrency(priceVal, { compact: true })}` };
-  }
-  return { name: addonStr, price: 0, displayPrice: "" };
-};
 
 // Reanimated Animated Button for premium tap micro-animations
 const ScaleButton: React.FC<{
@@ -132,7 +136,11 @@ export const ProductCatalogSelector: React.FC<ProductCatalogSelectorProps> = ({
         JSON.stringify(item.selectedAddons.sort()) === JSON.stringify(addons.sort())
     );
 
-    const addonsTotal = addons.reduce((sum, a) => sum + parseAddon(a).price, 0);
+    const productAddons = (product.addons || []).map(normalizeAddon);
+    const addonsTotal = addons.reduce((sum, name) => {
+      const found = productAddons.find(a => a.name === name);
+      return sum + (found?.price || 0);
+    }, 0);
     const pricePaid = product.price + addonsTotal;
 
     let updated = [...activeItems];
@@ -236,7 +244,7 @@ export const ProductCatalogSelector: React.FC<ProductCatalogSelectorProps> = ({
               <Text
                 variant="caption"
                 weight="bold"
-                color={isActive ? "primaryText" : "textSecondary"}
+                color={isActive ? "white" : "textSecondary"}
                 style={{ textTransform: "capitalize" }}
               >
                 {type === "all" ? "All Items" : `${type}s`}
@@ -281,9 +289,34 @@ export const ProductCatalogSelector: React.FC<ProductCatalogSelectorProps> = ({
                   },
                 ]}
               >
-                <View row justify="space-between" align="center" style={{ width: "100%" }}>
+                <View row align="center" gap="md" style={{ width: "100%" }}>
+                  {/* Product Image or Placeholder */}
+                  <View
+                    style={{
+                      width: 48,
+                      height: 48,
+                      borderRadius: Radius.md,
+                      overflow: "hidden",
+                      backgroundColor: theme.surface,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      borderWidth: 0.5,
+                      borderColor: theme.border,
+                    }}
+                  >
+                    {product.imageUrl ? (
+                      <Image
+                        source={{ uri: product.imageUrl }}
+                        style={{ width: "100%", height: "100%" }}
+                        resizeMode="cover"
+                      />
+                    ) : (
+                      <Package size={20} color={theme.textMuted} />
+                    )}
+                  </View>
+
                   {/* Name and Price Details */}
-                  <View style={{ flex: 1, marginRight: Spacing.md }}>
+                  <View style={{ flex: 1 }}>
                     <View row align="center" gap="xs">
                       <Text variant="bodySm" weight="bold">
                         {product.name}
@@ -310,7 +343,6 @@ export const ProductCatalogSelector: React.FC<ProductCatalogSelectorProps> = ({
                   {quantityAdded > 0 ? (
                     <View row align="center" gap="sm">
                       {hasAddons ? (
-                        // If it has addons, click to select addons details
                         <TouchableOpacity
                           activeOpacity={0.7}
                           onPress={() => handleOpenAddons(product)}
@@ -350,7 +382,6 @@ export const ProductCatalogSelector: React.FC<ProductCatalogSelectorProps> = ({
                       )}
                     </View>
                   ) : (
-                    // Add Button
                     <ScaleButton
                       onPress={() => (hasAddons ? handleOpenAddons(product) : handleAddItem(product))}
                       style={[
@@ -391,7 +422,7 @@ export const ProductCatalogSelector: React.FC<ProductCatalogSelectorProps> = ({
                       >
                         <View style={{ flex: 1 }}>
                           <Text variant="caption" color="textMuted" style={{ fontSize: 10 }}>
-                            + {item.selectedAddons.map(a => parseAddon(a).name).join(", ")}
+                            + {item.selectedAddons.join(", ")}
                           </Text>
                         </View>
                         <View row align="center" gap="xs">
@@ -438,15 +469,14 @@ export const ProductCatalogSelector: React.FC<ProductCatalogSelectorProps> = ({
             </View>
 
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm }}>
-              {selectedProductForAddons.addons?.map((addon) => {
-                const parsed = parseAddon(addon);
-                const isSelected = tempSelectedAddons.includes(addon);
+              {(selectedProductForAddons.addons || []).map(normalizeAddon).map((addon) => {
+                const isSelected = tempSelectedAddons.includes(addon.name);
 
                 return (
                   <TouchableOpacity
-                    key={addon}
+                    key={addon.name}
                     activeOpacity={0.7}
-                    onPress={() => toggleTempAddon(addon)}
+                    onPress={() => toggleTempAddon(addon.name)}
                     style={[
                       styles.addonOption,
                       {
@@ -470,21 +500,13 @@ export const ProductCatalogSelector: React.FC<ProductCatalogSelectorProps> = ({
                           {isSelected && <Check size={10} color="white" />}
                         </View>
                         <Text variant="bodySm" weight="medium">
-                          {parsed.name}
+                          {addon.name}
                         </Text>
                       </View>
-                      {parsed.price > 0 && (
-                        <View
-                          bg="successLight"
-                          paddingX="sm"
-                          paddingY="xs"
-                          rounded="full"
-                          style={{ borderWidth: 0.5, borderColor: theme.success }}
-                        >
-                          <Text variant="caption" color="successText" weight="bold" style={{ fontSize: 9 }}>
-                            {parsed.displayPrice}
-                          </Text>
-                        </View>
+                      {addon.price > 0 && (
+                        <Text variant="caption" color="textSecondary" weight="medium">
+                          +{formatCurrency(addon.price, { compact: true })}
+                        </Text>
                       )}
                     </View>
                   </TouchableOpacity>

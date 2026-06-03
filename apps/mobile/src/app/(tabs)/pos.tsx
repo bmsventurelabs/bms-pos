@@ -31,7 +31,7 @@ interface Product {
   cost?: number;
   qtyAvailable?: number;
   type?: "product" | "service";
-  addons?: string[];
+  addons?: { name: string; price: number }[];
   archived?: boolean;
 }
 
@@ -117,7 +117,10 @@ export default function PosHome() {
     // Determine target price (base price + sum of selected addons)
     const finalPrice = customPrice !== undefined
       ? customPrice
-      : (product.price + chosenAddons.reduce((sum, addon) => sum + parseAddonPrice(addon), 0));
+      : (product.price + chosenAddons.reduce((sum, name) => {
+        const found = (product.addons || []).find(a => a.name === name);
+        return sum + (found?.price || 0);
+      }, 0));
 
     setCart(prev => {
       // Check if exact same item with exact same addons already exists in cart

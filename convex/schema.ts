@@ -73,7 +73,7 @@ export default defineSchema({
     cost: v.optional(v.number()),
     qtyAvailable: v.optional(v.number()),
     type: v.optional(v.union(v.literal("product"), v.literal("service"))),
-    addons: v.optional(v.array(v.string())),
+    addons: v.optional(v.array(v.object({ name: v.string(), price: v.number() }))),
     lastModified: v.optional(v.number()),
     archived: v.optional(v.boolean()),
     stockHistory: v.optional(
