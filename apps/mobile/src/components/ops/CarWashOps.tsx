@@ -437,16 +437,26 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
         >
           <View flex style={{ backgroundColor: theme.background }}>
             <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
-              <View flex style={{ minHeight: 400, padding: Spacing.lg, paddingBottom: Spacing.xl }}>
-                  <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
-                    <View><Text variant="body" weight="bold">Add Vehicle - Step {addStep} of 3</Text>
-                      <Text variant="caption" color="textSecondary">{addStep === 1 && "Identify or register the customer"}{addStep === 2 && "Select or register the vehicle"}{addStep === 3 && "Select wash service from catalog"}</Text>
-                    </View>
-                    <TouchableOpacity activeOpacity={0.7} onPress={() => setIsAddModalOpen(false)} style={{ backgroundColor: theme.panel, width: 32, height: 32, borderRadius: Radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border }}>
-                      <X size={16} color={theme.text} />
-                    </TouchableOpacity>
+              <View flex style={{ minHeight: 400 }}>
+                {/* Progress Bar at the top alone inside a grey div with top roundness */}
+                <View style={{ backgroundColor: theme.panel, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: Spacing.md, paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: theme.border }}>
+                  <View row align="center" gap="sm" style={{ paddingHorizontal: Spacing.xs }}>
+                    {([1, 2, 3] as const).map((s) => {
+                      const isActive = addStep >= s;
+                      const label = s === 1 ? "Customer" : s === 2 ? "Vehicle" : "Service";
+                      return (
+                        <View key={s} flex style={{ gap: 4 }}>
+                          <View style={{ height: 3, borderRadius: Radius.full, backgroundColor: isActive ? theme.primary : theme.border }} />
+                          <Text variant="caption" weight="bold" color={isActive ? "primaryText" : "textMuted"} style={{ fontSize: 9, textAlign: "center" }}>{label}</Text>
+                        </View>
+                      );
+                    })}
                   </View>
-                   <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md, paddingTop: Spacing.sm }} style={{ flex: 1 }}>
+                </View>
+
+                {/* Modal content body padded */}
+                <View flex style={{ padding: Spacing.lg, paddingTop: Spacing.md, paddingBottom: Spacing.xl }}>
+                  <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md, paddingTop: Spacing.sm }} style={{ flex: 1 }}>
                     {addStep === 1 && (
                       <View gap="md">
                         <View row align="center" gap="sm">
@@ -487,7 +497,7 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
                           <View row align="center" bg="panel" rounded="2xl" paddingX="md" style={{ flex: 1, height: 48, borderWidth: 1, borderColor: theme.border }}>
                             <Search size={18} color={theme.textMuted} style={{ marginRight: Spacing.sm }} />
                             <TextInput placeholder="Search vehicle plate or model..." placeholderTextColor={theme.textMuted} value={vehicleSearchQuery} onChangeText={setVehicleSearchQuery} style={{ flex: 1, color: theme.text, fontSize: 14 }} />
-                            {vehicleSearchQuery ? <TouchableOpacity onPress={() => setVehicleSearchQuery("")}><X size={16} color={theme.textMuted} /></TouchableOpacity> : null}
+                            {vehicleSearchQuery ? <TouchableOpacity onPress={() => setCustomerSearchQuery("")}><X size={16} color={theme.textMuted} /></TouchableOpacity> : null}
                           </View>
                           <TouchableOpacity activeOpacity={0.7} onPress={() => { setVehiclePlateInput(""); setVehicleModelInput(""); setIsRegisteringVehicle(true); }} style={{ width: 48, height: 48, borderRadius: Radius.xl, backgroundColor: theme.primary, alignItems: "center", justifyContent: "center" }}>
                             <Plus size={20} color="white" />
@@ -519,32 +529,49 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
                       </View>
                     )}
                   </ScrollView>
-                  {addStep === 1 && (<Button variant="solid" color="primary" size="lg" label="Next: Select Vehicle" disabled={!selectedCustomerId} onPress={() => setAddStep(2)} style={{ borderRadius: Radius.xl, marginTop: Spacing.md }} />)}
-                  {addStep === 2 && (<View row gap="sm" style={{ marginTop: Spacing.md }}><Button variant="soft" color="neutral" size="lg" label="Back" onPress={() => setAddStep(1)} style={{ flex: 1, borderRadius: Radius.xl }} /><Button variant="solid" color="primary" size="lg" label="Next: Select Service" disabled={!vehiclePlate || !vehicleModel} onPress={() => setAddStep(3)} style={{ flex: 2, borderRadius: Radius.xl }} /></View>)}
-                  {addStep === 3 && (<View row gap="sm" style={{ marginTop: Spacing.md }}><Button variant="soft" color="neutral" size="lg" label="Back" onPress={() => setAddStep(2)} style={{ flex: 1, borderRadius: Radius.xl }} /><Button variant="solid" color="success" size="lg" label="Add Vehicle to Queue" loading={isSubmitting} disabled={carWashSelectedItems.length === 0} onPress={handleAddVehicle} style={{ flex: 2, borderRadius: Radius.xl }} /></View>)}
+                  {addStep === 1 && (
+                    <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                      <Button variant="soft" color="neutral" size="lg" label="Close" onPress={() => setIsAddModalOpen(false)} style={{ flex: 1, borderRadius: Radius.xl }} />
+                      <Button variant="solid" color="primary" size="lg" label="Next" disabled={!selectedCustomerId} onPress={() => setAddStep(2)} style={{ flex: 2, borderRadius: Radius.xl }} />
+                    </View>
+                  )}
+                  {addStep === 2 && (
+                    <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                      <Button variant="soft" color="neutral" size="lg" label="Back" onPress={() => setAddStep(1)} style={{ flex: 1, borderRadius: Radius.xl }} />
+                      <Button variant="solid" color="primary" size="lg" label="Next" disabled={!vehiclePlate || !vehicleModel} onPress={() => setAddStep(3)} style={{ flex: 2, borderRadius: Radius.xl }} />
+                    </View>
+                  )}
+                  {addStep === 3 && (
+                    <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                      <Button variant="soft" color="neutral" size="lg" label="Back" onPress={() => setAddStep(2)} style={{ flex: 1, borderRadius: Radius.xl }} />
+                      <Button variant="solid" color="success" size="lg" label="Add Vehicle to Queue" loading={isSubmitting} disabled={carWashSelectedItems.length === 0} onPress={handleAddVehicle} style={{ flex: 2, borderRadius: Radius.xl }} />
+                    </View>
+                  )}
                 </View>
-              </KeyboardAvoidingView>
+
+                {/* Register Customer inline modal nested to prevent display blocking */}
+                <RegisterCustomerModal isOpen={isRegisteringCustomer} onClose={() => setIsRegisteringCustomer(false)} onSubmit={async (name, phone) => {
+                  setIsSavingCustomer(true);
+                  try {
+                    const tempCustomerId = `offline_cust_${Date.now()}`;
+                    const payload = { organisationId: activeOrgId as any, name, phone, tempCustomerId };
+                    if (!isOnline) {
+                      await addOfflineOpToQueue("customer_create", "api.customers.create", payload);
+                      const localCustomer = { _id: tempCustomerId, name, phone, loyaltyPoints: 0, loyaltyStamps: 0 };
+                      const currentCustomers = customers || [];
+                      await setCachedData(`cache:customers:${activeOrgId}`, [...currentCustomers, localCustomer]);
+                      setSelectedCustomerId(tempCustomerId); setIsRegisteringCustomer(false); showToast(`Customer ${name} registered locally 👥`, "success");
+                    } else {
+                      const res = await createCustomer(payload);
+                      if (res) { setSelectedCustomerId(res); setIsRegisteringCustomer(false); showToast(`Customer ${name} registered successfully`, "success"); }
+                    }
+                  } catch (err: any) { showToast(err.message || "Failed to register customer", "error"); }
+                  finally { setIsSavingCustomer(false); }
+                }} isSubmitting={isSavingCustomer} />
+              </View>
+            </KeyboardAvoidingView>
           </View>
         </Modal>
-
-        <RegisterCustomerModal isOpen={isRegisteringCustomer} onClose={() => setIsRegisteringCustomer(false)} onSubmit={async (name, phone) => {
-          setIsSavingCustomer(true);
-          try {
-            const tempCustomerId = `offline_cust_${Date.now()}`;
-            const payload = { organisationId: activeOrgId as any, name, phone, tempCustomerId };
-            if (!isOnline) {
-              await addOfflineOpToQueue("customer_create", "api.customers.create", payload);
-              const localCustomer = { _id: tempCustomerId, name, phone, loyaltyPoints: 0, loyaltyStamps: 0 };
-              const currentCustomers = customers || [];
-              await setCachedData(`cache:customers:${activeOrgId}`, [...currentCustomers, localCustomer]);
-              setSelectedCustomerId(tempCustomerId); setIsRegisteringCustomer(false); showToast(`Customer ${name} registered locally 👥`, "success");
-            } else {
-              const res = await createCustomer(payload);
-              if (res) { setSelectedCustomerId(res); setIsRegisteringCustomer(false); showToast(`Customer ${name} registered successfully`, "success"); }
-            }
-          } catch (err: any) { showToast(err.message || "Failed to register customer", "error"); }
-          finally { setIsSavingCustomer(false); }
-        }} isSubmitting={isSavingCustomer} />
 
         {/* Register Vehicle Modal */}
         <Modal

@@ -9,7 +9,7 @@ import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { useConnection } from "@/context/ConnectionContext";
 import { useSync } from "@/context/SyncContext";
 import { setCachedData } from "@/lib/storage";
-import { X, UserPlus, User, Search, Phone, Mail, Coins, Ticket, Sparkles, CreditCard, Save, Plus, ArrowUpRight, Camera, Edit2, Trash2, Clock, History, ChevronRight, Settings } from "lucide-react-native";
+import { X, UserPlus, User, Search, Phone, Mail, Coins, Ticket, Sparkles, CreditCard, Save, Plus, ArrowUpRight, Camera, Edit2, Trash2, Clock, History, ChevronRight, Settings, Check, Gift } from "lucide-react-native";
 import * as ImagePicker from "expo-image-picker";
 
 import { View } from "@/components/ui/View";
@@ -130,7 +130,7 @@ export default function CustomersScreen() {
       const targetCustomer = currentCustomers.find(c => c._id === args.customerId);
       if (targetCustomer) {
         const currentDebt = targetCustomer.creditBalance || 0;
-        const newDebt = Math.max(0, currentDebt - args.amount);
+        const newDebt = currentDebt - args.amount;
         const updatedCustomers = currentCustomers.map(c => {
           if (c._id === args.customerId) return { ...c, creditBalance: newDebt };
           return c;
@@ -374,7 +374,7 @@ export default function CustomersScreen() {
       } else if (creditPopupType === "repayment") {
         const payload = { organisationId: activeOrgId as any, customerId: selectedCustomer._id as any, amount: amountNum };
         const currentDebt = selectedCustomer.creditBalance || 0;
-        const newDebt = Math.max(0, currentDebt - amountNum);
+        const newDebt = currentDebt - amountNum;
         if (!isOnline) {
           await addOfflineOpToQueue("customer_repay", "api.customers.recordPayment", payload);
           const currentCustomers = customerList || [];
@@ -759,55 +759,137 @@ export default function CustomersScreen() {
                       )}
                     </Card>
 
-                    <View row gap="sm" style={{ width: "100%" }}>
-                      {(!orgDetails?.loyaltyType || orgDetails.loyaltyType === "points") && (
-                        <Card border style={[styles.detailLoyaltyCard, { flex: 1, borderColor: theme.border, backgroundColor: theme.surface }]}>
-                          <View bg="primaryLight" centered rounded="full" style={{ width: 44, height: 44, marginBottom: Spacing.xs }}>
-                            <Coins size={22} color={theme.primary} />
+                    {(!orgDetails?.loyaltyType || orgDetails.loyaltyType === "points") && (
+                      <View style={{ width: "100%", height: 180, borderRadius: Radius["2xl"], backgroundColor: "#1E1B4B", padding: Spacing.lg, justifyContent: "space-between", overflow: "hidden", shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 4 }}>
+                        {/* Card Top */}
+                        <View row justify="space-between" align="center">
+                          <View row align="center" gap="xs">
+                            <Coins size={20} color="#FBBF24" />
+                            <Text variant="caption" weight="bold" style={{ color: "#FBBF24", letterSpacing: 1.5 }}>BMS POINTS CLUB</Text>
                           </View>
-                          <Text variant="caption" color="textSecondary" weight="medium">Points wallet</Text>
-                          <Text variant="h3" weight="bold" color="primaryText">{selectedCustomer.loyaltyPoints || 0} Pts</Text>
-                          <Text variant="caption" color="textMuted" style={{ textAlign: "center", marginTop: 4 }}>
-                            Earned on purchases. Redeem points for service discounts.
-                          </Text>
-                        </Card>
-                      )}
-                      {orgDetails?.loyaltyType === "stamps" && (
-                        <Card border style={[styles.detailLoyaltyCard, { flex: 1, borderColor: theme.border, backgroundColor: theme.surface }]}>
-                          <View bg="primaryLight" centered rounded="full" style={{ width: 44, height: 44, marginBottom: Spacing.xs }}>
-                            <Ticket size={22} color={theme.primary} />
-                          </View>
-                          <Text variant="caption" color="textSecondary" weight="medium">Stamp count</Text>
-                          <Text variant="h3" weight="bold" color="primaryText">{selectedCustomer.loyaltyStamps || 0} Stamps</Text>
-                          <Text variant="caption" color="textMuted" style={{ textAlign: "center", marginTop: 4 }}>
-                            Collect stamps to get a free service reward.
-                          </Text>
-                        </Card>
-                      )}
-                      {orgDetails?.loyaltyType === "cashback" && (
-                        <Card border style={[styles.detailLoyaltyCard, { flex: 1, borderColor: theme.border, backgroundColor: theme.surface }]}>
-                          <View bg="primaryLight" centered rounded="full" style={{ width: 44, height: 44, marginBottom: Spacing.xs }}>
-                            <Sparkles size={22} color={theme.primary} />
-                          </View>
-                          <Text variant="caption" color="textSecondary" weight="medium">Cashback balance</Text>
-                          <Text variant="h3" weight="bold" color="successText">{formatCurrency(selectedCustomer.cashbackBalance || 0)}</Text>
-                          <Text variant="caption" color="textMuted" style={{ textAlign: "center", marginTop: 4 }}>
-                            Cash rewards credited. Use cashback balance during checkout.
-                          </Text>
-                        </Card>
-                      )}
-                    </View>
+                          <View style={{ width: 34, height: 24, borderRadius: 4, backgroundColor: "rgba(255,255,255,0.15)", borderWidth: 1, borderColor: "rgba(255,255,255,0.3)" }} />
+                        </View>
 
-                    <Card border style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.sm, backgroundColor: theme.surface }}>
-                      <Text variant="bodySm" weight="bold">Loyalty Membership Summary</Text>
-                      <View style={{ height: 1, backgroundColor: theme.border }} />
-                      <View row justify="space-between" align="center">
-                        <Text variant="caption" color="textSecondary">Active Loyalty System</Text>
-                        <Text variant="bodySm" weight="bold" color="primaryText">
-                          {orgDetails?.loyaltyType ? orgDetails.loyaltyType.toUpperCase() : "POINTS"}
-                        </Text>
+                        {/* Card Middle - Balance */}
+                        <View>
+                          <Text variant="caption" style={{ color: "rgba(255,255,255,0.6)", fontSize: 10, letterSpacing: 1 }}>CURRENT BALANCE</Text>
+                          <Text variant="h1" weight="bold" style={{ color: "#FFFFFF", fontSize: 28, marginTop: 2 }}>{selectedCustomer.loyaltyPoints || 0} <Text variant="h3" style={{ color: "#FBBF24" }}>Pts</Text></Text>
+                        </View>
+
+                        {/* Card Bottom */}
+                        <View row justify="space-between" align="center">
+                          <View>
+                            <Text variant="caption" style={{ color: "rgba(255,255,255,0.5)", fontSize: 8 }}>CARDHOLDER</Text>
+                            <Text variant="bodySm" weight="bold" style={{ color: "#FFFFFF", textTransform: "uppercase" }}>{selectedCustomer.name}</Text>
+                          </View>
+                          <View align="flex-end">
+                            <Text variant="caption" style={{ color: "rgba(255,255,255,0.5)", fontSize: 8 }}>MEMBER SINCE</Text>
+                            <Text variant="bodySm" weight="semibold" style={{ color: "#FFFFFF" }}>
+                              {new Date(selectedCustomer._creationTime).toLocaleDateString([], { year: "numeric", month: "short" })}
+                            </Text>
+                          </View>
+                        </View>
                       </View>
-                    </Card>
+                    )}
+
+                    {orgDetails?.loyaltyType === "cashback" && (
+                      <View style={{ width: "100%", height: 180, borderRadius: Radius["2xl"], backgroundColor: "#064E3B", padding: Spacing.lg, justifyContent: "space-between", overflow: "hidden", shadowColor: "#000", shadowOpacity: 0.15, shadowRadius: 10, shadowOffset: { width: 0, height: 4 }, elevation: 4 }}>
+                        {/* Card Top */}
+                        <View row justify="space-between" align="center">
+                          <View row align="center" gap="xs">
+                            <Sparkles size={20} color="#34D399" />
+                            <Text variant="caption" weight="bold" style={{ color: "#34D399", letterSpacing: 1.5 }}>BMS CASHBACK WALLET</Text>
+                          </View>
+                          <View style={{ width: 34, height: 24, borderRadius: 4, backgroundColor: "rgba(255,255,255,0.15)", borderWidth: 1, borderColor: "rgba(255,255,255,0.3)" }} />
+                        </View>
+
+                        {/* Card Middle - Balance */}
+                        <View>
+                          <Text variant="caption" style={{ color: "rgba(255,255,255,0.6)", fontSize: 10, letterSpacing: 1 }}>CASHBACK BALANCE</Text>
+                          <Text variant="h1" weight="bold" style={{ color: "#FFFFFF", fontSize: 28, marginTop: 2 }}>{formatCurrency(selectedCustomer.cashbackBalance || 0)}</Text>
+                        </View>
+
+                        {/* Card Bottom */}
+                        <View row justify="space-between" align="center">
+                          <View>
+                            <Text variant="caption" style={{ color: "rgba(255,255,255,0.5)", fontSize: 8 }}>CARDHOLDER</Text>
+                            <Text variant="bodySm" weight="bold" style={{ color: "#FFFFFF", textTransform: "uppercase" }}>{selectedCustomer.name}</Text>
+                          </View>
+                          <View align="flex-end">
+                            <Text variant="caption" style={{ color: "rgba(255,255,255,0.5)", fontSize: 8 }}>MEMBER SINCE</Text>
+                            <Text variant="bodySm" weight="semibold" style={{ color: "#FFFFFF" }}>
+                              {new Date(selectedCustomer._creationTime).toLocaleDateString([], { year: "numeric", month: "short" })}
+                            </Text>
+                          </View>
+                        </View>
+                      </View>
+                    )}
+
+                    {orgDetails?.loyaltyType === "stamps" && (
+                      <Card border style={{ padding: Spacing.md, borderColor: theme.border, backgroundColor: theme.surface, borderRadius: Radius["2xl"], gap: Spacing.md }}>
+                        <View row align="center" justify="space-between">
+                          <View row align="center" gap="sm">
+                            <Ticket size={20} color={theme.primary} />
+                            <View>
+                              <Text variant="bodySm" weight="bold">Stamp Loyalty Card</Text>
+                              <Text variant="caption" color="textSecondary">
+                                {selectedCustomer.loyaltyStamps || 0} of {orgDetails.loyaltyStampsGoal || 9} stamps collected
+                              </Text>
+                            </View>
+                          </View>
+                          <View bg="primaryLight" paddingX="sm" paddingY="xs" rounded="full">
+                            <Text variant="caption" weight="bold" color="primaryText" style={{ fontSize: 10 }}>
+                              Joined {new Date(selectedCustomer._creationTime).toLocaleDateString([], { year: "numeric", month: "short" })}
+                            </Text>
+                          </View>
+                        </View>
+
+                        <View style={{ height: 1, backgroundColor: theme.border }} />
+
+                        {/* Stamp grid */}
+                        <View row style={{ flexWrap: "wrap", gap: Spacing.sm, marginVertical: Spacing.xs, justifyContent: "flex-start" }}>
+                          {Array.from({ length: orgDetails.loyaltyStampsGoal || 9 }).map((_, index) => {
+                            const slotNum = index + 1;
+                            const isStamped = slotNum <= (selectedCustomer.loyaltyStamps || 0);
+                            const isLast = slotNum === (orgDetails.loyaltyStampsGoal || 9);
+
+                            return (
+                              <View 
+                                key={index} 
+                                centered 
+                                style={{
+                                  width: 44,
+                                  height: 44,
+                                  borderRadius: Radius.full,
+                                  borderWidth: 1.5,
+                                  backgroundColor: isStamped 
+                                    ? theme.primaryLight 
+                                    : (isLast ? theme.warningLight : theme.panel),
+                                  borderColor: isStamped 
+                                    ? theme.primary 
+                                    : (isLast ? theme.warning : theme.border),
+                                  borderStyle: isStamped || isLast ? "solid" : "dashed",
+                                }}
+                              >
+                                {isStamped ? (
+                                  <Check size={16} color={theme.primary} strokeWidth={3} />
+                                ) : isLast ? (
+                                  <Gift size={16} color={theme.warningText} />
+                                ) : (
+                                  <Text variant="caption" color="textMuted" weight="bold">
+                                    {slotNum}
+                                  </Text>
+                                )}
+                              </View>
+                            );
+                          })}
+                        </View>
+
+                        <Text variant="caption" color="textMuted">
+                          Collect stamps to redeem your free reward on your next checkout!
+                        </Text>
+                      </Card>
+                    )}
                   </View>
                 )}
 
@@ -868,24 +950,68 @@ export default function CustomersScreen() {
 
                 {activeDetailsTab === "book" && (
                   <View gap="md">
-                    <Card border style={[styles.creditCard, { borderColor: (selectedCustomer.creditBalance || 0) > 0 ? theme.warning : theme.border, backgroundColor: isDark ? "#2A1F0D" : "#FFFBEB", gap: Spacing.xs }]}>
-                      <View row align="center" gap="sm">
-                        <CreditCard size={18} color={theme.warningText} />
-                        <Text variant="bodySm" weight="bold" color="text">Credit Account Summary</Text>
-                      </View>
-                      <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
-                      <View row align="center" justify="space-between">
-                        <Text variant="bodySm" color="textSecondary" weight="medium">Outstanding Debt:</Text>
-                        <Text variant="body" weight="bold" color="warningText" style={{ fontSize: 18 }}>{formatCurrency(selectedCustomer.creditBalance || 0)}</Text>
-                      </View>
-                      <View row align="center" justify="space-between" style={{ marginTop: 2 }}>
-                        <Text variant="caption" color="textSecondary" weight="medium">Allowable Limit Cap:</Text>
-                        <Text variant="bodySm" weight="semibold">{formatCurrency(selectedCustomer.creditLimit || 0)}</Text>
-                      </View>
-                      <View style={styles.limitBarTrack}>
-                        <View style={[styles.limitBarFill, { backgroundColor: theme.warning, width: `${Math.min(100, (((selectedCustomer.creditBalance || 0) / (selectedCustomer.creditLimit || 1)) * 100))}%` }]} />
-                      </View>
-                    </Card>
+                    {(() => {
+                      const currentBalance = selectedCustomer.creditBalance || 0;
+                      const hasDebt = currentBalance > 0;
+                      const walletCredit = currentBalance < 0 ? Math.abs(currentBalance) : 0;
+                      const limitCap = selectedCustomer.creditLimit || 0;
+                      
+                      const cardBg = hasDebt 
+                        ? (isDark ? "#2A1F0D" : "#FFFBEB") 
+                        : (walletCredit > 0 ? (isDark ? "#062419" : "#F0FDF4") : (isDark ? "#111827" : "#F9FAFB"));
+                      const cardBorderColor = hasDebt 
+                        ? theme.warning 
+                        : (walletCredit > 0 ? theme.success : theme.border);
+                      const iconColor = hasDebt 
+                        ? theme.warningText 
+                        : (walletCredit > 0 ? theme.successText : theme.textSecondary);
+                      const headerTitle = hasDebt 
+                        ? "Credit Account Summary" 
+                        : (walletCredit > 0 ? "Credit Wallet Summary" : "Credit Profile Status");
+
+                      const limitBarPercent = hasDebt ? Math.min(100, (currentBalance / (limitCap || 1)) * 100) : 0;
+
+                      return (
+                        <Card border style={[styles.creditCard, { borderColor: cardBorderColor, backgroundColor: cardBg, gap: Spacing.xs }]}>
+                          <View row align="center" gap="sm">
+                            {hasDebt ? (
+                              <CreditCard size={18} color={iconColor} />
+                            ) : walletCredit > 0 ? (
+                              <Sparkles size={18} color={iconColor} />
+                            ) : (
+                              <CreditCard size={18} color={iconColor} />
+                            )}
+                            <Text variant="bodySm" weight="bold" color="text">{headerTitle}</Text>
+                          </View>
+                          <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
+                          
+                          <View row justify="space-between" align="center">
+                            <Text variant="bodySm" color="textSecondary" weight="medium">Outstanding Debt:</Text>
+                            <Text variant="body" weight="bold" color={hasDebt ? "warningText" : "textSecondary"} style={{ fontSize: 18 }}>
+                              {formatCurrency(hasDebt ? currentBalance : 0)}
+                            </Text>
+                          </View>
+
+                          {walletCredit > 0 && (
+                            <View row justify="space-between" align="center" style={{ marginTop: 2 }}>
+                              <Text variant="bodySm" color="textSecondary" weight="medium">Wallet Balance (Credit):</Text>
+                              <Text variant="body" weight="bold" color="successText" style={{ fontSize: 18 }}>
+                                {formatCurrency(walletCredit)}
+                              </Text>
+                            </View>
+                          )}
+
+                          <View row justify="space-between" align="center" style={{ marginTop: 2 }}>
+                            <Text variant="caption" color="textSecondary" weight="medium">Allowable Limit Cap:</Text>
+                            <Text variant="bodySm" weight="semibold">{formatCurrency(limitCap)}</Text>
+                          </View>
+
+                          <View style={styles.limitBarTrack}>
+                            <View style={[styles.limitBarFill, { backgroundColor: hasDebt ? theme.warning : theme.success, width: `${limitBarPercent}%` }]} />
+                          </View>
+                        </Card>
+                      );
+                    })()}
 
                     <View row gap="sm" style={{ width: "100%", marginVertical: Spacing.xs }}>
                       <Button variant="solid" color="success" size="md" label="Repayment" style={{ flex: 1, height: 44, borderRadius: Radius.xl }} onPress={() => { setCreditPopupType("repayment"); setCreditPopupAmount(""); setCreditPopupOpen(true); }} />
@@ -1076,7 +1202,7 @@ const styles = StyleSheet.create({
   },
   creditCard: {
     padding: Spacing.md,
-    borderRadius: Radius.xs,
+    borderRadius: Radius["2xl"],
     borderWidth: 1.5,
     gap: Spacing.sm,
   },

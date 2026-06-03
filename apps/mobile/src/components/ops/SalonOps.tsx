@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, TextInput, Modal, KeyboardAvoidingView, Platform } from "react-native";
-import { Users, User, Plus, CheckCircle2, PackageCheck, X, Sparkles, ShoppingCart, FileText, Check, Phone } from "lucide-react-native";
+import { Users, User, Plus, CheckCircle2, PackageCheck, X, Sparkles, ShoppingCart, FileText, Check, Phone, Search, Scissors, Calendar, Clock } from "lucide-react-native";
 import { View } from "@/components/ui/View";
 import { Text } from "@/components/ui/Text";
 import { Card } from "@/components/ui/Card";
@@ -22,8 +22,24 @@ import { useMutation } from "convex/react";
 import { api } from "../../../../../convex/_generated/api";
 import { setCachedData } from "@/lib/storage";
 import { ProductCatalogSelector } from "@/components/ProductCatalogSelector";
+import { RegisterCustomerModal } from "@/components/RegisterCustomerModal";
 import { isSameDay } from "./opsHelpers";
 import type { CheckoutConfig } from "./CarWashOps";
+
+const normalizeDigits = (s: string) => s.replace(/\D/g, "");
+
+const matchesPhoneQuery = (storedPhone: string | undefined, rawQuery: string): boolean => {
+  if (!storedPhone || !rawQuery.trim()) return true;
+  const queryDigits = normalizeDigits(rawQuery);
+  if (!queryDigits) return true;
+  const storedDigits = normalizeDigits(storedPhone);
+  if (storedDigits.includes(queryDigits)) return true;
+  if (queryDigits.startsWith("0")) {
+    const noPrefix = queryDigits.slice(1);
+    if (storedDigits.endsWith(noPrefix)) return true;
+  }
+  return false;
+};
 
 interface SalonOpsProps {
   onCheckout: (config: CheckoutConfig) => void;
@@ -77,6 +93,25 @@ export function SalonOps({ onCheckout }: SalonOpsProps) {
     }
   });
   const createOrder = useMutation(api.orders.create);
+  const { mutate: createCustomer } = useOfflineMutation(api.customers.create, {
+    offlineOp: { type: "customer_create", mutationName: "api.customers.create" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customers || [];
+      const localCustomer = {
+        _id: args.tempCustomerId || `offline_cust_${Date.now()}`,
+        _creationTime: Date.now(),
+        organisationId: activeOrgId as string,
+        name: args.name,
+        phone: args.phone,
+        loyaltyPoints: 0,
+        loyaltyStamps: 0,
+        cashbackBalance: 0,
+        creditLimit: 0,
+        creditBalance: 0,
+      };
+      await setCachedData(`cache:customers:${activeOrgId}`, [...currentCustomers, localCustomer]);
+    }
+  });
 
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const [stylistFilter, setStylistFilter] = useState<string>("all");
@@ -85,6 +120,8 @@ export function SalonOps({ onCheckout }: SalonOpsProps) {
   const [selectedBooking, setSelectedBooking] = useState<any>(null);
   const [isBookingActionOpen, setIsBookingActionOpen] = useState(false);
   const [activeBookingTab, setActiveBookingTab] = useState<string>("details");
+
+  // Booking creation form states
   const [bookingCustomerId, setBookingCustomerId] = useState<string | null>(null);
   const [bookingSelectedItems, setBookingSelectedItems] = useState<any[]>([]);
   const [bookingStylistId, setBookingStylistId] = useState<string | null>(null);
@@ -92,6 +129,9 @@ export function SalonOps({ onCheckout }: SalonOpsProps) {
   const [bookingNotes, setBookingNotes] = useState("");
   const [bookingStep, setBookingStep] = useState<0 | 1 | 2 | 3>(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [customerSearchQuery, setCustomerSearchQuery] = useState("");
+  const [isRegisteringCustomer, setIsRegisteringCustomer] = useState(false);
+  const [isSavingCustomer, setIsSavingCustomer] = useState(false);
   const SLOT_HEIGHT = 56;
 
   const dateChips = useMemo(() => {
@@ -137,8 +177,16 @@ export function SalonOps({ onCheckout }: SalonOpsProps) {
   }, []);
 
   const handleOpenBookSlot = (slotIndex: number) => {
-    setSelectedSlot(slotIndex); setBookingStep(0); setBookingCustomerId(null); setBookingSelectedItems([]);
-    setBookingStylistId(null); setBookingDuration(30); setBookingNotes(""); setIsBookModalOpen(true);
+    setSelectedSlot(slotIndex);
+    setBookingStep(0);
+    setBookingCustomerId(null);
+    setBookingSelectedItems([]);
+    setBookingStylistId(null);
+    setBookingDuration(30);
+    setBookingNotes("");
+    setCustomerSearchQuery("");
+    setIsRegisteringCustomer(false);
+    setIsBookModalOpen(true);
   };
 
   const handleCreateBooking = async () => {
@@ -388,43 +436,77 @@ export function SalonOps({ onCheckout }: SalonOpsProps) {
       >
         <View flex style={{ backgroundColor: theme.background }}>
           <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
-            <View flex style={{ padding: Spacing.lg, gap: Spacing.sm }}>
-                <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
-                  <Text variant="body" weight="bold">Book Appointment</Text>
-                  <TouchableOpacity activeOpacity={0.7} onPress={() => setIsBookModalOpen(false)} style={{ backgroundColor: theme.panel, width: 32, height: 32, borderRadius: Radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border }}>
-                    <X size={16} color={theme.text} />
-                  </TouchableOpacity>
-                </View>
-                <View row align="center" gap="sm" style={{ marginVertical: Spacing.xs, paddingHorizontal: Spacing.xs }}>
+            <View flex style={{ minHeight: 400 }}>
+              {/* Progress Bar at the top alone inside a grey div with top roundness */}
+              <View style={{ backgroundColor: theme.panel, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: Spacing.md, paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: theme.border }}>
+                <View row align="center" gap="sm" style={{ paddingHorizontal: Spacing.xs }}>
                   {([0, 1, 2, 3] as const).map((s) => {
                     const isActive = bookingStep >= s;
                     const label = s === 0 ? "Customer" : s === 1 ? "Service" : s === 2 ? "Details" : "Summary";
-                    return (<View key={s} flex style={{ gap: 4 }}><View style={{ height: 3, borderRadius: Radius.full, backgroundColor: isActive ? theme.primary : theme.border }} /><Text variant="caption" weight="bold" color={isActive ? "primaryText" : "textMuted"} style={{ fontSize: 9, textAlign: "center" }}>{label}</Text></View>);
+                    return (
+                      <View key={s} flex style={{ gap: 4 }}>
+                        <View style={{ height: 3, borderRadius: Radius.full, backgroundColor: isActive ? theme.primary : theme.border }} />
+                        <Text variant="caption" weight="bold" color={isActive ? "primaryText" : "textMuted"} style={{ fontSize: 9, textAlign: "center" }}>{label}</Text>
+                      </View>
+                    );
                   })}
                 </View>
-                <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl }}>
+              </View>
+
+              {/* Modal content body padded */}
+              <View flex style={{ padding: Spacing.lg, paddingTop: Spacing.md, paddingBottom: Spacing.xl }}>
+                <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: Spacing.md, paddingTop: Spacing.sm }}>
                   {bookingStep === 0 && (
                     <View gap="md">
-                      <Text variant="bodySm" weight="bold">Attach Customer Profile</Text>
-                      {customers && customers.length > 0 ? (
-                        <View style={{ flexWrap: "wrap", flexDirection: "row", gap: Spacing.xs }}>
-                          {customers.map((cust: any) => {
-                            const isSelected = bookingCustomerId === cust._id;
-                            return (<TouchableOpacity key={cust._id} activeOpacity={0.8} onPress={() => setBookingCustomerId(cust._id)}
-                              style={{ paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: Radius.xl, borderWidth: 1.5, borderColor: isSelected ? theme.primary : theme.border, backgroundColor: isSelected ? theme.primaryLight : theme.panel }}>
-                              <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>👤 {cust.name} ({formatPhoneNumber(cust.phone)})</Text>
-                            </TouchableOpacity>);
-                          })}
+                      <View row align="center" gap="sm">
+                        <View row align="center" bg="panel" rounded="2xl" paddingX="md" style={{ flex: 1, height: 48, borderWidth: 1, borderColor: theme.border }}>
+                          <Search size={18} color={theme.textMuted} style={{ marginRight: Spacing.sm }} />
+                          <TextInput placeholder="Search customer by name/phone..." placeholderTextColor={theme.textMuted} value={customerSearchQuery} onChangeText={setCustomerSearchQuery} style={{ flex: 1, color: theme.text, fontSize: 14 }} />
+                          {customerSearchQuery ? <TouchableOpacity onPress={() => setCustomerSearchQuery("")}><X size={16} color={theme.textMuted} /></TouchableOpacity> : null}
                         </View>
-                      ) : <View padding="md" bg="panel" rounded="xl" border style={{ borderColor: theme.border }}><Text variant="caption" color="textMuted">No customers registered in CRM yet. Please add a customer first!</Text></View>}
+                        <TouchableOpacity activeOpacity={0.7} onPress={() => setIsRegisteringCustomer(true)} style={{ width: 48, height: 48, borderRadius: Radius.xl, backgroundColor: theme.primary, alignItems: "center", justifyContent: "center" }}>
+                          <Plus size={20} color="white" />
+                        </TouchableOpacity>
+                      </View>
+
+                      <View gap="xs">
+                        <Text variant="caption" weight="bold" color="textSecondary">Registered Customers:</Text>
+                        {customers === undefined ? (
+                          <ActivityIndicator size="small" color={theme.primary} style={{ marginVertical: Spacing.lg }} />
+                        ) : (() => {
+                          const filtered = customers?.filter(c => c.name.toLowerCase().includes(customerSearchQuery.toLowerCase()) || matchesPhoneQuery(c.phone, customerSearchQuery)) || [];
+                          if (filtered.length === 0) return <View padding="md" bg="panel" rounded="xl" style={{ alignItems: "center" }}><Text variant="caption" color="textMuted">No customers registered yet</Text></View>;
+                          return (
+                            <View gap="xs">
+                              {filtered.slice(0, 5).map((cust: any) => {
+                                const isSelected = bookingCustomerId === cust._id;
+                                return (
+                                  <TouchableOpacity key={cust._id} activeOpacity={0.8} onPress={() => setBookingCustomerId(cust._id)}
+                                    style={{ padding: Spacing.md, borderRadius: Radius.xl, borderWidth: 1.5, borderColor: isSelected ? theme.primary : theme.border, backgroundColor: isSelected ? theme.primaryLight : theme.surface, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                                    <View row align="center" gap="sm">
+                                      <Avatar name={cust.name} size="sm" />
+                                      <View>
+                                        <Text variant="bodySm" weight="bold">{cust.name}</Text>
+                                        {cust.phone ? <Text variant="caption" color="textSecondary">{formatPhoneNumber(cust.phone)}</Text> : null}
+                                      </View>
+                                    </View>
+                                    {isSelected && <Check size={16} color={theme.primary} />}
+                                  </TouchableOpacity>
+                                );
+                              })}
+                            </View>
+                          );
+                        })()}
+                      </View>
                     </View>
                   )}
+
                   {bookingStep === 1 && (
                     <View gap="md" style={{ flex: 1, minHeight: 250 }}>
-                      <Text variant="bodySm" weight="bold">Select Styling Service</Text>
                       <ProductCatalogSelector onSelectItems={setBookingSelectedItems} activeItems={bookingSelectedItems} />
                     </View>
                   )}
+
                   {bookingStep === 2 && (
                     <View gap="md">
                       <Text variant="bodySm" weight="bold">Assign Stylist (Optional)</Text>
@@ -437,52 +519,126 @@ export function SalonOps({ onCheckout }: SalonOpsProps) {
                           </TouchableOpacity>
                           {members.map((member: any) => {
                             const isSelected = bookingStylistId === member.userId;
-                            return (<TouchableOpacity key={member.memberId} onPress={() => setBookingStylistId(member.userId)}
-                              style={{ padding: Spacing.sm, borderRadius: Radius.xl, borderWidth: 1.5, borderColor: isSelected ? theme.primary : theme.border, backgroundColor: isSelected ? theme.primaryLight : theme.panel, alignItems: "center", gap: Spacing.xs, minWidth: 80 }}>
-                              <Avatar name={member.name} size="sm" />
-                              <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>{member.firstName}</Text>
-                            </TouchableOpacity>);
+                            return (
+                              <TouchableOpacity key={member.memberId} onPress={() => setBookingStylistId(member.userId)}
+                                style={{ padding: Spacing.sm, borderRadius: Radius.xl, borderWidth: 1.5, borderColor: isSelected ? theme.primary : theme.border, backgroundColor: isSelected ? theme.primaryLight : theme.panel, alignItems: "center", gap: Spacing.xs, minWidth: 80 }}>
+                                <Avatar name={member.name} size="sm" />
+                                <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>{member.firstName}</Text>
+                              </TouchableOpacity>
+                            );
                           })}
                         </ScrollView>
                       ) : <Text variant="caption" color="textMuted">No team members available.</Text>}
+                      
                       <Text variant="bodySm" weight="bold" style={{ marginTop: Spacing.xs }}>Styling Duration</Text>
                       <View row gap="xs">
                         {[30, 45, 60, 90].map((dur) => {
                           const isSelected = bookingDuration === dur;
-                          return (<TouchableOpacity key={dur} activeOpacity={0.8} onPress={() => setBookingDuration(dur)}
-                            style={{ flex: 1, paddingVertical: Spacing.sm, borderRadius: Radius.lg, borderWidth: 1.5, borderColor: isSelected ? theme.primary : theme.border, backgroundColor: isSelected ? theme.primaryLight : theme.panel, alignItems: "center" }}>
-                            <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>{dur} mins</Text>
-                          </TouchableOpacity>);
+                          return (
+                            <TouchableOpacity key={dur} activeOpacity={0.8} onPress={() => setBookingDuration(dur)}
+                              style={{ flex: 1, paddingVertical: Spacing.sm, borderRadius: Radius.lg, borderWidth: 1.5, borderColor: isSelected ? theme.primary : theme.border, backgroundColor: isSelected ? theme.primaryLight : theme.panel, alignItems: "center" }}>
+                              <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>{dur} mins</Text>
+                            </TouchableOpacity>
+                          );
                         })}
                       </View>
                       <Input label="Appointment Notes" placeholder="e.g. Needs extra conditioner or requested senior stylist" value={bookingNotes} onChangeText={setBookingNotes} iconLeft={<FileText size={14} color={theme.textMuted} />} style={{ marginTop: Spacing.xs }} />
                     </View>
                   )}
+
                   {bookingStep === 3 && (
                     <View gap="md">
                       <Text variant="bodySm" weight="bold">Confirm Booking Summary</Text>
                       <Card border bg="panel" style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.xs }}>
                         <Text variant="caption" color="textMuted" weight="bold">CUSTOMER:</Text>
-                        <Text variant="bodySm" weight="bold">👤 {customers?.find(c => c._id === bookingCustomerId)?.name || "Guest Customer"}</Text>
+                        <View row align="center" gap="xs">
+                          <User size={14} color={theme.text} />
+                          <Text variant="bodySm" weight="bold">{customers?.find(c => c._id === bookingCustomerId)?.name || "Guest Customer"}</Text>
+                        </View>
+                        
                         <Text variant="caption" color="textMuted" weight="bold" style={{ marginTop: Spacing.xs }}>SERVICE & PRICE:</Text>
-                        <Text variant="bodySm" weight="bold">✂️ {bookingSelectedItems[0]?.product?.name || "Styling Service"} • {formatCurrency(bookingSelectedItems[0]?.pricePaid || 0)}</Text>
+                        <View row align="center" gap="xs">
+                          <Scissors size={14} color={theme.text} />
+                          <Text variant="bodySm" weight="bold">{bookingSelectedItems[0]?.product?.name || "Styling Service"} • {formatCurrency(bookingSelectedItems[0]?.pricePaid || 0)}</Text>
+                        </View>
+                        
                         <Text variant="caption" color="textMuted" weight="bold" style={{ marginTop: Spacing.xs }}>STYLIST & DURATION:</Text>
-                        <Text variant="bodySm" weight="bold">💆 {members?.find(m => m.userId === bookingStylistId)?.name || "Unassigned"} ({bookingDuration} Mins)</Text>
-                        {bookingNotes ? <><Text variant="caption" color="textMuted" weight="bold" style={{ marginTop: Spacing.xs }}>NOTES:</Text><Text variant="bodySm" style={{ fontStyle: "italic" }}>"{bookingNotes}"</Text></> : null}
+                        <View row align="center" gap="xs">
+                          <Users size={14} color={theme.text} />
+                          <Text variant="bodySm" weight="bold">{members?.find(m => m.userId === bookingStylistId)?.name || "Unassigned"} ({bookingDuration} Mins)</Text>
+                        </View>
+                        
+                        {bookingNotes ? (
+                          <>
+                            <Text variant="caption" color="textMuted" weight="bold" style={{ marginTop: Spacing.xs }}>NOTES:</Text>
+                            <View row align="center" gap="xs">
+                              <FileText size={14} color={theme.textMuted} />
+                              <Text variant="bodySm" style={{ fontStyle: "italic" }}>"{bookingNotes}"</Text>
+                            </View>
+                          </>
+                        ) : null}
                       </Card>
-                      <Button variant="solid" color="primary" size="lg" label="Create Booking" loading={isSubmitting} onPress={handleCreateBooking} style={{ borderRadius: Radius.xl, marginTop: Spacing.sm }} />
                     </View>
                   )}
                 </ScrollView>
-                <View row gap="sm" style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingTop: Spacing.md }}>
-                  {bookingStep > 0 ? <Button variant="soft" color="neutral" size="md" label="Back" onPress={() => setBookingStep(prev => (prev - 1) as any)} style={{ flex: 1, borderRadius: Radius.xl }} />
-                    : <Button variant="soft" color="neutral" size="md" label="Close" onPress={() => setIsBookModalOpen(false)} style={{ flex: 1, borderRadius: Radius.xl }} />}
-                  {bookingStep < 3 && <Button variant="solid" color="primary" size="md" label="Next" disabled={(bookingStep === 0 && !bookingCustomerId) || (bookingStep === 1 && bookingSelectedItems.length === 0)} onPress={() => setBookingStep(prev => (prev + 1) as any)} style={{ flex: 2, borderRadius: Radius.xl }} />}
-                </View>
+
+                {/* Step Navigation Footer */}
+                {bookingStep === 0 && (
+                  <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                    <Button variant="soft" color="neutral" size="lg" label="Close" onPress={() => setIsBookModalOpen(false)} style={{ flex: 1, borderRadius: Radius.xl }} />
+                    <Button variant="solid" color="primary" size="lg" label="Next" disabled={!bookingCustomerId} onPress={() => setBookingStep(1)} style={{ flex: 2, borderRadius: Radius.xl }} />
+                  </View>
+                )}
+                {bookingStep === 1 && (
+                  <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                    <Button variant="soft" color="neutral" size="lg" label="Back" onPress={() => setBookingStep(0)} style={{ flex: 1, borderRadius: Radius.xl }} />
+                    <Button variant="solid" color="primary" size="lg" label="Next" disabled={bookingSelectedItems.length === 0} onPress={() => setBookingStep(2)} style={{ flex: 2, borderRadius: Radius.xl }} />
+                  </View>
+                )}
+                {bookingStep === 2 && (
+                  <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                    <Button variant="soft" color="neutral" size="lg" label="Back" onPress={() => setBookingStep(1)} style={{ flex: 1, borderRadius: Radius.xl }} />
+                    <Button variant="solid" color="primary" size="lg" label="Next" onPress={() => setBookingStep(3)} style={{ flex: 2, borderRadius: Radius.xl }} />
+                  </View>
+                )}
+                {bookingStep === 3 && (
+                  <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                    <Button variant="soft" color="neutral" size="lg" label="Back" onPress={() => setBookingStep(2)} style={{ flex: 1, borderRadius: Radius.xl }} />
+                    <Button variant="solid" color="success" size="lg" label="Create Booking" loading={isSubmitting} onPress={handleCreateBooking} style={{ flex: 2, borderRadius: Radius.xl }} />
+                  </View>
+                )}
               </View>
-            </KeyboardAvoidingView>
-          </View>
+
+              {/* Register Customer inline modal nested to prevent display blocking */}
+              <RegisterCustomerModal isOpen={isRegisteringCustomer} onClose={() => setIsRegisteringCustomer(false)} onSubmit={async (name, phone) => {
+                setIsSavingCustomer(true);
+                try {
+                  const tempCustomerId = `offline_cust_${Date.now()}`;
+                  const payload = { organisationId: activeOrgId as any, name, phone, tempCustomerId };
+                  if (!isOnline) {
+                    await createCustomer(payload);
+                    setBookingCustomerId(tempCustomerId);
+                    setIsRegisteringCustomer(false);
+                    showToast(`Customer ${name} registered locally 👥`, "success");
+                  } else {
+                    const res = await createCustomer(payload);
+                    if (res) {
+                      setBookingCustomerId(res);
+                      setIsRegisteringCustomer(false);
+                      showToast(`Customer ${name} registered successfully`, "success");
+                    }
+                  }
+                } catch (err: any) {
+                  showToast(err.message || "Failed to register customer", "error");
+                } finally {
+                  setIsSavingCustomer(false);
+                }
+              }} isSubmitting={isSavingCustomer} />
+            </View>
+          </KeyboardAvoidingView>
+        </View>
       </Modal>
+
 
       {/* Booking Action Modal */}
       <Modal
@@ -557,7 +713,12 @@ export function SalonOps({ onCheckout }: SalonOpsProps) {
                           const order = ordersList?.find(o => o._id === selectedBooking.orderId);
                           const isUnpaid = order ? order.status === "open" : true;
                           return isUnpaid ? <Button variant="solid" color="primary" size="md" iconLeft={<ShoppingCart size={16} color="white" />} label="Make Payment" loading={isSubmitting} onPress={() => handleStartPaymentForSalon(selectedBooking)} style={{ borderRadius: Radius.xl, marginTop: Spacing.xs, width: "100%" }} />
-                            : <Text variant="caption" color="successText" weight="bold">✅ Paid successfully</Text>;
+                            : (
+                              <View row align="center" gap="xs" style={{ marginTop: Spacing.xs }}>
+                                <CheckCircle2 size={14} color={theme.success} />
+                                <Text variant="caption" color="successText" weight="bold">Paid successfully</Text>
+                              </View>
+                            );
                         })()}
                       </View>
                     )}

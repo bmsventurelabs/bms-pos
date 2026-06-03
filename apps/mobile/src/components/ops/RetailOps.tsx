@@ -1,14 +1,14 @@
 import React, { useState, useMemo, forwardRef, useImperativeHandle } from "react";
-import { StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, KeyboardAvoidingView, Platform } from "react-native";
+import { StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, KeyboardAvoidingView, Platform, TextInput, Modal } from "react-native";
 import { Users, User, Phone, Layers, MapPin, MessageSquare, ShoppingCart, Package, Hash, ShoppingBag, Clock, CheckCircle2, Truck, Plus, Play, CheckCircle, X, FileText, Sparkles, PackageCheck, Search, Settings, Check } from "lucide-react-native";
 import { View } from "@/components/ui/View";
 import { Text } from "@/components/ui/Text";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { Textarea } from "@/components/ui/Textarea";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import { Avatar } from "@/components/ui/Avatar";
-import { Modal } from "react-native";
 import { formatCurrency, formatPhoneNumber } from "@/lib/formatters";
 import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
@@ -22,7 +22,23 @@ import { useMutation } from "convex/react";
 import { api } from "../../../../../convex/_generated/api";
 import { ProductCatalogSelector } from "@/components/ProductCatalogSelector";
 import { CheckoutWizard } from "@/components/CheckoutWizard";
+import { RegisterCustomerModal } from "@/components/RegisterCustomerModal";
 import { getChannelConfig, getOrderAge, isSameDay } from "./opsHelpers";
+
+const normalizeDigits = (s: string) => s.replace(/\D/g, "");
+
+const matchesPhoneQuery = (storedPhone: string | undefined, rawQuery: string): boolean => {
+  if (!storedPhone || !rawQuery.trim()) return true;
+  const queryDigits = normalizeDigits(rawQuery);
+  if (!queryDigits) return true;
+  const storedDigits = normalizeDigits(storedPhone);
+  if (storedDigits.includes(queryDigits)) return true;
+  if (queryDigits.startsWith("0")) {
+    const noPrefix = queryDigits.slice(1);
+    if (storedDigits.endsWith(noPrefix)) return true;
+  }
+  return false;
+};
 
 export interface RetailOpsHandle {
   openNewOrder: () => void;
@@ -42,6 +58,26 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
 
   const { mutate: createOnlineOrder } = useOfflineMutation(api.orders.createOnlineOrder);
   const { mutate: updateFulfillmentStatus } = useOfflineMutation(api.orders.updateFulfillmentStatus);
+  const { mutate: createCustomer } = useOfflineMutation(api.customers.create, {
+    offlineOp: { type: "customer_create", mutationName: "api.customers.create" },
+    onOfflineQueue: async (args) => {
+      const currentCustomers = customers || [];
+      const localCustomer = {
+        _id: args.tempCustomerId || `offline_cust_${Date.now()}`,
+        _creationTime: Date.now(),
+        organisationId: activeOrgId as string,
+        name: args.name,
+        phone: args.phone,
+        loyaltyPoints: 0,
+        loyaltyStamps: 0,
+        cashbackBalance: 0,
+        creditLimit: 0,
+        creditBalance: 0,
+      };
+      const { setCachedData } = require("@/lib/storage");
+      await setCachedData(`cache:customers:${activeOrgId}`, [...currentCustomers, localCustomer]);
+    }
+  });
 
   const [retailFilter, setRetailFilter] = useState<string>("all");
   const [isExternalOrderModalOpen, setIsExternalOrderModalOpen] = useState(false);
@@ -49,15 +85,17 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
   const [selectedOrder, setSelectedOrder] = useState<any>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // External order form
+  // External order form multi-step states
+  const [orderStep, setOrderStep] = useState<1 | 2 | 3 | 4>(1);
   const [orderSource, setOrderSource] = useState<string>("whatsapp");
   const [orderCustomerId, setOrderCustomerId] = useState<string | null>(null);
   const [orderGuestName, setOrderGuestName] = useState("");
   const [retailOrderItems, setRetailOrderItems] = useState<any[]>([]);
   const [orderNotes, setOrderNotes] = useState("");
   const [orderAddress, setOrderAddress] = useState("");
-  const [orderPrepaid, setOrderPrepaid] = useState(false);
-  const [orderPaymentMethod, setOrderPaymentMethod] = useState<"cash" | "card" | "eft" | "loyalty">("cash");
+  const [orderCustomerSearchQuery, setOrderCustomerSearchQuery] = useState("");
+  const [isRegisteringCustomer, setIsRegisteringCustomer] = useState(false);
+  const [isSavingCustomer, setIsSavingCustomer] = useState(false);
 
   // Generic checkout states
   const [genericCheckoutOpen, setGenericCheckoutOpen] = useState(false);
@@ -68,7 +106,16 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
   const [genericCheckoutStep, setGenericCheckoutStep] = useState<0 | 1 | 2 | 3>(0);
   const [genericOnCompleteCallback, setGenericOnCompleteCallback] = useState<(() => void) | null>(null);
 
-  const resetOrderForm = () => { setOrderSource("whatsapp"); setOrderCustomerId(null); setOrderGuestName(""); setRetailOrderItems([]); setOrderNotes(""); setOrderAddress(""); setOrderPrepaid(false); setOrderPaymentMethod("cash"); };
+  const resetOrderForm = () => {
+    setOrderStep(1);
+    setOrderSource("whatsapp");
+    setOrderCustomerId(null);
+    setOrderGuestName("");
+    setRetailOrderItems([]);
+    setOrderNotes("");
+    setOrderAddress("");
+    setOrderCustomerSearchQuery("");
+  };
 
   useImperativeHandle(ref, () => ({ openNewOrder: () => { resetOrderForm(); setIsExternalOrderModalOpen(true); } }));
 
@@ -99,16 +146,43 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
 
   const handleCreateExternalOrder = async () => {
     if (!activeOrgId) return;
-    if (retailOrderItems.length === 0) { showToast("Please select at least one product", "error"); return; }
+    const itemsList = retailOrderItems.filter(item => item.qty > 0).map(item => ({
+      productId: item.product._id as any,
+      name: item.product.name,
+      qty: item.qty,
+      price: item.pricePaid,
+      cost: item.product.cost
+    }));
+    if (itemsList.length === 0) { showToast("Please select at least one product", "error"); return; }
     setIsSubmitting(true);
     try {
-      const itemsList = retailOrderItems.filter(item => item.qty > 0).map(item => ({ productId: item.product._id as any, name: item.product.name, qty: item.qty, price: item.pricePaid, cost: item.product.cost }));
       const subtotal = itemsList.reduce((sum, item) => sum + item.price * item.qty, 0);
-      await createOnlineOrder({ organisationId: activeOrgId as any, customerId: orderCustomerId as any || undefined, items: itemsList, subtotal, discount: 0, total: subtotal, paymentMethod: orderPrepaid ? orderPaymentMethod : "cash", amountPaid: orderPrepaid ? subtotal : 0, changeGiven: 0, status: orderPrepaid ? "paid" : "open", orderSource, orderType: "online", fulfillmentStatus: "pending", deliveryAddress: orderAddress.trim() || undefined, notes: orderNotes.trim() || undefined });
+      const resolvedCustomerId = orderCustomerId === "anonymous" ? undefined : (orderCustomerId as any || undefined);
+      await createOnlineOrder({
+        organisationId: activeOrgId as any,
+        customerId: resolvedCustomerId,
+        items: itemsList,
+        subtotal,
+        discount: 0,
+        total: subtotal,
+        paymentMethod: "cash",
+        amountPaid: 0,
+        changeGiven: 0,
+        status: "open",
+        orderSource: orderSource as any,
+        orderType: "online",
+        fulfillmentStatus: "pending",
+        deliveryAddress: orderAddress.trim() || undefined,
+        notes: orderNotes.trim() || undefined
+      });
       showToast("External order logged successfully!", "success");
-      setIsExternalOrderModalOpen(false); resetOrderForm();
-    } catch (err: any) { showToast(err.message || "Failed to log external order", "error"); }
-    finally { setIsSubmitting(false); }
+      setIsExternalOrderModalOpen(false);
+      resetOrderForm();
+    } catch (err: any) {
+      showToast(err.message || "Failed to log external order", "error");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleFulfillmentTransition = async (nextStatus: "pending" | "preparing" | "ready" | "shipped" | "completed" | "cancelled", markAsPaid?: boolean) => {
@@ -266,72 +340,174 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
       >
         <View flex style={{ backgroundColor: theme.background }}>
           <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
-            <View flex style={{ padding: Spacing.lg, paddingBottom: Spacing.xl }}>
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md }}>
-                <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
-                  <Text variant="body" weight="bold">New External Order</Text>
-                  <TouchableOpacity activeOpacity={0.7} onPress={() => setIsExternalOrderModalOpen(false)} style={{ backgroundColor: theme.panel, width: 32, height: 32, borderRadius: Radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border }}>
-                    <X size={16} color={theme.text} />
-                  </TouchableOpacity>
+            <View flex style={{ minHeight: 400 }}>
+              {/* Progress Bar at the top alone inside a grey div with top roundness */}
+              <View style={{ backgroundColor: theme.panel, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: Spacing.md, paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: theme.border }}>
+                <View row align="center" gap="sm" style={{ paddingHorizontal: Spacing.xs }}>
+                  {([1, 2, 3, 4] as const).map((s) => {
+                    const isActive = orderStep >= s;
+                    const label = s === 1 ? "Channel" : s === 2 ? "Customer" : s === 3 ? "Products" : "Delivery";
+                    return (
+                      <View key={s} flex style={{ gap: 4 }}>
+                        <View style={{ height: 3, borderRadius: Radius.full, backgroundColor: isActive ? theme.primary : theme.border }} />
+                        <Text variant="caption" weight="bold" color={isActive ? "primaryText" : "textMuted"} style={{ fontSize: 9, textAlign: "center" }}>{label}</Text>
+                      </View>
+                    );
+                  })}
                 </View>
-                <View gap="xs">
-                  <Text variant="bodySm" weight="bold">Order Channel</Text>
-                  <View row gap="sm" style={{ flexWrap: "wrap" }}>
-                    {((activeOrg as any)?.orderChannels || ["whatsapp", "ecommerce", "marketplace"]).map((src: string) => {
-                      const config = getChannelConfig(src, isDark, (activeOrg as any)?.orderChannels);
-                      const isSelected = orderSource === src;
-                      return (<TouchableOpacity key={src} activeOpacity={0.8} onPress={() => setOrderSource(src)}
-                        style={{ flex: 1, minWidth: 80, paddingVertical: Spacing.md, borderRadius: Radius.xl, borderWidth: isSelected ? 2 : 1, borderColor: isSelected ? config.color : theme.border, backgroundColor: isSelected ? config.bgColor : theme.panel, alignItems: "center", justifyContent: "center" }}>
-                        {(() => { const ic = isSelected ? config.textColor : theme.textSecondary; if (src === "whatsapp") return <MessageSquare size={20} color={ic} style={{ marginBottom: 4 }} />; if (src === "ecommerce") return <ShoppingCart size={20} color={ic} style={{ marginBottom: 4 }} />; if (src === "marketplace") return <Package size={20} color={ic} style={{ marginBottom: 4 }} />; return <Hash size={20} color={ic} style={{ marginBottom: 4 }} />; })()}
-                        <Text variant="caption" weight="bold" style={{ color: isSelected ? config.textColor : theme.textSecondary }}>{config.label}</Text>
-                      </TouchableOpacity>);
-                    })}
-                  </View>
-                </View>
-                <View gap="xs">
-                  <Text variant="bodySm" weight="bold">Customer (Optional)</Text>
-                  {customers && customers.length > 0 ? (
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.xs, paddingVertical: 4 }}>
-                      <TouchableOpacity activeOpacity={0.8} onPress={() => { setOrderCustomerId(null); setOrderGuestName(""); }} style={{ paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: Radius.xl, borderWidth: orderCustomerId === null ? 1.5 : 1, borderColor: orderCustomerId === null ? theme.primary : theme.border, backgroundColor: orderCustomerId === null ? theme.primaryLight : theme.panel }}>
-                        <Text variant="caption" weight="bold" color={orderCustomerId === null ? "primaryText" : "textSecondary"}>Guest / Anonymous</Text>
-                      </TouchableOpacity>
-                      {customers.map((cust: any) => {
-                        const isSelected = orderCustomerId === cust._id;
-                        return (<TouchableOpacity key={cust._id} activeOpacity={0.8} onPress={() => { setOrderCustomerId(cust._id); setOrderGuestName(cust.name); }} style={{ paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderRadius: Radius.xl, borderWidth: isSelected ? 1.5 : 1, borderColor: isSelected ? theme.primary : theme.border, backgroundColor: isSelected ? theme.primaryLight : theme.panel }}>
-                          <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>👤 {cust.name}</Text>
-                        </TouchableOpacity>);
-                      })}
-                    </ScrollView>
-                  ) : null}
-                  {orderCustomerId === null && <Input label="Customer Name" placeholder="e.g. Sipho Kumalo" value={orderGuestName} onChangeText={setOrderGuestName} />}
-                </View>
-                <View gap="xs" style={{ minHeight: 200 }}>
-                  <Text variant="bodySm" weight="bold">Select Products</Text>
-                  <ProductCatalogSelector onSelectItems={setRetailOrderItems} activeItems={retailOrderItems} />
-                </View>
-                <Input label="Delivery Address (Optional)" placeholder="e.g. 142 Gwigwi Mrwebi St, Newtown" value={orderAddress} onChangeText={setOrderAddress} />
-                <Input label="Order Notes (Optional)" placeholder="e.g. Leave with security guard at front gate" value={orderNotes} onChangeText={setOrderNotes} />
-                <View row align="center" justify="space-between" paddingY="sm" style={{ borderBottomWidth: 1, borderBottomColor: theme.border }}>
-                  <View><Text variant="bodySm" weight="bold">Prepaid</Text><Text variant="caption" color="textSecondary">Mark order as paid immediately</Text></View>
-                  <TouchableOpacity activeOpacity={0.8} onPress={() => setOrderPrepaid(!orderPrepaid)} style={{ width: 44, height: 24, borderRadius: Radius.full, backgroundColor: orderPrepaid ? theme.success : theme.border, padding: 2, justifyContent: orderPrepaid ? "flex-end" : "flex-start", flexDirection: "row" }}>
-                    <View style={{ width: 20, height: 20, borderRadius: 10, backgroundColor: "white" }} />
-                  </TouchableOpacity>
-                </View>
-                {orderPrepaid && (
-                  <View gap="xs">
-                    <Text variant="bodySm" weight="bold">Payment Method</Text>
-                    <View row gap="xs">
-                      {(["cash", "card", "eft"] as const).map((method) => (
-                        <TouchableOpacity key={method} activeOpacity={0.8} onPress={() => setOrderPaymentMethod(method)}
-                          style={{ flex: 1, paddingVertical: Spacing.sm, borderRadius: Radius.lg, borderWidth: orderPaymentMethod === method ? 1.5 : 1, borderColor: orderPaymentMethod === method ? theme.primary : theme.border, backgroundColor: orderPaymentMethod === method ? theme.primaryLight : theme.panel, alignItems: "center" }}>
-                          <Text variant="caption" weight="bold" style={{ textTransform: "uppercase" }}>{method}</Text>
-                        </TouchableOpacity>
-                      ))}
+              </View>
+
+              {/* Modal content body padded */}
+              <View flex style={{ padding: Spacing.lg, paddingTop: Spacing.md, paddingBottom: Spacing.xl }}>
+                <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md, paddingTop: Spacing.sm }} style={{ flex: 1 }}>
+                  {orderStep === 1 && (
+                    <View gap="md">
+                      <Text variant="bodySm" weight="bold">Order Channel</Text>
+                      <View row gap="sm" style={{ flexWrap: "wrap" }}>
+                        {((activeOrg as any)?.orderChannels || ["whatsapp", "ecommerce", "marketplace"]).map((src: string) => {
+                          const config = getChannelConfig(src, isDark, (activeOrg as any)?.orderChannels);
+                          const isSelected = orderSource === src;
+                          return (
+                            <TouchableOpacity key={src} activeOpacity={0.8} onPress={() => setOrderSource(src)}
+                              style={{ flex: 1, minWidth: 80, paddingVertical: Spacing.md, borderRadius: Radius.xl, borderWidth: isSelected ? 2 : 1, borderColor: isSelected ? config.color : theme.border, backgroundColor: isSelected ? config.bgColor : theme.panel, alignItems: "center", justifyContent: "center" }}>
+                              {(() => {
+                                const ic = isSelected ? config.textColor : theme.textSecondary;
+                                if (src === "whatsapp") return <MessageSquare size={20} color={ic} style={{ marginBottom: 4 }} />;
+                                if (src === "ecommerce") return <ShoppingCart size={20} color={ic} style={{ marginBottom: 4 }} />;
+                                if (src === "marketplace") return <Package size={20} color={ic} style={{ marginBottom: 4 }} />;
+                                return <Hash size={20} color={ic} style={{ marginBottom: 4 }} />;
+                              })()}
+                              <Text variant="caption" weight="bold" style={{ color: isSelected ? config.textColor : theme.textSecondary }}>{config.label}</Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
                     </View>
+                  )}
+
+                  {orderStep === 2 && (
+                    <View gap="md">
+                      <View row align="center" gap="sm">
+                        <View row align="center" bg="panel" rounded="2xl" paddingX="md" style={{ flex: 1, height: 48, borderWidth: 1, borderColor: theme.border }}>
+                          <Search size={18} color={theme.textMuted} style={{ marginRight: Spacing.sm }} />
+                          <TextInput placeholder="Search customer by name/phone..." placeholderTextColor={theme.textMuted} value={orderCustomerSearchQuery} onChangeText={setOrderCustomerSearchQuery} style={{ flex: 1, color: theme.text, fontSize: 14 }} />
+                          {orderCustomerSearchQuery ? <TouchableOpacity onPress={() => setOrderCustomerSearchQuery("")}><X size={16} color={theme.textMuted} /></TouchableOpacity> : null}
+                        </View>
+                        <TouchableOpacity activeOpacity={0.7} onPress={() => setIsRegisteringCustomer(true)} style={{ width: 48, height: 48, borderRadius: Radius.xl, backgroundColor: theme.primary, alignItems: "center", justifyContent: "center" }}>
+                          <Plus size={20} color="white" />
+                        </TouchableOpacity>
+                      </View>
+
+                      <TouchableOpacity activeOpacity={0.8} onPress={() => { setOrderCustomerId("anonymous"); setOrderGuestName(""); showToast("Guest Customer selected", "info"); }}
+                        style={{ padding: Spacing.md, borderRadius: Radius.xl, borderWidth: 1.5, borderColor: orderCustomerId === "anonymous" || orderCustomerId === null ? theme.primary : theme.border, backgroundColor: orderCustomerId === "anonymous" || orderCustomerId === null ? theme.primaryLight : theme.panel, flexDirection: "row", alignItems: "center", gap: Spacing.sm }}>
+                        <Users size={16} color={orderCustomerId === "anonymous" || orderCustomerId === null ? theme.primary : theme.textSecondary} />
+                        <Text variant="bodySm" weight="bold" color={orderCustomerId === "anonymous" || orderCustomerId === null ? "primaryText" : "textSecondary"}>Guest Customer</Text>
+                      </TouchableOpacity>
+
+                      {(orderCustomerId === "anonymous" || orderCustomerId === null) && (
+                        <Input label="Customer Name (Optional)" placeholder="e.g. Sipho Kumalo" value={orderGuestName} onChangeText={setOrderGuestName} />
+                      )}
+
+                      <View gap="xs">
+                        <Text variant="caption" weight="bold" color="textSecondary">Registered Customers:</Text>
+                        {customers === undefined ? (
+                          <ActivityIndicator size="small" color={theme.primary} style={{ marginVertical: Spacing.lg }} />
+                        ) : (() => {
+                          const filtered = customers?.filter(c => c.name.toLowerCase().includes(orderCustomerSearchQuery.toLowerCase()) || matchesPhoneQuery(c.phone, orderCustomerSearchQuery)) || [];
+                          if (filtered.length === 0) return <View padding="md" bg="panel" rounded="xl" style={{ alignItems: "center" }}><Text variant="caption" color="textMuted">No customers registered yet</Text></View>;
+                          return (
+                            <View gap="xs">
+                              {filtered.slice(0, 5).map((cust: any) => {
+                                const isSelected = orderCustomerId === cust._id;
+                                return (
+                                  <TouchableOpacity key={cust._id} activeOpacity={0.8} onPress={() => { setOrderCustomerId(cust._id); setOrderGuestName(cust.name); }}
+                                    style={{ padding: Spacing.md, borderRadius: Radius.xl, borderWidth: 1.5, borderColor: isSelected ? theme.primary : theme.border, backgroundColor: isSelected ? theme.primaryLight : theme.surface, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                                    <View row align="center" gap="sm">
+                                      <Avatar name={cust.name} size="sm" />
+                                      <View>
+                                        <Text variant="bodySm" weight="bold">{cust.name}</Text>
+                                        {cust.phone ? <Text variant="caption" color="textSecondary">{formatPhoneNumber(cust.phone)}</Text> : null}
+                                      </View>
+                                    </View>
+                                    {isSelected && <Check size={16} color={theme.primary} />}
+                                  </TouchableOpacity>
+                                );
+                              })}
+                            </View>
+                          );
+                        })()}
+                      </View>
+                    </View>
+                  )}
+
+                  {orderStep === 3 && (
+                    <View gap="md" style={{ flex: 1, minHeight: 300 }}>
+                      <ProductCatalogSelector onSelectItems={setRetailOrderItems} activeItems={retailOrderItems} />
+                    </View>
+                  )}
+
+                  {orderStep === 4 && (
+                    <View gap="md">
+                      <Textarea label="Delivery Address (Optional)" placeholder="e.g. 142 Gwigwi Mrwebi St, Newtown" value={orderAddress} onChangeText={setOrderAddress} />
+                      <Textarea label="Order Notes (Optional)" placeholder="e.g. Leave with security guard at front gate" value={orderNotes} onChangeText={setOrderNotes} />
+                    </View>
+                  )}
+                </ScrollView>
+
+                {/* Step Navigation Footer */}
+                {orderStep === 1 && (
+                  <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                    <Button variant="soft" color="neutral" size="lg" label="Close" onPress={() => setIsExternalOrderModalOpen(false)} style={{ flex: 1, borderRadius: Radius.xl }} />
+                    <Button variant="solid" color="primary" size="lg" label="Next" onPress={() => setOrderStep(2)} style={{ flex: 2, borderRadius: Radius.xl }} />
                   </View>
                 )}
-                <Button variant="solid" color="primary" size="lg" label="Create External Order" loading={isSubmitting} onPress={handleCreateExternalOrder} style={{ borderRadius: Radius.xl, marginTop: Spacing.md }} />
-              </ScrollView>
+                {orderStep === 2 && (
+                  <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                    <Button variant="soft" color="neutral" size="lg" label="Back" onPress={() => setOrderStep(1)} style={{ flex: 1, borderRadius: Radius.xl }} />
+                    <Button variant="solid" color="primary" size="lg" label="Next" onPress={() => setOrderStep(3)} style={{ flex: 2, borderRadius: Radius.xl }} />
+                  </View>
+                )}
+                {orderStep === 3 && (
+                  <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                    <Button variant="soft" color="neutral" size="lg" label="Back" onPress={() => setOrderStep(2)} style={{ flex: 1, borderRadius: Radius.xl }} />
+                    <Button variant="solid" color="primary" size="lg" label="Next" disabled={retailOrderItems.length === 0} onPress={() => setOrderStep(4)} style={{ flex: 2, borderRadius: Radius.xl }} />
+                  </View>
+                )}
+                {orderStep === 4 && (
+                  <View row gap="sm" style={{ marginTop: Spacing.md }}>
+                    <Button variant="soft" color="neutral" size="lg" label="Back" onPress={() => setOrderStep(3)} style={{ flex: 1, borderRadius: Radius.xl }} />
+                    <Button variant="solid" color="success" size="lg" label="Create External Order" loading={isSubmitting} onPress={handleCreateExternalOrder} style={{ flex: 2, borderRadius: Radius.xl }} />
+                  </View>
+                )}
+              </View>
+
+              {/* Register Customer inline modal nested to prevent display blocking */}
+              <RegisterCustomerModal isOpen={isRegisteringCustomer} onClose={() => setIsRegisteringCustomer(false)} onSubmit={async (name, phone) => {
+                setIsSavingCustomer(true);
+                try {
+                  const tempCustomerId = `offline_cust_${Date.now()}`;
+                  const payload = { organisationId: activeOrgId as any, name, phone, tempCustomerId };
+                  if (!isOnline) {
+                    await createCustomer(payload);
+                    setOrderCustomerId(tempCustomerId);
+                    setOrderGuestName(name);
+                    setIsRegisteringCustomer(false);
+                    showToast(`Customer ${name} registered locally 👥`, "success");
+                  } else {
+                    const res = await createCustomer(payload);
+                    if (res) {
+                      setOrderCustomerId(res);
+                      setOrderGuestName(name);
+                      setIsRegisteringCustomer(false);
+                      showToast(`Customer ${name} registered successfully`, "success");
+                    }
+                  }
+                } catch (err: any) {
+                  showToast(err.message || "Failed to register customer", "error");
+                } finally {
+                  setIsSavingCustomer(false);
+                }
+              }} isSubmitting={isSavingCustomer} />
             </View>
           </KeyboardAvoidingView>
         </View>
