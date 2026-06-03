@@ -752,7 +752,7 @@ export default function HistoryScreen() {
             {/* Scrollable details */}
             <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: Spacing.md }}>
               {/* Customer Info Box */}
-              <View row align="center" gap="xs" style={{ padding: Spacing.sm, backgroundColor: theme.panel, borderRadius: Radius.lg }}>
+              <View row align="center" gap="xs" style={{ padding: Spacing.sm, backgroundColor: theme.panel, borderRadius: Radius.sm, marginHorizontal: -2 }}>
                 <Text variant="caption" color="textSecondary" weight="bold" style={{ marginLeft: Spacing.xs }}>CUSTOMER:</Text>
                 <Text variant="bodySm" weight="bold">{selectedOrderForSheet.customerName || "Anonymous Customer"}</Text>
               </View>

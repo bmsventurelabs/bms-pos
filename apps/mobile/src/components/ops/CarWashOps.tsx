@@ -431,7 +431,7 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
                       <X size={16} color={theme.text} />
                     </TouchableOpacity>
                   </View>
-                  <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md }} style={{ flex: 1 }}>
+                   <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md, paddingTop: Spacing.sm }} style={{ flex: 1 }}>
                     {addStep === 1 && (
                       <View gap="md">
                         <View row align="center" gap="sm">
@@ -444,10 +444,10 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
                             <Plus size={20} color="white" />
                           </TouchableOpacity>
                         </View>
-                        <TouchableOpacity activeOpacity={0.8} onPress={() => { setSelectedCustomerId("anonymous"); showToast("Anonymous Cash Customer selected", "info"); }}
+                        <TouchableOpacity activeOpacity={0.8} onPress={() => { setSelectedCustomerId("anonymous"); showToast("Guest Customer selected", "info"); }}
                           style={{ padding: Spacing.md, borderRadius: Radius.xl, borderWidth: 1.5, borderColor: selectedCustomerId === "anonymous" ? theme.primary : theme.border, backgroundColor: selectedCustomerId === "anonymous" ? theme.primaryLight : theme.panel, flexDirection: "row", alignItems: "center", gap: Spacing.sm }}>
                           <Users size={16} color={selectedCustomerId === "anonymous" ? theme.primary : theme.textSecondary} />
-                          <Text variant="bodySm" weight="bold" color={selectedCustomerId === "anonymous" ? "primaryText" : "textSecondary"}>Anonymous Cash Customer</Text>
+                           <Text variant="bodySm" weight="bold" color={selectedCustomerId === "anonymous" ? "primaryText" : "textSecondary"}>Guest Customer</Text>
                         </TouchableOpacity>
                         <View gap="xs">
                           <Text variant="caption" weight="bold" color="textSecondary">Registered Customers:</Text>
