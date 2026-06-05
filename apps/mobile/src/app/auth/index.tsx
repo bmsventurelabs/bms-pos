@@ -1318,7 +1318,7 @@ export default function AuthScreen() {
                 <View gap="xs">
                   <Text variant="h3" weight="bold">First Product or Service</Text>
                   <Text variant="bodySm" color="textSecondary">
-                    Let's add your first catalogue item to start scanning and selling!
+                    Let&apos;s add your first catalogue item to start scanning and selling!
                   </Text>
                 </View>
 

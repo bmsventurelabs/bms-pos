@@ -56,6 +56,7 @@ export default defineSchema({
         )
       )
     ),
+    numTables: v.optional(v.number()),
   }),
   expenseCategories: defineTable({
     organisationId: v.id("organisations"),
@@ -227,6 +228,18 @@ export default defineSchema({
     orderId: v.optional(v.id("orders")),
     customerId: v.optional(v.id("customers")),
     lastModified: v.optional(v.number()),
+    items: v.optional(
+      v.array(
+        v.object({
+          productId: v.id("products"),
+          name: v.string(),
+          qty: v.number(),
+          price: v.number(),
+          cost: v.optional(v.number()),
+          selectedAddons: v.optional(v.array(v.string())),
+        })
+      )
+    ),
   })
     .index("by_organisation_id", ["organisationId"])
     .index("by_status", ["status"])

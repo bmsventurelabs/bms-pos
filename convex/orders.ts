@@ -244,9 +244,12 @@ export const create = mutation({
         // Calculate eligible spending amount (cash/card/eft portion only)
         let eligibleSpend = args.total;
         if (args.payments) {
-          eligibleSpend = args.payments
-            .filter((p) => p.method === "cash" || p.method === "card" || p.method === "eft")
+          const cashPayment = args.payments.find((p) => p.method === "cash");
+          const cashAmount = cashPayment ? Math.max(0, cashPayment.amount - args.changeGiven) : 0;
+          const otherAmount = args.payments
+            .filter((p) => p.method === "card" || p.method === "eft")
             .reduce((sum, p) => sum + p.amount, 0);
+          eligibleSpend = cashAmount + otherAmount;
         } else if (args.paymentMethod === "loyalty") {
           eligibleSpend = 0; // single loyalty payment does not earn loyalty points
         }
@@ -640,9 +643,12 @@ export const pay = mutation({
         // Calculate eligible spending amount (cash/card/eft portion only)
         let eligibleSpend = order.total;
         if (args.payments) {
-          eligibleSpend = args.payments
-            .filter((p) => p.method === "cash" || p.method === "card" || p.method === "eft")
+          const cashPayment = args.payments.find((p) => p.method === "cash");
+          const cashAmount = cashPayment ? Math.max(0, cashPayment.amount - args.changeGiven) : 0;
+          const otherAmount = args.payments
+            .filter((p) => p.method === "card" || p.method === "eft")
             .reduce((sum, p) => sum + p.amount, 0);
+          eligibleSpend = cashAmount + otherAmount;
         } else if (args.paymentMethod === "loyalty") {
           eligibleSpend = 0; // single loyalty payment does not earn loyalty points
         }

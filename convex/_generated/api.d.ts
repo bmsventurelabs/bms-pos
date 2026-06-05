@@ -14,6 +14,7 @@ import type * as carWash from "../carWash.js";
 import type * as customers from "../customers.js";
 import type * as expenses from "../expenses.js";
 import type * as http from "../http.js";
+import type * as licensePlate from "../licensePlate.js";
 import type * as orders from "../orders.js";
 import type * as organisations from "../organisations.js";
 import type * as products from "../products.js";
@@ -34,6 +35,7 @@ declare const fullApi: ApiFromModules<{
   customers: typeof customers;
   expenses: typeof expenses;
   http: typeof http;
+  licensePlate: typeof licensePlate;
   orders: typeof orders;
   organisations: typeof organisations;
   products: typeof products;

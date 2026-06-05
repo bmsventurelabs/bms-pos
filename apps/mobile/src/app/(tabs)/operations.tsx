@@ -1,10 +1,11 @@
 import React, { useState, useRef, useCallback } from "react";
-import { StyleSheet } from "react-native";
+import { StyleSheet, ActivityIndicator } from "react-native";
 import { View } from "@/components/ui/View";
 import { useToast } from "@/components/ui/Toast";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useOrganization } from "@/context/OrganizationContext";
 import { useConnection } from "@/context/ConnectionContext";
+import { useThemeColors } from "@/components/ui/theme-provider";
 import { CheckoutWizard } from "@/components/CheckoutWizard";
 import { OpsHeader } from "@/components/ops/OpsHeader";
 import { CarWashOps } from "@/components/ops/CarWashOps";
@@ -17,9 +18,10 @@ import type { RetailOpsHandle } from "@/components/ops/RetailOps";
 
 export default function OperationsScreen() {
   const insets = useSafeAreaInsets();
-  const { activeOrg } = useOrganization();
+  const { activeOrg, isLoading, isSwitching } = useOrganization();
   const { isOnline } = useConnection();
   const { showToast } = useToast();
+  const theme = useThemeColors();
 
   const businessType = activeOrg?.businessType || "car wash";
 
@@ -45,6 +47,14 @@ export default function OperationsScreen() {
     setGenericOnCompleteCallback(() => config.onComplete);
     setGenericCheckoutOpen(true);
   }, []);
+
+  if (isLoading || isSwitching) {
+    return (
+      <View flex bg="background" centered style={{ paddingTop: insets.top }}>
+        <ActivityIndicator size="large" color={theme.primary} />
+      </View>
+    );
+  }
 
   return (
     <View flex bg="background" style={{ paddingTop: insets.top }}>

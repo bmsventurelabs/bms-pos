@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from "react";
 import { formatCurrency } from "@/lib/formatters";
-import { StyleSheet, TouchableOpacity, Platform } from "react-native";
+import { StyleSheet, TouchableOpacity, Platform, ScrollView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { Settings, ShoppingCart, Trash2, ChevronUp, ArrowLeft } from "lucide-react-native";
+import { Settings, ShoppingCart, Trash2, ChevronUp, ArrowLeft, Plus, Minus } from "lucide-react-native";
+import { useIsTablet } from "@/hooks/useIsTablet";
 
 // UI System Components
 import { View } from "@/components/ui/View";
@@ -49,6 +50,152 @@ export default function PosHome() {
   const theme = useThemeColors();
   const { isDark } = useTheme();
   const { showToast } = useToast();
+  const isTablet = useIsTablet();
+
+  const renderCartContent = () => {
+    if (cart.length === 0) {
+      return (
+        <View flex centered gap="md" style={{ paddingVertical: Spacing.xl * 2 }}>
+          <ShoppingCart size={48} color={theme.textMuted} />
+          <Text variant="body" weight="bold" color="textSecondary">
+            Cart is Empty
+          </Text>
+          <Text variant="caption" color="textMuted" align="center">
+            Tap products or services from the catalog on the left to add them to the order.
+          </Text>
+        </View>
+      );
+    }
+
+    return (
+      <View flex style={{ justifyContent: "space-between" }}>
+        <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md }}>
+          <Text variant="body" weight="bold" color="text">
+            Current Order
+          </Text>
+          <Button
+            variant="outline"
+            size="sm"
+            label="Clear All"
+            onPress={clearCart}
+            style={{ borderColor: theme.error, paddingHorizontal: Spacing.sm }}
+          />
+        </View>
+
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          style={{ flex: 1 }}
+          contentContainerStyle={{ gap: Spacing.sm, paddingBottom: Spacing.lg }}
+        >
+          {cart.map((item, index) => (
+            <View
+              key={`${item.product._id}-${index}`}
+              border
+              style={{
+                padding: Spacing.md,
+                borderRadius: Radius.md,
+                borderColor: theme.border,
+                backgroundColor: theme.surface,
+                gap: Spacing.xs
+              }}
+            >
+              <View row align="center" justify="space-between">
+                <View style={{ flex: 1, marginRight: Spacing.sm }}>
+                  <Text variant="bodySm" weight="bold" color="text" numberOfLines={1}>
+                    {item.product.name}
+                  </Text>
+                  {item.selectedAddons.length > 0 && (
+                    <Text variant="caption" color="textSecondary" style={{ fontSize: 11 }}>
+                      + {item.selectedAddons.join(", ")}
+                    </Text>
+                  )}
+                </View>
+                <Text variant="bodySm" weight="bold" color="text">
+                  {formatCurrency(item.pricePaid * item.qty)}
+                </Text>
+              </View>
+
+              <View row align="center" justify="space-between" style={{ marginTop: Spacing.xs }}>
+                <Text variant="caption" color="textMuted">
+                  {formatCurrency(item.pricePaid)} each
+                </Text>
+
+                <View row align="center" gap="sm">
+                  <TouchableOpacity
+                    onPress={() => removeFromCart(item.product._id, item.selectedAddons)}
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: Radius.sm,
+                      borderWidth: 1,
+                      borderColor: theme.border,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: theme.panel
+                    }}
+                  >
+                    <Minus size={14} color={theme.text} />
+                  </TouchableOpacity>
+
+                  <Text variant="bodySm" weight="bold" color="text" style={{ minWidth: 20, textAlign: "center" }}>
+                    {item.qty}
+                  </Text>
+
+                  <TouchableOpacity
+                    onPress={() => addToCart(item.product, item.selectedAddons)}
+                    style={{
+                      width: 28,
+                      height: 28,
+                      borderRadius: Radius.sm,
+                      borderWidth: 1,
+                      borderColor: theme.border,
+                      alignItems: "center",
+                      justifyContent: "center",
+                      backgroundColor: theme.panel
+                    }}
+                  >
+                    <Plus size={14} color={theme.text} />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => deleteFromCart(item.product._id, item.selectedAddons)}
+                    style={{
+                      marginLeft: Spacing.xs,
+                      width: 28,
+                      height: 28,
+                      alignItems: "center",
+                      justifyContent: "center"
+                    }}
+                  >
+                    <Trash2 size={16} color={theme.error} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          ))}
+        </ScrollView>
+
+        <View style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingTop: Spacing.md, gap: Spacing.md }}>
+          <View row align="center" justify="space-between">
+            <Text variant="body" weight="bold" color="textSecondary">
+              Total Due:
+            </Text>
+            <Text variant="h2" weight="bold" color="primary">
+              {formatCurrency(cartTotal)}
+            </Text>
+          </View>
+
+          <Button
+            variant="solid"
+            color="success"
+            label="Proceed to Payment"
+            onPress={() => setCheckoutWizardOpen(true)}
+            style={{ height: 48, borderRadius: Radius.md }}
+          />
+        </View>
+      </View>
+    );
+  };
 
   const { activeOrg, activeOrgId } = useOrganization();
   const { isOnline } = useConnection();
@@ -344,77 +491,112 @@ export default function PosHome() {
         </View>
       </View>
 
-      <View flex style={{ paddingHorizontal: Spacing.lg, paddingTop: Spacing.md }}>
-        <ProductCatalogSelector
-          activeItems={cart}
-          onSelectItems={(items) => setCart(items)}
-        />
-      </View>
+      {isTablet ? (
+        <View flex row style={{ backgroundColor: theme.background }}>
+          {/* Left Column (60% width) - Product Catalog Selector */}
+          <View style={{ flex: 6, borderRightWidth: 1, borderRightColor: theme.border, paddingHorizontal: Spacing.lg, paddingTop: Spacing.md }}>
+            <ProductCatalogSelector
+              activeItems={cart}
+              onSelectItems={(items) => setCart(items)}
+            />
+          </View>
 
-      {/* FLOATING CHECKOUT SUMMARY FOOTER */}
-      {cartCount > 0 && !checkoutWizardOpen && (
-        <Animated.View
-          entering={FadeInDown.duration(300)}
-          exiting={FadeOutDown.duration(250)}
-          style={[
-            styles.floatingFooterContainer,
-            {
-              bottom: Platform.OS === "ios" ? 10 : 12,
-              paddingHorizontal: Spacing.lg
-            }
-          ]}
-        >
-          <TouchableOpacity
-            activeOpacity={0.9}
-            onPress={() => setCheckoutWizardOpen(true)}
-            style={[
-              styles.floatingButton,
-              {
-                backgroundColor: theme.success,
-                shadowColor: theme.success,
-                borderRadius: Radius.full,
-                ...Shadows.lg
-              }
-            ]}
-          >
-            <View row align="center" justify="space-between" style={{ width: "100%", height: 54, paddingHorizontal: Spacing.lg }}>
-              <View row align="center" gap="sm">
-                <View bg="transparent" centered rounded="full" style={{ backgroundColor: "#FFFFFF", width: 30, height: 30, opacity: 0.9 }}>
-                  <ShoppingCart size={15} color={theme.success} />
-                </View>
-                <Text variant="body" weight="bold" color="white">
-                  View Order
-                </Text>
-              </View>
+          {/* Right Column (40% width) - Order Summary / Checkout Wizard */}
+          <View style={{ flex: 4, backgroundColor: theme.panel, padding: Spacing.lg, borderLeftWidth: 1, borderLeftColor: theme.border }}>
+            {checkoutWizardOpen ? (
+              <CheckoutWizard
+                inline={true}
+                isOpen={true}
+                onClose={() => setCheckoutWizardOpen(false)}
+                cart={cart}
+                total={cartTotal}
+                onComplete={handleCheckoutComplete}
+                addToCart={addToCart as any}
+                removeFromCart={removeFromCart as any}
+                deleteFromCart={deleteFromCart as any}
+                clearCart={clearCart}
+                initialCustomerId={initialCustomerId}
+              />
+            ) : (
+              renderCartContent()
+            )}
+          </View>
+        </View>
+      ) : (
+        <>
+          <View flex style={{ paddingHorizontal: Spacing.lg, paddingTop: Spacing.md }}>
+            <ProductCatalogSelector
+              activeItems={cart}
+              onSelectItems={(items) => setCart(items)}
+            />
+          </View>
 
-              <View row align="center" gap="sm">
-                <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: "rgba(255, 255, 255, 0.2)" }}>
-                  <Text variant="caption" color="white" weight="bold" style={{ fontSize: 10 }}>
-                    {cartCount} {cartCount === 1 ? "item" : "items"}
-                  </Text>
+          {/* FLOATING CHECKOUT SUMMARY FOOTER */}
+          {cartCount > 0 && !checkoutWizardOpen && (
+            <Animated.View
+              entering={FadeInDown.duration(300)}
+              exiting={FadeOutDown.duration(250)}
+              style={[
+                styles.floatingFooterContainer,
+                {
+                  bottom: Platform.OS === "ios" ? 10 : 12,
+                  paddingHorizontal: Spacing.lg
+                }
+              ]}
+            >
+              <TouchableOpacity
+                activeOpacity={0.9}
+                onPress={() => setCheckoutWizardOpen(true)}
+                style={[
+                  styles.floatingButton,
+                  {
+                    backgroundColor: theme.success,
+                    shadowColor: theme.success,
+                    borderRadius: Radius.full,
+                    ...Shadows.lg
+                  }
+                ]}
+              >
+                <View row align="center" justify="space-between" style={{ width: "100%", height: 54, paddingHorizontal: Spacing.lg }}>
+                  <View row align="center" gap="sm">
+                    <View bg="transparent" centered rounded="full" style={{ backgroundColor: "#FFFFFF", width: 30, height: 30, opacity: 0.9 }}>
+                      <ShoppingCart size={15} color={theme.success} />
+                    </View>
+                    <Text variant="body" weight="bold" color="white">
+                      View Order
+                    </Text>
+                  </View>
+
+                  <View row align="center" gap="sm">
+                    <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: "rgba(255, 255, 255, 0.2)" }}>
+                      <Text variant="caption" color="white" weight="bold" style={{ fontSize: 10 }}>
+                        {cartCount} {cartCount === 1 ? "item" : "items"}
+                      </Text>
+                    </View>
+                    <Text variant="body" weight="bold" color="white" style={{ fontSize: 16 }}>
+                      {formatCurrency(cartTotal)}
+                    </Text>
+                    <ChevronUp size={18} color="white" />
+                  </View>
                 </View>
-                <Text variant="body" weight="bold" color="white" style={{ fontSize: 16 }}>
-                  {formatCurrency(cartTotal)}
-                </Text>
-                <ChevronUp size={18} color="white" />
-              </View>
-            </View>
-          </TouchableOpacity>
-        </Animated.View>
+              </TouchableOpacity>
+            </Animated.View>
+          )}
+
+          <CheckoutWizard
+            isOpen={checkoutWizardOpen}
+            onClose={() => setCheckoutWizardOpen(false)}
+            cart={cart}
+            total={cartTotal}
+            onComplete={handleCheckoutComplete}
+            addToCart={addToCart as any}
+            removeFromCart={removeFromCart as any}
+            deleteFromCart={deleteFromCart as any}
+            clearCart={clearCart}
+            initialCustomerId={initialCustomerId}
+          />
+        </>
       )}
-
-      <CheckoutWizard
-        isOpen={checkoutWizardOpen}
-        onClose={() => setCheckoutWizardOpen(false)}
-        cart={cart}
-        total={cartTotal}
-        onComplete={handleCheckoutComplete}
-        addToCart={addToCart as any}
-        removeFromCart={removeFromCart as any}
-        deleteFromCart={deleteFromCart as any}
-        clearCart={clearCart}
-        initialCustomerId={initialCustomerId}
-      />
     </View>
   );
 }

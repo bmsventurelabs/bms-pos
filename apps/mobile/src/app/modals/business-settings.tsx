@@ -42,6 +42,7 @@ export default function BusinessSettingsModal() {
   const [commissionRate, setCommissionRate] = useState("0");
   const [logoUrl, setLogoUrl] = useState(""); // Stores Convex storage ID
   const [previewUri, setPreviewUri] = useState<string | null>(null); // For local preview / signed URL
+  const [numTables, setNumTables] = useState<number>(10);
   const [isSaving, setIsSaving] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -55,6 +56,7 @@ export default function BusinessSettingsModal() {
       setCommissionRate(org.globalCommissionRate !== undefined ? String(org.globalCommissionRate) : "0");
       setLogoUrl(org.logoUrl || "");
       setPreviewUri(org.logoSignedUrl || null);
+      setNumTables(org.numTables || 10);
     }
   }, [org]);
 
@@ -155,6 +157,7 @@ export default function BusinessSettingsModal() {
         address: address.trim() || undefined,
         commissionEnabled,
         globalCommissionRate: commissionEnabled ? rateNum : undefined,
+        numTables: org?.businessType === "restaurant" ? numTables : undefined,
       });
 
       showToast("Business settings saved successfully!", "success");
@@ -315,9 +318,60 @@ export default function BusinessSettingsModal() {
               value={address}
               onChangeText={setAddress}
               iconLeft={<MapPin size={16} color={theme.textMuted} />}
-              helperText="Displayed printed on customer receipt headers"
             />
           </View>
+
+          {/* Restaurant Tables Config */}
+          {org?.businessType === "restaurant" && (
+            <Card 
+              border 
+              style={{ 
+                padding: Spacing.lg, 
+                borderRadius: Radius["2xl"], 
+                gap: Spacing.sm,
+                borderColor: theme.border,
+                backgroundColor: isDark ? "#1E293B" : "#F8FAFC"
+              }}
+            >
+              <Text variant="body" weight="bold">Restaurant Settings</Text>
+              <Text variant="bodySm" weight="medium" color="textSecondary">
+                Number of Dining Floor Tables: {numTables}
+              </Text>
+              <View row gap="xs" style={{ flexWrap: "wrap", marginTop: Spacing.xs }}>
+                {Array.from({ length: 10 }, (_, i) => i + 1).map((num) => {
+                  const isSelected = numTables === num;
+                  return (
+                    <TouchableOpacity
+                      key={num}
+                      activeOpacity={0.8}
+                      onPress={() => setNumTables(num)}
+                      style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: Radius.lg,
+                        borderWidth: 1.5,
+                        borderColor: isSelected ? theme.primary : theme.border,
+                        backgroundColor: isSelected ? theme.primaryLight : theme.surface,
+                        alignItems: "center",
+                        justifyContent: "center",
+                      }}
+                    >
+                      <Text
+                        variant="body"
+                        weight="bold"
+                        style={{ color: isSelected ? theme.primary : theme.textSecondary }}
+                      >
+                        {num}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              <Text variant="caption" color="textSecondary" style={{ marginTop: Spacing.xs }}>
+                Configure how many active tables appear on the service floor (1 to 10).
+              </Text>
+            </Card>
+          )}
 
           {/* High-Contrast Commission Card Section */}
           <Card 

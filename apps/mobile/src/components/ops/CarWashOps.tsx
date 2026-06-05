@@ -20,9 +20,12 @@ import { useOfflineQuery } from "@/hooks/useOfflineQuery";
 import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../../convex/_generated/api";
+import { normalizeLicensePlate, formatLicensePlateForDisplay } from "../../../../../convex/licensePlate";
 import { setCachedData } from "@/lib/storage";
 import { ProductCatalogSelector } from "@/components/ProductCatalogSelector";
 import { RegisterCustomerModal } from "@/components/RegisterCustomerModal";
+import { getOrderAge } from "./opsHelpers";
+import { useIsTablet } from "@/hooks/useIsTablet";
 
 const normalizeDigits = (s: string) => s.replace(/\D/g, "");
 
@@ -40,9 +43,7 @@ const matchesPhoneQuery = (storedPhone: string | undefined, rawQuery: string): b
 };
 
 const formatLicensePlate = (text: string): string => {
-  const cleaned = text.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
-  const chunks = cleaned.match(/.{1,2}/g);
-  return chunks ? chunks.join(" ") : "";
+  return normalizeLicensePlate(text);
 };
 
 const capitalizeWords = (str: string): string => {
@@ -58,9 +59,8 @@ export interface CheckoutConfig {
   onComplete: (orderId?: string) => void;
 }
 
-const renderKanbanColumn = (title: string, items: any[], status: string, theme: any, isDark: boolean, onCardPress: (item: any) => void) => {
+const renderKanbanColumn = (title: string, items: any[], status: string, icon: React.ReactNode, theme: any, isDark: boolean, ordersList: any[] | undefined, onCardPress: (item: any) => void, isTablet?: boolean) => {
   let columnBg = isDark ? "#334155" : "#E5E7EB";
-  const headerTextColor = "white";
   const emptyTextColor = "white";
 
   if (status === "queue") { 
@@ -77,12 +77,15 @@ const renderKanbanColumn = (title: string, items: any[], status: string, theme: 
   }
 
   return (
-    <View bg="panel" rounded="2xl" padding="md" style={[styles.kanbanColumn, { backgroundColor: columnBg }]}>
-      <View style={{ marginBottom: Spacing.md, paddingLeft: Spacing.xs }}>
-        <Text variant="bodySm" weight="bold" style={{ color: headerTextColor }}>{title}</Text>
-        <Text variant="caption" style={{ color: emptyTextColor, opacity: 0.8, marginTop: 2 }}>
-          {items.length} {items.length === 1 ? "item" : "items"}
-        </Text>
+    <View bg="panel" rounded="2xl" padding="sm" style={[styles.kanbanColumn, isTablet && { width: undefined, flex: 1 }, { backgroundColor: columnBg }]}>
+      <View row align="center" justify="space-between" style={{ paddingHorizontal: Spacing.xs, paddingBottom: Spacing.sm, borderBottomWidth: 1, borderBottomColor: theme.border, marginBottom: Spacing.md }}>
+        <View row align="center" gap="xs">
+          {icon}
+          <Text variant="bodySm" weight="bold" style={{ color: "white" }}>{title}</Text>
+        </View>
+        <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: "#000000" }}>
+          <Text variant="caption" weight="bold" style={{ fontSize: 9, color: "white" }}>{items.length}</Text>
+        </View>
       </View>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl }} style={{ flex: 1 }}>
         {items.length === 0 ? (
@@ -91,32 +94,77 @@ const renderKanbanColumn = (title: string, items: any[], status: string, theme: 
           </View>
         ) : items.map((item) => {
           const isActive = status === "progress";
+          const associatedOrder = ordersList?.find(o => o._id === item.orderId);
+          const isPaid = associatedOrder ? associatedOrder.status === "paid" : false;
+
           return (
             <TouchableOpacity key={item._id} activeOpacity={0.85} onPress={() => onCardPress(item)}>
-              <Card shadow="sm" border style={{ padding: Spacing.md, borderColor: theme.border, backgroundColor: theme.surface, gap: Spacing.xs }}>
-                <View row justify="space-between" align="center">
-                  <Text variant="body" weight="bold">{item.vehiclePlate}</Text>
-                  {isActive && <View rounded="full" style={{ width: 8, height: 8, backgroundColor: theme.primary }} />}
-                </View>
-                <Text variant="bodySm" color="textSecondary">{item.vehicleModel}</Text>
-                {item.customerName ? <Text variant="caption" color="primaryText" weight="semibold" style={{ marginTop: 2 }}>👤 {item.customerName}</Text> : null}
-                <Text variant="caption" weight="bold" color="primaryText" style={{ marginTop: 4 }}>{item.productName} • {formatCurrency(item.productPrice)}</Text>
-                {(item.washerName !== "Unassigned" || item.bayName !== "Unassigned") && (
-                  <View row gap="sm" style={{ marginTop: Spacing.sm, flexWrap: "wrap" }}>
-                    {item.washerName !== "Unassigned" && (
-                      <View row align="center" gap="xs" bg="panel" rounded="full" paddingX="sm" paddingY="xs">
-                        <Users size={10} color={theme.textSecondary} />
-                        <Text variant="caption" color="textSecondary" style={{ fontSize: 9, fontWeight: "600" }}>{item.washerName}</Text>
-                      </View>
-                    )}
-                    {item.bayName !== "Unassigned" && (
-                      <View row align="center" gap="xs" bg="panel" rounded="full" paddingX="sm" paddingY="xs">
-                        <Layers size={10} color={theme.textSecondary} />
-                        <Text variant="caption" color="textSecondary" style={{ fontSize: 9, fontWeight: "600" }}>{item.bayName}</Text>
-                      </View>
-                    )}
+              <Card shadow="sm" border style={{ padding: Spacing.md, borderRadius: Radius.xl, borderColor: theme.border, backgroundColor: theme.surface, gap: Spacing.xs }}>
+                {/* Top line: Model badge and Age */}
+                <View row align="center" justify="space-between">
+                  <View rounded="md" paddingX="sm" paddingY="xs" style={{ backgroundColor: theme.primaryLight, borderWidth: 1, borderColor: theme.primary }}>
+                    <Text variant="caption" weight="bold" style={{ fontSize: 8, color: theme.primaryText }}>
+                      {item.vehicleModel}
+                    </Text>
                   </View>
-                )}
+                  <Text variant="caption" color="textMuted" style={{ fontSize: 9, fontWeight: "600" }}>
+                    AGE: {getOrderAge(item.localCreatedAt || item._creationTime).toUpperCase()}
+                  </Text>
+                </View>
+
+                {/* Middle block: Plate, Customer, Service, Washer/Bay tags */}
+                <View style={{ marginVertical: 2 }}>
+                  <View row justify="space-between" align="center" style={{ marginBottom: 4 }}>
+                    <Text variant="bodySm" weight="bold">{formatLicensePlateForDisplay(item.vehiclePlate)}</Text>
+                    {isActive && <View rounded="full" style={{ width: 8, height: 8, backgroundColor: theme.primary }} />}
+                  </View>
+                  
+                  {item.customerName ? (
+                    <Text variant="caption" color="textSecondary" weight="medium" style={{ marginBottom: 2 }}>
+                      {item.customerName}
+                    </Text>
+                  ) : null}
+
+                  <View style={{ marginTop: 2, gap: 1 }}>
+                    <Text variant="caption" color="textSecondary" numberOfLines={1}>
+                      {item.productName}
+                    </Text>
+                  </View>
+
+                  {(item.washerName !== "Unassigned" || item.bayName !== "Unassigned") && (
+                    <View row gap="xs" style={{ marginTop: 4, flexWrap: "wrap" }}>
+                      {item.washerName !== "Unassigned" && (
+                        <View bg="panel" rounded="md" paddingX="sm" paddingY="xs" style={{ borderWidth: 1, borderColor: theme.border }}>
+                          <Text variant="caption" color="textSecondary" style={{ fontSize: 8, fontWeight: "bold" }}>
+                            WASHER: {item.washerName.toUpperCase()}
+                          </Text>
+                        </View>
+                      )}
+                      {item.bayName !== "Unassigned" && (
+                        <View bg="panel" rounded="md" paddingX="sm" paddingY="xs" style={{ borderWidth: 1, borderColor: theme.border }}>
+                          <Text variant="caption" color="textSecondary" style={{ fontSize: 8, fontWeight: "bold" }}>
+                            BAY: {item.bayName.toUpperCase()}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  )}
+                </View>
+
+                {/* Divider */}
+                <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 2 }} />
+
+                {/* Bottom line: Price/Total and Paid/Unpaid status badge */}
+                <View row align="center" justify="space-between">
+                  <Text variant="bodySm" weight="bold" color="primaryText">
+                    {formatCurrency(item.productPrice)}
+                  </Text>
+                  <View rounded="md" paddingX="sm" paddingY="xs" style={{ backgroundColor: isPaid ? theme.successLight : theme.warningLight, borderWidth: 1, borderColor: isPaid ? theme.success : theme.warning }}>
+                    <Text variant="caption" weight="bold" style={{ fontSize: 8, color: isPaid ? theme.successText : theme.warningText }}>
+                      {isPaid ? "PAID" : "UNPAID"}
+                    </Text>
+                  </View>
+                </View>
               </Card>
             </TouchableOpacity>
           );
@@ -134,6 +182,7 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
     const { activeOrg, activeOrgId } = useOrganization();
     const { isOnline } = useConnection();
     const { addOfflineOpToQueue, addOfflineOrderToQueue } = useSync();
+    const isTablet = useIsTablet();
 
     const { data: queueItems } = useOfflineQuery<any[]>(api.carWash.listQueue, activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any, `cache:carwash_queue:${activeOrgId}`);
     const { data: bays } = useOfflineQuery<any[]>(api.carWash.listBays, activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any, `cache:carwash_bays:${activeOrgId}`);
@@ -292,16 +341,58 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
       if (carWashSelectedItems.length === 0) { showToast("Please select at least one wash service", "error"); return; }
 
       const primaryItem = carWashSelectedItems[0];
+      const itemsList = carWashSelectedItems.map(item => ({
+        productId: item.product._id,
+        name: item.product.name,
+        qty: item.qty,
+        price: item.pricePaid,
+        cost: item.product.cost,
+        selectedAddons: item.selectedAddons.length > 0 ? item.selectedAddons : undefined,
+      }));
+
+      const productName = itemsList
+        .map(it => {
+          const addonStr = it.selectedAddons && it.selectedAddons.length > 0
+            ? `(${it.selectedAddons.join(", ")}) `
+            : "";
+          return `${it.qty > 1 ? `${it.qty}x ` : ""}${addonStr}${it.name}`;
+        })
+        .join(", ");
+      const productPrice = itemsList.reduce((sum, it) => sum + (it.price * it.qty), 0);
+
       setIsSubmitting(true);
       try {
         const tempId = `offline_vehicle_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
         const resolvedCustomerId = selectedCustomerId === "anonymous" ? undefined : (selectedCustomerId as any || undefined);
-        const payload = { organisationId: activeOrgId as any, vehiclePlate: formattedPlate, vehicleModel: capitalizeWords(vehicleModel.trim()), productId: primaryItem.product._id as any, customerId: resolvedCustomerId, tempId };
+        const payload = {
+          organisationId: activeOrgId as any,
+          vehiclePlate: formattedPlate,
+          vehicleModel: capitalizeWords(vehicleModel.trim()),
+          productId: primaryItem.product._id as any,
+          customerId: resolvedCustomerId,
+          tempId,
+          items: itemsList
+        };
 
         if (!isOnline) {
           await addOfflineOpToQueue("car_wash_add", "api.carWash.addQueueItem", payload);
           const currentQueue = queueItems || [];
-          const localItem = { _id: tempId, organisationId: activeOrgId, vehiclePlate: formattedPlate, vehicleModel: capitalizeWords(vehicleModel.trim()), productId: primaryItem.product._id, customerId: resolvedCustomerId, status: "queue", productName: primaryItem.product.name, productPrice: primaryItem.pricePaid, customerName: resolvedCustomerId ? customers?.find(c => c._id === resolvedCustomerId)?.name : undefined, washerName: "Unassigned", bayName: "Unassigned", localCreatedAt: Date.now() };
+          const localItem = {
+            _id: tempId,
+            organisationId: activeOrgId,
+            vehiclePlate: formattedPlate,
+            vehicleModel: capitalizeWords(vehicleModel.trim()),
+            productId: primaryItem.product._id,
+            customerId: resolvedCustomerId,
+            status: "queue",
+            productName,
+            productPrice,
+            items: itemsList,
+            customerName: resolvedCustomerId ? customers?.find(c => c._id === resolvedCustomerId)?.name : undefined,
+            washerName: "Unassigned",
+            bayName: "Unassigned",
+            localCreatedAt: Date.now()
+          };
           await setCachedData(`cache:carwash_queue:${activeOrgId}`, [...currentQueue, localItem]);
           showToast("Vehicle added to queue locally (operating offline) 🚗", "success");
           setIsAddModalOpen(false); setVehiclePlate(""); setVehicleModel(""); setCarWashSelectedItems([]); setSelectedCustomerId(null);
@@ -373,8 +464,15 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
     const handleStartPaymentForCarWash = (item: any) => {
       if (!activeOrgId || !item) return;
       const existingOrderId = item.orderId || undefined;
+      const cartItems = item.items ? item.items.map((it: any) => ({
+        product: { _id: it.productId, name: it.name, price: it.price },
+        qty: it.qty,
+        selectedAddons: it.selectedAddons || [],
+        pricePaid: it.price,
+      })) : [{ product: { _id: item.productId, name: item.productName, price: item.productPrice }, qty: 1, selectedAddons: [], pricePaid: item.productPrice }];
+
       onCheckout({
-        cart: [{ product: { _id: item.productId, name: item.productName, price: item.productPrice }, qty: 1, selectedAddons: [], pricePaid: item.productPrice }],
+        cart: cartItems,
         total: item.productPrice,
         customerId: item.customerId || undefined,
         orderId: existingOrderId,
@@ -397,7 +495,15 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
       if (!activeOrgId || !item) return;
       setIsSubmitting(true);
       try {
-        const orderItems = [{ productId: item.productId, name: item.productName, qty: 1, price: item.productPrice, staffId: item.washerId || undefined }];
+        const orderItems = item.items ? item.items.map((it: any) => ({
+          productId: it.productId,
+          name: it.name,
+          qty: it.qty,
+          price: it.price,
+          selectedAddons: it.selectedAddons || [],
+          staffId: item.washerId || undefined,
+        })) : [{ productId: item.productId, name: item.productName, qty: 1, price: item.productPrice, staffId: item.washerId || undefined }];
+
         const orderPayload = { organisationId: activeOrgId as any, customerId: item.customerId || undefined, items: orderItems, subtotal: item.productPrice, discount: 0, total: item.productPrice, paymentMethod: "cash" as const, amountPaid: 0, changeGiven: 0, status: "open" as const, localCreatedAt: Date.now() };
         let orderId = "";
         if (!isOnline) {
@@ -427,12 +533,21 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
 
     return (
       <View flex style={{ height: "100%" }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: Spacing.md, gap: Spacing.md }} style={{ flex: 1 }}>
-          {renderKanbanColumn("In Queue", queueList, "queue", theme, isDark, handleCardPress)}
-          {renderKanbanColumn("In Progress", progressList, "progress", theme, isDark, handleCardPress)}
-          {renderKanbanColumn("Completed", completedList, "completed", theme, isDark, handleCardPress)}
-          {renderKanbanColumn("Collected", collectedList, "collected", theme, isDark, handleCardPress)}
-        </ScrollView>
+        {isTablet ? (
+          <View row style={{ flex: 1, padding: Spacing.md, gap: Spacing.md }}>
+            {renderKanbanColumn("In Queue", queueList, "queue", <Clock size={14} color="white" />, theme, isDark, ordersList, handleCardPress, isTablet)}
+            {renderKanbanColumn("In Progress", progressList, "progress", <Layers size={14} color="white" />, theme, isDark, ordersList, handleCardPress, isTablet)}
+            {renderKanbanColumn("Completed", completedList, "completed", <CheckCircle2 size={14} color="white" />, theme, isDark, ordersList, handleCardPress, isTablet)}
+            {renderKanbanColumn("Collected", collectedList, "collected", <PackageCheck size={14} color="white" />, theme, isDark, ordersList, handleCardPress, isTablet)}
+          </View>
+        ) : (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: Spacing.md, gap: Spacing.md }} style={{ flex: 1 }}>
+            {renderKanbanColumn("In Queue", queueList, "queue", <Clock size={14} color="white" />, theme, isDark, ordersList, handleCardPress, isTablet)}
+            {renderKanbanColumn("In Progress", progressList, "progress", <Layers size={14} color="white" />, theme, isDark, ordersList, handleCardPress, isTablet)}
+            {renderKanbanColumn("Completed", completedList, "completed", <CheckCircle2 size={14} color="white" />, theme, isDark, ordersList, handleCardPress, isTablet)}
+            {renderKanbanColumn("Collected", collectedList, "collected", <PackageCheck size={14} color="white" />, theme, isDark, ordersList, handleCardPress, isTablet)}
+          </ScrollView>
+        )}
 
         {/* Add Vehicle Modal */}
         <Modal
@@ -502,19 +617,19 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
                             <Plus size={20} color="white" />
                           </TouchableOpacity>
                         </View>
-                        {vehiclePlate ? (<Card border bg="successLight" style={{ padding: Spacing.md, borderColor: theme.success, gap: 2 }}><Text variant="caption" weight="bold" color="successText">Selected Vehicle:</Text><Text variant="bodySm" weight="bold">{vehiclePlate}</Text><Text variant="caption" color="textSecondary">{vehicleModel}</Text></Card>) : null}
+                        {vehiclePlate ? (<Card border bg="successLight" style={{ padding: Spacing.md, borderColor: theme.success, gap: 2 }}><Text variant="caption" weight="bold" color="successText">Selected Vehicle:</Text><Text variant="bodySm" weight="bold">{formatLicensePlateForDisplay(vehiclePlate)}</Text><Text variant="caption" color="textSecondary">{vehicleModel}</Text></Card>) : null}
                         <View gap="xs">
                           <Text variant="caption" weight="bold" color="textSecondary">Available Vehicles:</Text>
                           {(() => {
                             const selectedCustObj = selectedCustomerId && selectedCustomerId !== "anonymous" ? customers?.find(c => c._id === selectedCustomerId) : null;
                             const linkedVehicles = selectedCustObj?.vehicles || [];
                             const filtered = linkedVehicles.filter((v: any) => v.plate.toLowerCase().includes(vehicleSearchQuery.toLowerCase()) || v.model.toLowerCase().includes(vehicleSearchQuery.toLowerCase()));
-                            if (filtered.length === 0) return <View padding="md" bg="panel" rounded="xl" style={{ alignItems: "center", gap: 4 }}><Car size={24} color={theme.textMuted} /><Text variant="caption" color="textMuted">No linked vehicles found</Text><Text variant="caption" color="textMuted" style={{ fontSize: 9, textAlign: "center" }}>Click the '+' button next to search to add a vehicle to this customer profile.</Text></View>;
+                            if (filtered.length === 0) return <View padding="md" bg="panel" rounded="xl" style={{ alignItems: "center", gap: 4 }}><Car size={24} color={theme.textMuted} /><Text variant="caption" color="textMuted">No linked vehicles found</Text><Text variant="caption" color="textMuted" style={{ fontSize: 9, textAlign: "center" }}>Click the &apos;+&apos; button next to search to add a vehicle to this customer profile.</Text></View>;
                             return <View gap="xs">{filtered.map((v: any, index: number) => {
                               const isSelected = vehiclePlate.toUpperCase() === v.plate.toUpperCase();
                               return (<TouchableOpacity key={index} activeOpacity={0.8} onPress={() => { setVehiclePlate(v.plate); setVehicleModel(v.model); showToast(`Vehicle ${v.plate} selected`, "info"); }}
                                 style={{ padding: Spacing.md, borderRadius: Radius.xl, borderWidth: 1.5, borderColor: isSelected ? theme.primary : theme.border, backgroundColor: isSelected ? theme.primaryLight : theme.surface, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
-                                <View><Text variant="bodySm" weight="bold">🚗 {v.plate}</Text><Text variant="caption" color="textSecondary">{v.model}</Text></View>
+                                <View><Text variant="bodySm" weight="bold">🚗 {formatLicensePlateForDisplay(v.plate)}</Text><Text variant="caption" color="textSecondary">{v.model}</Text></View>
                                 {isSelected && <Check size={16} color={theme.primary} />}
                               </TouchableOpacity>);
                             })}</View>;
@@ -629,9 +744,9 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
             </View>
             {selectedQueueItem && (
               <Card border bg="panel" style={{ padding: Spacing.md, borderColor: theme.border }}>
-                <Text variant="body" weight="bold">{selectedQueueItem.vehiclePlate}</Text>
+                <Text variant="body" weight="bold">{formatLicensePlateForDisplay(selectedQueueItem.vehiclePlate)}</Text>
                 <Text variant="bodySm" color="textSecondary">{selectedQueueItem.vehicleModel}</Text>
-                {selectedQueueItem.customerName ? <Text variant="caption" color="primaryText" weight="medium" style={{ marginTop: 2 }}>👤 Customer: {selectedQueueItem.customerName}</Text> : null}
+                {selectedQueueItem.customerName ? <Text variant="caption" color="primaryText" weight="medium" style={{ marginTop: 2 }}>{selectedQueueItem.customerName}</Text> : null}
                 <Text variant="caption" weight="bold" color="primaryText" style={{ marginTop: Spacing.xs }}>{selectedQueueItem.productName} • {formatCurrency(selectedQueueItem.productPrice)}</Text>
               </Card>
             )}
@@ -680,9 +795,9 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
             </View>
             {selectedQueueItem && (
               <Card border bg="panel" style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.xs }}>
-                <Text variant="body" weight="bold">{selectedQueueItem.vehiclePlate}</Text>
+                <Text variant="body" weight="bold">{formatLicensePlateForDisplay(selectedQueueItem.vehiclePlate)}</Text>
                 <Text variant="bodySm" color="textSecondary">{selectedQueueItem.vehicleModel}</Text>
-                {selectedQueueItem.customerName ? <Text variant="caption" color="primaryText" weight="medium">👤 Customer: {selectedQueueItem.customerName}</Text> : null}
+                {selectedQueueItem.customerName ? <Text variant="caption" color="primaryText" weight="medium">{selectedQueueItem.customerName}</Text> : null}
                 <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
                 <Text variant="caption" weight="medium" color="textSecondary">Service: <Text variant="caption" weight="bold">{selectedQueueItem.productName}</Text></Text>
                 <Text variant="caption" weight="medium" color="textSecondary">Washer: <Text variant="caption" weight="bold">{selectedQueueItem.washerName}</Text></Text>
@@ -721,6 +836,8 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
     );
   }
 );
+
+CarWashOps.displayName = "CarWashOps";
 
 const styles = StyleSheet.create({
   kanbanColumn: { width: 290, height: "98%", maxHeight: "98%" },

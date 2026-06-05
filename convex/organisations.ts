@@ -159,6 +159,7 @@ export const myMemberships = query({
           role: membership.role,
           businessType: org.businessType,
           orderChannels: org.orderChannels,
+          numTables: org.numTables,
         });
       }
     }
@@ -401,6 +402,7 @@ export const update = mutation({
     loyaltyPointsRatio: v.optional(v.number()),
     loyaltyStampsGoal: v.optional(v.number()),
     loyaltyCashbackRate: v.optional(v.number()),
+    numTables: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -421,6 +423,7 @@ export const update = mutation({
     if (args.loyaltyPointsRatio !== undefined) patch.loyaltyPointsRatio = args.loyaltyPointsRatio;
     if (args.loyaltyStampsGoal !== undefined) patch.loyaltyStampsGoal = args.loyaltyStampsGoal;
     if (args.loyaltyCashbackRate !== undefined) patch.loyaltyCashbackRate = args.loyaltyCashbackRate;
+    if (args.numTables !== undefined) patch.numTables = args.numTables;
 
     await ctx.db.patch(args.organisationId, patch);
     return args.organisationId;

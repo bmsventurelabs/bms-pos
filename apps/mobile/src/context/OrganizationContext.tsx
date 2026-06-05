@@ -13,6 +13,7 @@ export interface Membership {
   role: string;
   businessType?: string;
   orderChannels?: any[];
+  numTables?: number;
 }
 
 interface OrganizationContextType {
@@ -21,6 +22,7 @@ interface OrganizationContextType {
   activeOrgId: string | null;
   setActiveOrgId: (id: string) => Promise<void>;
   isLoading: boolean;
+  isSwitching: boolean;
 }
 
 const OrganizationContext = createContext<OrganizationContextType | undefined>(undefined);
@@ -43,6 +45,17 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
   
   const [activeOrgId, setActiveOrgIdState] = useState<string | null>(null);
   const [isStoreLoading, setIsStoreLoading] = useState(true);
+  const [isSwitching, setIsSwitching] = useState(false);
+
+  // Reset isSwitching after the state updates have propagated and visual transition finishes
+  useEffect(() => {
+    if (activeOrgId) {
+      const timer = setTimeout(() => {
+        setIsSwitching(false);
+      }, 300);
+      return () => clearTimeout(timer);
+    }
+  }, [activeOrgId]);
 
   // Load cached memberships on mount/auth changes
   useEffect(() => {
@@ -109,6 +122,7 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
   // Update SecureStore, database and state when active ID changes
   const setActiveOrgId = async (id: string) => {
     try {
+      setIsSwitching(true);
       await SecureStore.setItemAsync(SECURE_STORE_KEY, id);
       setActiveOrgIdState(id);
       if (isAuthenticated) {
@@ -116,6 +130,7 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
       }
     } catch (error) {
       console.warn("Failed to save active organisation:", error);
+      setIsSwitching(false);
     }
   };
 
@@ -142,6 +157,7 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
     if (!isAuthLoading && !isAuthenticated) {
       setActiveOrgIdState(null);
       setCachedMemberships(null);
+      setIsSwitching(false);
       removeCachedData("cache:my_memberships").catch(() => {});
     }
   }, [isAuthenticated, isAuthLoading]);
@@ -160,6 +176,7 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
         activeOrgId: activeOrg?.organisationId || null,
         setActiveOrgId,
         isLoading,
+        isSwitching,
       }}
     >
       {children}

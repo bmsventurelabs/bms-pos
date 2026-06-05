@@ -70,6 +70,7 @@ export interface CheckoutWizardProps {
   initialCustomerId?: string;
   initialStep?: 0 | 1 | 2 | 3;
   initialOrderId?: string;
+  inline?: boolean;
 }
 
 export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
@@ -87,6 +88,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
   initialCustomerId,
   initialStep,
   initialOrderId,
+  inline,
 }) => {
   const theme = useThemeColors();
   const { showToast } = useToast();
@@ -187,6 +189,42 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
   const [emailModalOpen, setEmailModalOpen] = useState(false);
 
   const [wizardError, setWizardError] = useState<string | null>(null);
+
+  // Derive loyalty discount values
+  let maxLoyaltyDiscountAvailable = 0;
+  let pointsValue = 0;
+  let cashbackValue = 0;
+  if (selectedCustomer) {
+    if (activeOrg?.loyaltyType === "points") {
+      const points = selectedCustomer.loyaltyPoints || 0;
+      const ratio = activeOrg.loyaltyPointsRatio || 1;
+      pointsValue = points / ratio;
+      maxLoyaltyDiscountAvailable = Math.min(total, pointsValue);
+    } else if (activeOrg?.loyaltyType === "cashback") {
+      cashbackValue = selectedCustomer.cashbackBalance || (selectedCustomer as any).cashbackBalance || 0;
+      maxLoyaltyDiscountAvailable = Math.min(total, cashbackValue);
+    }
+  }
+  const loyaltyDiscountAmount = applyLoyaltyDiscount ? maxLoyaltyDiscountAvailable : 0;
+  const finalTotalDue = total - loyaltyDiscountAmount;
+
+  const pointsRedeemed = activeOrg?.loyaltyType === "points" ? Math.floor(loyaltyDiscountAmount * (activeOrg.loyaltyPointsRatio || 1)) : 0;
+  const cashbackRedeemed = activeOrg?.loyaltyType === "cashback" ? loyaltyDiscountAmount : 0;
+
+  const splitPaidSoFar = splitPayments.reduce((sum, p) => sum + p.amount, 0);
+  const remainingSplitDue = Math.max(0, finalTotalDue - splitPaidSoFar);
+  const splitChangeDue = Math.max(0, splitPaidSoFar - finalTotalDue);
+
+  const creditWalletCap = selectedCustomer ? Math.max(0, (selectedCustomer.creditLimit || 0) - (selectedCustomer.creditBalance || 0)) : 0;
+  const totalCreditWalletSplit = splitPayments.filter(p => p.method === "credit_wallet").reduce((sum, p) => sum + p.amount, 0);
+  const remainingCreditCap = Math.max(0, creditWalletCap - totalCreditWalletSplit);
+  const hasExceededCreditLimit = totalCreditWalletSplit > creditWalletCap;
+
+  const singleCashChangeDue = Math.max(0, cashPaid - finalTotalDue);
+  const singleCashOutstandingAmount = Math.max(0, finalTotalDue - cashPaid);
+
+  const changeDue = singleCashChangeDue;
+  const outstandingAmount = singleCashOutstandingAmount;
 
   useEffect(() => {
     if (wizardError) {
@@ -332,26 +370,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
   const handleProcessCheckout = async () => {
     if (!activeOrgId) return;
 
-    // Calculate loyalty redemption values
-    let loyaltyDiscountAmount = 0;
-    let pointsRedeemed = 0;
-    let cashbackRedeemed = 0;
-
-    if (selectedCustomer && applyLoyaltyDiscount) {
-      if (activeOrg?.loyaltyType === "points") {
-        const points = selectedCustomer.loyaltyPoints || 0;
-        const ratio = activeOrg.loyaltyPointsRatio || 1;
-        const pointsValue = points / ratio;
-        loyaltyDiscountAmount = Math.min(total, pointsValue);
-        pointsRedeemed = Math.floor(loyaltyDiscountAmount * ratio);
-      } else if (activeOrg?.loyaltyType === "cashback") {
-        const cashback = selectedCustomer.cashbackBalance || (selectedCustomer as any).cashbackBalance || 0;
-        loyaltyDiscountAmount = Math.min(total, cashback);
-        cashbackRedeemed = loyaltyDiscountAmount;
-      }
-    }
-
-    const finalTotalDue = total - loyaltyDiscountAmount;
+    // Using component-level loyaltyDiscountAmount, pointsRedeemed, cashbackRedeemed, and finalTotalDue
 
     // Construct payments list and calculate total paid
     let resolvedPayments: { method: "cash" | "card" | "eft" | "credit_wallet"; amount: number }[] = [];
@@ -538,33 +557,14 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
       })
       .join("\n");
 
-    // Loyalty Discount calculations
-    let loyaltyDiscountAmount = 0;
-    let pointsRedeemed = 0;
-    let cashbackRedeemed = 0;
-
-    if (selectedCustomer && applyLoyaltyDiscount) {
-      if (activeOrg?.loyaltyType === "points") {
-        const points = selectedCustomer.loyaltyPoints || 0;
-        const ratio = activeOrg.loyaltyPointsRatio || 1;
-        const pointsValue = points / ratio;
-        loyaltyDiscountAmount = Math.min(total, pointsValue);
-        pointsRedeemed = Math.floor(loyaltyDiscountAmount * ratio);
-      } else if (activeOrg?.loyaltyType === "cashback") {
-        const cashback = selectedCustomer.cashbackBalance || (selectedCustomer as any).cashbackBalance || 0;
-        loyaltyDiscountAmount = Math.min(total, cashback);
-        cashbackRedeemed = loyaltyDiscountAmount;
-      }
-    }
-
-    const finalTotalDue = total - loyaltyDiscountAmount;
+    // Using component-level loyaltyDiscountAmount, pointsRedeemed, cashbackRedeemed, and finalTotalDue
 
     // Payment Section formatting
     let paymentDetailsText = "";
     if (isSplitPayment) {
       paymentDetailsText = "\nPAYMENTS (SPLIT):";
       for (const p of splitPayments) {
-        paymentDetailsText += `\n  - ${p.method.toUpperCase().replace("_", " ")}: ${formatCurrency(p.amount)}`;
+        paymentDetailsText += `\n  - ${p.method === "credit_wallet" ? "CREDIT" : p.method.toUpperCase().replace("_", " ")}: ${formatCurrency(p.amount)}`;
       }
       const totalPaid = splitPayments.reduce((sum, p) => sum + p.amount, 0);
       if (totalPaid > finalTotalDue) {
@@ -572,7 +572,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
       }
     } else {
       const change = paymentMethod === "cash" ? Math.max(0, cashPaid - finalTotalDue) : 0;
-      paymentDetailsText = `\nPayment Method: ${paymentMethod.toUpperCase().replace("_", " ")}`;
+      paymentDetailsText = `\nPayment Method: ${paymentMethod === "credit_wallet" ? "CREDIT" : paymentMethod.toUpperCase().replace("_", " ")}`;
       if (paymentMethod === "cash") {
         paymentDetailsText += `\nCash Paid: ${formatCurrency(cashPaid)}\nChange Given: ${formatCurrency(change)}`;
       }
@@ -692,9 +692,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
     }
   };
 
-  // Calculations
-  const changeDue = Math.max(0, cashPaid - total);
-  const outstandingAmount = Math.max(0, total - cashPaid);
+  // Calculations (moved to top-level derived variables)
 
   const SCREEN_HEIGHT = Dimensions.get("window").height;
   const sheetHeight = SCREEN_HEIGHT * 0.82;
@@ -775,7 +773,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
     );
   };
 
-  return (
+  const Container = inline ? React.Fragment : ({ children }: { children: React.ReactNode }) => (
     <Modal
       visible={isOpen}
       animationType="slide"
@@ -783,6 +781,12 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
       presentationStyle="pageSheet"
       onRequestClose={handleClose}
     >
+      {children}
+    </Modal>
+  );
+
+  return (
+    <Container>
       <View flex style={{ backgroundColor: theme.background }}>
         {/* Progress Bar at the top alone inside a grey div with top roundness */}
         <View style={{ backgroundColor: theme.panel, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md, borderBottomWidth: 1, borderBottomColor: theme.border }}>
@@ -1184,41 +1188,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                   style={{ flex: 1 }}
                   contentContainerStyle={{ paddingBottom: Spacing.md }}
                 >
-                  {/* Unified Total & Loyalty Calculations */}
-                  {(() => {
-                    let pointsValue = 0;
-                    let cashbackValue = 0;
-                    let maxLoyaltyDiscountAvailable = 0;
-                    
-                    if (selectedCustomer) {
-                      if (activeOrg?.loyaltyType === "points") {
-                        const points = selectedCustomer.loyaltyPoints || 0;
-                        const ratio = activeOrg.loyaltyPointsRatio || 1;
-                        pointsValue = points / ratio;
-                        maxLoyaltyDiscountAvailable = Math.min(total, pointsValue);
-                      } else if (activeOrg?.loyaltyType === "cashback") {
-                        cashbackValue = selectedCustomer.cashbackBalance || (selectedCustomer as any).cashbackBalance || 0;
-                        maxLoyaltyDiscountAvailable = Math.min(total, cashbackValue);
-                      }
-                    }
-
-                    const loyaltyDiscountAmount = applyLoyaltyDiscount ? maxLoyaltyDiscountAvailable : 0;
-                    const finalTotalDue = total - loyaltyDiscountAmount;
-
-                    const splitPaidSoFar = splitPayments.reduce((sum, p) => sum + p.amount, 0);
-                    const remainingSplitDue = Math.max(0, finalTotalDue - splitPaidSoFar);
-                    const splitChangeDue = Math.max(0, splitPaidSoFar - finalTotalDue);
-
-                    const creditWalletCap = selectedCustomer ? Math.max(0, (selectedCustomer.creditLimit || 0) - (selectedCustomer.creditBalance || 0)) : 0;
-                    const totalCreditWalletSplit = splitPayments.filter(p => p.method === "credit_wallet").reduce((sum, p) => sum + p.amount, 0);
-                    const remainingCreditCap = Math.max(0, creditWalletCap - totalCreditWalletSplit);
-                    const hasExceededCreditLimit = totalCreditWalletSplit > creditWalletCap;
-
-                    const singleCashChangeDue = Math.max(0, cashPaid - finalTotalDue);
-                    const singleCashOutstandingAmount = Math.max(0, finalTotalDue - cashPaid);
-
-                    return (
-                      <View gap="sm">
+                  <View gap="sm">
                         {/* Total Card Display */}
                         <Card shadow="sm" border style={{ padding: Spacing.md, borderColor: theme.border }}>
                           <View row justify="space-between" align="center">
@@ -1247,22 +1217,12 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                   name={selectedCustomer.name}
                                   size="sm"
                                 />
-                                <View align="flex-start">
-                                  <Text variant="caption" color="textSecondary" weight="semibold">LINKED CUSTOMER</Text>
-                                  <Text variant="bodySm" weight="bold" color="successText">{selectedCustomer.name}</Text>
-                                  {selectedCustomer.creditBalance !== undefined && selectedCustomer.creditBalance !== 0 && (
-                                    <Text 
-                                      variant="caption" 
-                                      weight="semibold" 
-                                      color={selectedCustomer.creditBalance > 0 ? "warningText" : "successText"} 
-                                      style={{ fontSize: 9 }}
-                                    >
-                                      {selectedCustomer.creditBalance > 0 
-                                        ? `Owes ${formatCurrency(selectedCustomer.creditBalance)}` 
-                                        : `Wallet: ${formatCurrency(Math.abs(selectedCustomer.creditBalance))}`}
-                                    </Text>
-                                  )}
-                                </View>
+                                <Text variant="bodySm" weight="bold" color="successText">
+                                  {(() => {
+                                    const parts = selectedCustomer.name.trim().split(/\s+/);
+                                    return parts.length > 1 ? `${parts[0][0]}. ${parts[parts.length - 1]}` : parts[0];
+                                  })()}
+                                </Text>
                               </View>
                             )}
                           </View>
@@ -1519,7 +1479,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                       }}
                                     >
                                       <Text variant="caption" weight="bold" color={remainingCreditCap > 0 ? "warningText" : "textMuted"} style={{ textTransform: "uppercase" }}>
-                                        + Credit Wallet ({formatCurrency(remainingCreditCap)} remaining)
+                                        + Credit ({formatCurrency(remainingCreditCap)} remaining)
                                       </Text>
                                     </TouchableOpacity>
                                   )}
@@ -1571,7 +1531,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                   ]}
                                 >
                                   <Text variant="caption" weight="bold" style={{ color: paymentMethod === "credit_wallet" ? "white" : theme.warningText, textTransform: "uppercase" }}>
-                                    Credit Wallet
+                                    Credit
                                   </Text>
                                 </TouchableOpacity>
                               )}
@@ -1580,52 +1540,62 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                             <View style={{ minHeight: 220, marginTop: Spacing.xs }}>
                               {paymentMethod === "cash" && (
                                 <View flex gap="md">
-                                  {/* Cash Details & Changes */}
-                                  <View row align="center" justify="space-between" style={{ paddingHorizontal: Spacing.xs }}>
-                                    <View style={{ flex: 1 }}>
-                                      <Text variant="caption" color="textMuted">CASH RECEIVED (RAND)</Text>
-                                      <View row align="center" gap="sm" style={{ marginTop: 2 }}>
-                                        <Text style={{ fontSize: 20, fontWeight: "700", color: theme.text }}>
-                                          {formatCurrency(cashPaid)}
-                                        </Text>
-                                        {(cashPaidText !== "" || addedCashItems.length > 0) ? (
-                                          <TouchableOpacity 
-                                            onPress={() => {
-                                              setCashPaidText("");
-                                              setAddedCashItems([]);
-                                            }}
-                                            activeOpacity={0.7}
-                                            style={{ 
-                                              backgroundColor: theme.panel, 
-                                              padding: 4, 
-                                              borderRadius: Radius.full,
-                                              borderWidth: 0.5,
-                                              borderColor: theme.border,
-                                              alignItems: "center",
-                                              justifyContent: "center"
-                                            }}
-                                          >
-                                            <X size={12} color={theme.textSecondary} />
-                                          </TouchableOpacity>
-                                        ) : null}
+                                  {/* Cash Details & Changes Group Block */}
+                                  <View 
+                                    style={{ 
+                                      backgroundColor: theme.panel, 
+                                      borderRadius: Radius.lg, 
+                                      padding: Spacing.md, 
+                                      borderWidth: 1,
+                                      borderColor: theme.border
+                                    }}
+                                  >
+                                    <View row align="center" justify="space-between">
+                                      <View style={{ flex: 1 }}>
+                                        <Text variant="caption" color="textMuted">CASH RECEIVED (RAND)</Text>
+                                        <View row align="center" gap="sm" style={{ marginTop: 2 }}>
+                                          <Text style={{ fontSize: 20, fontWeight: "700", color: theme.text }}>
+                                            {formatCurrency(cashPaid)}
+                                          </Text>
+                                          {(cashPaidText !== "" || addedCashItems.length > 0) ? (
+                                            <TouchableOpacity 
+                                              onPress={() => {
+                                                setCashPaidText("");
+                                                setAddedCashItems([]);
+                                              }}
+                                              activeOpacity={0.7}
+                                              style={{ 
+                                                backgroundColor: theme.surface, 
+                                                padding: 4, 
+                                                borderRadius: Radius.full,
+                                                borderWidth: 0.5,
+                                                borderColor: theme.border,
+                                                alignItems: "center",
+                                                justifyContent: "center"
+                                              }}
+                                            >
+                                              <X size={12} color={theme.textSecondary} />
+                                            </TouchableOpacity>
+                                          ) : null}
+                                        </View>
                                       </View>
-                                    </View>
 
-                                    {cashPaid >= finalTotalDue ? (
-                                      <View align="flex-end">
-                                        <Text variant="caption" color="successText" weight="bold">CHANGE DUE</Text>
-                                        <Text variant="h2" weight="bold" color="successText">
-                                          {formatCurrency(singleCashChangeDue)}
-                                        </Text>
-                                      </View>
-                                    ) : (
-                                      <View align="flex-end">
-                                        <Text variant="caption" color="error" weight="bold">OUTSTANDING</Text>
-                                        <Text variant="h2" weight="bold" color="error">
-                                          {formatCurrency(singleCashOutstandingAmount)}
-                                        </Text>
-                                      </View>
-                                    )}
+                                      {cashPaid >= finalTotalDue ? (
+                                        <View align="flex-end">
+                                          <Text variant="caption" color="successText" weight="bold">CHANGE DUE</Text>
+                                          <Text variant="h2" weight="bold" color="successText">
+                                            {formatCurrency(singleCashChangeDue)}
+                                          </Text>
+                                        </View>
+                                      ) : (
+                                        <View align="flex-end">
+                                          <Text variant="caption" color="error" weight="bold">OUTSTANDING</Text>
+                                          <Text variant="h2" weight="bold" color="error">
+                                            {formatCurrency(singleCashOutstandingAmount)}
+                                          </Text>
+                                        </View>
+                                      )}
+                                    </View>
                                   </View>
 
                                   {/* Note/Coin Quick Select */}
@@ -1759,14 +1729,14 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                               {paymentMethod === "credit_wallet" && (
                                 <View flex centered gap="sm" style={{ paddingVertical: Spacing.lg }}>
                                   <Award size={32} color={theme.warning} />
-                                  <Text variant="body" weight="bold">Debit Customer Book Account</Text>
+                                  <Text variant="body" weight="bold">Debit Customer Credit</Text>
                                   {selectedCustomer ? (
                                     <View style={{ alignItems: "center", gap: 4 }}>
                                       <Text variant="caption" color="textSecondary" style={{ textAlign: "center", paddingHorizontal: Spacing.xl }}>
-                                        Charging entire purchase total to **{selectedCustomer.name}**&apos;s book tab.
+                                        Charging entire purchase total to {selectedCustomer.name}&apos;s credit tab.
                                       </Text>
                                       <Text variant="bodySm" weight="bold" color="warningText" style={{ marginTop: Spacing.xs }}>
-                                        Remaining Credit Wallet Cap: {formatCurrency(creditWalletCap)}
+                                        Remaining Credit: {formatCurrency(creditWalletCap)}
                                       </Text>
                                     </View>
                                   ) : (
@@ -1779,41 +1749,15 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                             </View>
                           </View>
                         )}
-                      </View>
-                    );
-                  })()}
+                  </View>
                 </ScrollView>
               </View>
 
               {/* Action checkout button */}
               {(() => {
-                let pointsValue = 0;
-                let cashbackValue = 0;
-                let maxLoyaltyDiscountAvailable = 0;
-                
-                if (selectedCustomer) {
-                  if (activeOrg?.loyaltyType === "points") {
-                    const points = selectedCustomer.loyaltyPoints || 0;
-                    const ratio = activeOrg.loyaltyPointsRatio || 1;
-                    pointsValue = points / ratio;
-                    maxLoyaltyDiscountAvailable = Math.min(total, pointsValue);
-                  } else if (activeOrg?.loyaltyType === "cashback") {
-                    cashbackValue = selectedCustomer.cashbackBalance || (selectedCustomer as any).cashbackBalance || 0;
-                    maxLoyaltyDiscountAvailable = Math.min(total, cashbackValue);
-                  }
-                }
-
-                const loyaltyDiscountAmount = applyLoyaltyDiscount ? maxLoyaltyDiscountAvailable : 0;
-                const finalTotalDue = total - loyaltyDiscountAmount;
-
-                const splitPaidSoFar = splitPayments.reduce((sum, p) => sum + p.amount, 0);
-                const creditWalletCap = selectedCustomer ? Math.max(0, (selectedCustomer.creditLimit || 0) - (selectedCustomer.creditBalance || 0)) : 0;
-                const totalCreditWalletSplitBtn = splitPayments.filter(p => p.method === "credit_wallet").reduce((sum, p) => sum + p.amount, 0);
-                const hasExceededCreditLimitBtn = totalCreditWalletSplitBtn > creditWalletCap;
-
                 let checkoutButtonDisabled = false;
                 if (isSplitPayment) {
-                  checkoutButtonDisabled = splitPaidSoFar < finalTotalDue || hasExceededCreditLimitBtn;
+                  checkoutButtonDisabled = splitPaidSoFar < finalTotalDue || hasExceededCreditLimit;
                 } else {
                   if (paymentMethod === "cash") {
                     checkoutButtonDisabled = cashPaid < finalTotalDue;
@@ -1903,7 +1847,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                   </View>
                   <View row justify="space-between">
                     <Text variant="caption" color="textSecondary">TOTAL AMOUNT PAID</Text>
-                    <Text variant="bodySm" weight="bold" color="primaryText">{formatCurrency(total)}</Text>
+                    <Text variant="bodySm" weight="bold" color="primaryText">{formatCurrency(finalTotalDue)}</Text>
                   </View>
                   {paymentMethod === "cash" && (
                     <View row justify="space-between">
@@ -2045,7 +1989,7 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
           </Card>
         </View>
       </Modal>
-    </Modal>
+    </Container>
   );
 };
 

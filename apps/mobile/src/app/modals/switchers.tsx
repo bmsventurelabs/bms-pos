@@ -137,7 +137,7 @@ export default function SwitchersModal() {
         <View gap="xs">
           <Text variant="body" weight="bold">Joined Businesses</Text>
           <Text variant="caption" color="textSecondary">
-            Tap a card below to switch your POS session to that business's layout and logs.
+            Tap a card below to switch your POS session to that business&apos;s layout and logs.
           </Text>
         </View>
 

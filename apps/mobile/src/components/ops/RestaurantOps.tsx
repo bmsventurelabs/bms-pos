@@ -26,6 +26,7 @@ import { ProductCatalogSelector } from "@/components/ProductCatalogSelector";
 import { CheckoutWizard } from "@/components/CheckoutWizard";
 import { RegisterCustomerModal } from "@/components/RegisterCustomerModal";
 import { getChannelConfig, getOrderAge, isSameDay } from "./opsHelpers";
+import { useIsTablet } from "@/hooks/useIsTablet";
 
 const normalizeDigits = (s: string) => s.replace(/\D/g, "");
 
@@ -54,6 +55,7 @@ export const RestaurantOps = forwardRef<RestaurantOpsHandle, {}>((_, ref) => {
   const { activeOrg, activeOrgId } = useOrganization();
   const { isOnline } = useConnection();
   const { addOfflineOpToQueue, addOfflineOrderToQueue } = useSync();
+  const isTablet = useIsTablet();
 
   const { data: restaurantTables } = useOfflineQuery<any[]>(api.restaurant.listTables, activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any, `cache:restaurant_tables:${activeOrgId}`);
   const { data: ordersList } = useOfflineQuery<any[]>(api.orders.list, activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any, `cache:orders:${activeOrgId}`);
@@ -198,12 +200,23 @@ export const RestaurantOps = forwardRef<RestaurantOpsHandle, {}>((_, ref) => {
 
   // Auto-seed tables
   React.useEffect(() => {
-    if (activeOrgId && restaurantTables && restaurantTables.length === 0) {
+    if (activeOrgId && restaurantTables && restaurantTables.length < 10) {
       const triggerSeed = async () => {
         try {
           if (!isOnline) {
-            const defaultTables = Array.from({ length: 8 }, (_, i) => ({ _id: `local_table_${i + 1}_${activeOrgId}`, organisationId: activeOrgId, name: `Table ${i + 1}`, status: "free", capacity: 4 }));
-            await setCachedData(`cache:restaurant_tables:${activeOrgId}`, defaultTables);
+            const currentTables = restaurantTables || [];
+            const needed = 10 - currentTables.length;
+            const extraTables = Array.from({ length: needed }, (_, i) => {
+              const idx = currentTables.length + i + 1;
+              return {
+                _id: `local_table_${idx}_${activeOrgId}`,
+                organisationId: activeOrgId,
+                name: `Table ${idx}`,
+                status: "free",
+                capacity: 4
+              };
+            });
+            await setCachedData(`cache:restaurant_tables:${activeOrgId}`, [...currentTables, ...extraTables]);
             showToast("Initialized standard dining tables locally (operating offline) 🍽️", "success");
             return;
           }
@@ -280,20 +293,32 @@ export const RestaurantOps = forwardRef<RestaurantOpsHandle, {}>((_, ref) => {
       <TouchableOpacity key={order._id} activeOpacity={0.85} onPress={() => { setSelectedOrder(order); setIsOrderDetailModalOpen(true); }} style={{ marginBottom: Spacing.sm }}>
         <Card border shadow="sm" style={{ padding: Spacing.md, borderRadius: Radius.xl, borderColor: theme.border, backgroundColor: theme.surface, gap: Spacing.xs }}>
           <View row align="center" justify="space-between">
-            <View row align="center" gap="xs" rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: isDelivery ? theme.secondaryLight : theme.primaryLight }}>
-              {isDelivery ? <Truck size={10} color={theme.secondaryText} /> : <ShoppingBag size={10} color={theme.primaryText} />}
-              <Text variant="caption" weight="bold" style={{ fontSize: 9, color: isDelivery ? theme.secondaryText : theme.primaryText }}>{isDelivery ? "Delivery" : "Pickup"}</Text>
+            <View rounded="md" paddingX="sm" paddingY="xs" style={{ backgroundColor: isDelivery ? theme.secondaryLight : theme.primaryLight, borderWidth: 1, borderColor: isDelivery ? theme.secondary : theme.primary }}>
+              <Text variant="caption" weight="bold" style={{ fontSize: 8, color: isDelivery ? theme.secondaryText : theme.primaryText }}>
+                {isDelivery ? "DELIVERY" : "PICKUP"}
+              </Text>
             </View>
-            <View row align="center" gap="xs"><Clock size={10} color={theme.textMuted} /><Text variant="caption" color="textMuted" style={{ fontSize: 9 }}>{getOrderAge(order.localCreatedAt || order._creationTime)}</Text></View>
+            <Text variant="caption" color="textMuted" style={{ fontSize: 9, fontWeight: "600" }}>
+              AGE: {getOrderAge(order.localCreatedAt || order._creationTime).toUpperCase()}
+            </Text>
           </View>
           <View style={{ marginVertical: 2 }}>
-            <View row align="center" gap="xs" style={{ marginBottom: 4 }}><User size={12} color={theme.textSecondary} /><Text variant="bodySm" weight="bold">{order.customerName || "Anonymous Guest"}</Text></View>
-            <View style={{ marginTop: 2, gap: 1 }}>{order.items.map((item: any, idx: number) => <Text key={idx} variant="caption" color="textSecondary" numberOfLines={1}>{item.qty}x {item.name}</Text>)}</View>
+            <Text variant="bodySm" weight="bold" style={{ marginBottom: 4 }}>
+              {order.customerName || "Anonymous Guest"}
+            </Text>
+            <Text variant="caption" color="textSecondary" numberOfLines={2} style={{ marginTop: 2 }}>
+              {order.items.map((item: any) => {
+                const addonStr = item.selectedAddons && item.selectedAddons.length > 0
+                  ? `(${item.selectedAddons.join(", ")}) `
+                  : "";
+                return `${item.qty}x ${addonStr}${item.name}`;
+              }).join(", ")}
+            </Text>
           </View>
           <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 2 }} />
           <View row align="center" justify="space-between">
             <Text variant="bodySm" weight="bold" color="primaryText">{formatCurrency(order.total)}</Text>
-            <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: isPaid ? theme.successLight : theme.warningLight }}>
+            <View rounded="md" paddingX="sm" paddingY="xs" style={{ backgroundColor: isPaid ? theme.successLight : theme.warningLight, borderWidth: 1, borderColor: isPaid ? theme.success : theme.warning }}>
               <Text variant="caption" weight="bold" style={{ fontSize: 8, color: isPaid ? theme.successText : theme.warningText }}>{isPaid ? "PAID" : "UNPAID"}</Text>
             </View>
           </View>
@@ -309,7 +334,7 @@ export const RestaurantOps = forwardRef<RestaurantOpsHandle, {}>((_, ref) => {
     else if (statusKey === "ready") columnBg = isDark ? "#451A03" : "#D97706";
     else columnBg = isDark ? "#064E3B" : "#059669";
     return (
-      <View key={statusKey} style={styles.kanbanColumn}>
+      <View key={statusKey} style={[styles.kanbanColumn, isTablet && { width: undefined, flex: 1, marginRight: 0 }]}>
         <Card border style={{ flex: 1, backgroundColor: columnBg, borderColor: theme.border, borderRadius: Radius.xl, padding: Spacing.sm }}>
           <View row align="center" justify="space-between" style={{ paddingHorizontal: Spacing.xs, paddingBottom: Spacing.sm, borderBottomWidth: 1, borderBottomColor: theme.border, marginBottom: Spacing.md }}>
             <View row align="center" gap="xs">{icon}<Text variant="bodySm" weight="bold" style={{ color: "white" }}>{title}</Text></View>
@@ -323,6 +348,16 @@ export const RestaurantOps = forwardRef<RestaurantOpsHandle, {}>((_, ref) => {
     );
   };
 
+  const displayedTables = useMemo(() => {
+    if (!restaurantTables) return [];
+    const maxTables = (activeOrg as any)?.numTables || 10;
+    return restaurantTables.slice(0, maxTables);
+  }, [restaurantTables, activeOrg]);
+
+  const activeDineInCount = useMemo(() => {
+    return displayedTables.filter((t: any) => t.status === "occupied" || t.status === "billing").length;
+  }, [displayedTables]);
+
   if (restaurantTables === undefined) {
     return <View centered flex style={{ padding: Spacing.xl }}><ActivityIndicator size="large" color={theme.primary} /><Text variant="bodySm" color="textSecondary" style={{ marginTop: Spacing.sm }}>Loading dining floor plan...</Text></View>;
   }
@@ -334,7 +369,7 @@ export const RestaurantOps = forwardRef<RestaurantOpsHandle, {}>((_, ref) => {
         <View row gap="sm">
           <TouchableOpacity activeOpacity={0.8} onPress={() => setTakeawayTab("dinein")}
             style={{ flex: 1, paddingVertical: Spacing.sm, borderRadius: Radius.xl, backgroundColor: takeawayTab === "dinein" ? theme.primary : theme.panel, alignItems: "center", borderWidth: 1, borderColor: takeawayTab === "dinein" ? theme.primary : theme.border }}>
-            <Text variant="caption" weight="bold" color={takeawayTab === "dinein" ? "white" : "textSecondary"}>Dine In</Text>
+            <Text variant="caption" weight="bold" color={takeawayTab === "dinein" ? "white" : "textSecondary"}>Dine In ({activeDineInCount})</Text>
           </TouchableOpacity>
           <TouchableOpacity activeOpacity={0.8} onPress={() => setTakeawayTab("takeaway")}
             style={{ flex: 1, paddingVertical: Spacing.sm, borderRadius: Radius.xl, backgroundColor: takeawayTab === "takeaway" ? theme.primary : theme.panel, alignItems: "center", borderWidth: 1, borderColor: takeawayTab === "takeaway" ? theme.primary : theme.border }}>
@@ -344,44 +379,103 @@ export const RestaurantOps = forwardRef<RestaurantOpsHandle, {}>((_, ref) => {
       </View>
 
       {takeawayTab === "dinein" ? (
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: Spacing.lg, gap: Spacing.lg, paddingBottom: Spacing.xl }} style={{ flex: 1 }}>
-          <View row gap="md" style={{ flexWrap: "wrap", justifyContent: "space-between" }}>
-            {restaurantTables.map((table: any) => {
+        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ padding: Spacing.md, paddingBottom: Spacing.xl }} style={{ flex: 1 }}>
+          <View row style={{ flexWrap: "wrap", justifyContent: "space-between" }}>
+            {displayedTables.map((table: any) => {
               const isFree = table.status === "free";
               const isOccupied = table.status === "occupied";
               const isBilling = table.status === "billing";
               const isDirty = table.status === "dirty";
-              let borderColor = theme.border;
-              let bgColor = theme.surface;
-              let statusLabel = "FREE";
-              let statusColor = "white";
-              let statusBg = "#22C55E";
-              if (isOccupied) { statusLabel = "DINING"; statusBg = "#F97316"; }
-              else if (isBilling) { statusLabel = "BILLING"; statusBg = "#000000"; }
-              else if (isDirty) { statusLabel = "DIRTY"; statusBg = "#6B7280"; }
+
+              let statusLabel = "VACANT";
+              let statusBg: string = theme.successLight;
+              let statusBorderColor: string = theme.success;
+              let statusTextColor: string = theme.successText;
+
+              if (isOccupied) {
+                statusLabel = "DINING";
+                statusBg = theme.primaryLight;
+                statusBorderColor = theme.primary;
+                statusTextColor = theme.primaryText;
+              } else if (isBilling) {
+                statusLabel = "BILLING";
+                statusBg = theme.warningLight;
+                statusBorderColor = theme.warning;
+                statusTextColor = theme.warningText;
+              } else if (isDirty) {
+                statusLabel = "DIRTY";
+                statusBg = theme.panel;
+                statusBorderColor = theme.border;
+                statusTextColor = theme.textSecondary;
+              }
+
               const itemsCount = table.activeOrder?.items?.reduce((sum: number, item: any) => sum + item.qty, 0) || 0;
               const totalAmount = table.activeOrder?.total || 0;
+
               return (
-                <TouchableOpacity key={table._id} activeOpacity={0.8} onPress={() => { setSelectedTable(table); setIsTableDrawerOpen(true); }} style={{ width: "47%", marginBottom: Spacing.md }}>
-                  <Card shadow="sm" border style={{ height: 124, padding: Spacing.md, borderRadius: Radius.xl, justifyContent: "space-between", borderColor: borderColor, borderWidth: 1, backgroundColor: bgColor }}>
+                <TouchableOpacity key={table._id} activeOpacity={0.85} onPress={() => { setSelectedTable(table); setIsTableDrawerOpen(true); }} style={{ width: isTablet ? "23.5%" : "48.5%", marginBottom: Spacing.sm }}>
+                  <Card border shadow="sm" style={{ padding: Spacing.md, borderRadius: Radius.xl, borderColor: theme.border, backgroundColor: theme.surface, gap: Spacing.xs, minHeight: 112, justifyContent: "space-between" }}>
                     <View row justify="space-between" align="center">
                       <Text variant="bodySm" weight="bold">{table.name}</Text>
-                      <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: statusBg }}>
-                        <Text variant="caption" weight="bold" style={{ fontSize: 8, color: statusColor, textTransform: "uppercase" }}>{statusLabel}</Text>
+                      <View rounded="md" paddingX="sm" paddingY="xs" style={{ backgroundColor: statusBg, borderWidth: 1, borderColor: statusBorderColor }}>
+                        <Text variant="caption" weight="bold" style={{ fontSize: 8, color: statusTextColor, textTransform: "uppercase" }}>{statusLabel}</Text>
                       </View>
                     </View>
-                    <View style={{ gap: 2 }}>
-                      {isFree && <><Text variant="bodySm" weight="bold" color="text">Available</Text><Text variant="caption" color="textMuted" style={{ fontSize: 10 }}>Tap to seat guest</Text></>}
-                      {isOccupied && <><Text variant="body" weight="bold" color="primaryText">{formatCurrency(totalAmount)}</Text><Text variant="caption" color="textSecondary" style={{ fontSize: 10 }}>{itemsCount} items ordered</Text></>}
-                      {isBilling && <><Text variant="body" weight="bold" color="warningText">{formatCurrency(totalAmount)}</Text><Text variant="caption" color="warningText" weight="bold" style={{ fontSize: 10 }}>Pending cashout</Text></>}
-                      {isDirty && <><Text variant="bodySm" weight="bold" color="textMuted">Needs cleaning</Text><Text variant="caption" color="textMuted" style={{ fontSize: 10 }}>Tap to make free</Text></>}
+                    <View style={{ gap: 2, marginVertical: 2 }}>
+                      {isFree && (
+                        <Text variant="caption" color="textMuted" style={{ fontSize: 9 }}>Tap to seat guest</Text>
+                      )}
+                      {isOccupied && (
+                        <>
+                          <Text variant="bodySm" weight="bold" color="text" numberOfLines={1}>
+                            {table.activeOrder?.customerName || "Dining Guest"}
+                          </Text>
+                          <Text variant="caption" color="textSecondary" style={{ fontSize: 9 }}>
+                            {itemsCount} {itemsCount === 1 ? "item" : "items"} ordered
+                          </Text>
+                        </>
+                      )}
+                      {isBilling && (
+                        <>
+                          <Text variant="bodySm" weight="bold" color="warningText" numberOfLines={1}>
+                            {table.activeOrder?.customerName || "Dining Guest"}
+                          </Text>
+                          <Text variant="caption" color="warningText" style={{ fontSize: 9, fontWeight: "600" }}>
+                            Bill Requested
+                          </Text>
+                        </>
+                      )}
+                      {isDirty && (
+                        <>
+                          <Text variant="bodySm" weight="bold" color="textMuted">Needs cleaning</Text>
+                          <Text variant="caption" color="textMuted" style={{ fontSize: 9 }}>Tap to clear table</Text>
+                        </>
+                      )}
                     </View>
+                    {!isFree && !isDirty && (
+                      <>
+                        <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 2 }} />
+                        <View row align="center" justify="space-between">
+                          <Text variant="bodySm" weight="bold" color="primaryText">{formatCurrency(totalAmount)}</Text>
+                          <View rounded="md" paddingX="xs" paddingY="xs" style={{ backgroundColor: isBilling ? theme.warningLight : theme.primaryLight, borderWidth: 1, borderColor: isBilling ? theme.warning : theme.primary }}>
+                            <Text variant="caption" weight="bold" style={{ fontSize: 7, color: isBilling ? theme.warningText : theme.primaryText }}>{isBilling ? "BILLING" : "ACTIVE"}</Text>
+                          </View>
+                        </View>
+                      </>
+                    )}
                   </Card>
                 </TouchableOpacity>
               );
             })}
           </View>
         </ScrollView>
+      ) : isTablet ? (
+        <View row style={{ flex: 1, padding: Spacing.md, gap: Spacing.md }}>
+          {renderTakeawayKanbanColumn("New / Pending", pendingOrders, <Clock size={14} color="white" />, "pending")}
+          {renderTakeawayKanbanColumn("Kitchen / Preparing", preparingOrders, <Layers size={14} color="white" />, "preparing")}
+          {renderTakeawayKanbanColumn("Ready for collection", readyOrders, <Truck size={14} color="white" />, "ready")}
+          {renderTakeawayKanbanColumn("Completed Today", completedOrders, <CheckCircle2 size={14} color="white" />, "completed")}
+        </View>
       ) : (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: Spacing.md, gap: Spacing.md }} style={{ flex: 1 }}>
           {renderTakeawayKanbanColumn("New / Pending", pendingOrders, <Clock size={14} color="white" />, "pending")}
@@ -1098,6 +1192,8 @@ export const RestaurantOps = forwardRef<RestaurantOpsHandle, {}>((_, ref) => {
     </View>
   );
 });
+
+RestaurantOps.displayName = "RestaurantOps";
 
 const styles = StyleSheet.create({
   kanbanColumn: {

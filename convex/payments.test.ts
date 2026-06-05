@@ -367,4 +367,239 @@ test("POS Payments: Restaurant Table Checkout with Credit Wallet, Loyalty, and C
   expect(txs[1].amount).toBe(50);
 });
 
+test("POS Calculations: Net Spend Loyalty Point Accrual & Restaurant Checkout Math", async () => {
+  let t = convexTest(schema, modules);
+
+  const cashier = await t.run(async (ctx) => {
+    return await ctx.db.insert("users", { name: "Cashier" });
+  });
+  t = t.withIdentity({ subject: cashier }) as any;
+
+  const orgId = await t.mutation(api.organisations.create, {
+    name: "Standard Cafe",
+    businessType: "restaurant",
+  });
+
+  // Update org settings to set loyaltyPointsRatio to 1
+  await t.run(async (ctx) => {
+    await ctx.db.patch(orgId, {
+      loyaltyType: "points",
+      loyaltyPointsRatio: 1,
+      commissionEnabled: true,
+      globalCommissionRate: 10, // 10% global commission rate
+    });
+  });
+
+  const custId = await t.mutation(api.customers.create, {
+    organisationId: orgId,
+    name: "Joe Diner",
+    phone: "0821234567",
+  });
+
+  // 1. Loyalty accrual change-given deduction test:
+  // Paying R250 cash for a R230 net order (R20 change given) should earn 230 points, not 250
+  await t.mutation(api.orders.create, {
+    organisationId: orgId,
+    customerId: custId,
+    items: [
+      { name: "Burger Combo", qty: 1, price: 130, cost: 70 },
+      { name: "Milkshake", qty: 2, price: 50, cost: 20 },
+    ],
+    subtotal: 230,
+    discount: 0,
+    total: 230,
+    paymentMethod: "cash",
+    amountPaid: 250,
+    changeGiven: 20,
+    status: "paid",
+    localCreatedAt: Date.now(),
+    payments: [
+      { method: "cash", amount: 250 },
+    ],
+  });
+
+  let customer = await t.run(async (ctx) => {
+    return await ctx.db.get(custId);
+  });
+  expect(customer?.loyaltyPoints).toBe(230);
+
+  // 2. Restaurant table checkout math test:
+  // Diner has 230 points. Redeems 50 points (R50 loyaltyDiscount) on R200 order.
+  // Waiter is assigned to the tab. Waiter gets 10% commission.
+  // Net total is R150. Waiter commission should be 10% of R150 = R15, NOT R20.
+  // Change given is R50 (paying R200 cash for R150 net due).
+  // Net cash spend is R150 (200 - 50 change), earning 150 points.
+  // Remaining points: 230 - 50 redeemed + 150 earned = 330 points.
+  
+  // Create a waiter/member
+  const waiterUserId = await t.run(async (ctx) => {
+    return await ctx.db.insert("users", { name: "John Waiter" });
+  });
+
+  await t.run(async (ctx) => {
+    await ctx.db.insert("members", {
+      organisationId: orgId,
+      userId: waiterUserId,
+      role: "waiter",
+      commissionEnabled: true,
+      commissionRate: 10,
+    });
+  });
+
+  const tableId = await t.run(async (ctx) => {
+    return await ctx.db.insert("restaurantTables", {
+      organisationId: orgId,
+      name: "Table 12",
+      status: "free",
+    });
+  });
+
+  const pizzaProdId = await t.run(async (ctx) => {
+    return await ctx.db.insert("products", {
+      organisationId: orgId,
+      name: "Steak and Salad",
+      price: 200,
+      cost: 90,
+      type: "product",
+    });
+  });
+
+  // Start dining tab
+  const orderId = await t.mutation(api.restaurant.startTab, {
+    organisationId: orgId,
+    tableId: tableId,
+    customerId: custId,
+  });
+
+  // Add Steak & Salad to tab assigned to waiter
+  await t.mutation(api.restaurant.addItemsToTab, {
+    organisationId: orgId,
+    tableId: tableId,
+    customerId: custId,
+    items: [
+      {
+        productId: pizzaProdId,
+        name: "Steak and Salad",
+        qty: 1,
+        price: 200,
+        staffId: waiterUserId,
+      }
+    ],
+  });
+
+  // Checkout table: R50 loyalty discount applied, paid with R200 cash (R50 change)
+  await t.mutation(api.restaurant.checkoutTable, {
+    organisationId: orgId,
+    tableId: tableId,
+    customerId: custId,
+    paymentMethod: "cash",
+    amountPaid: 200,
+    changeGiven: 50,
+    payments: [
+      { method: "cash", amount: 200 },
+    ],
+    loyaltyDiscount: 50,
+    loyaltyPointsRedeemed: 50,
+  });
+
+  // Assert order details updated correctly in database
+  const finalOrder = await t.run(async (ctx) => {
+    return await ctx.db.get(orderId);
+  });
+  expect(finalOrder?.discount).toBe(50);
+  expect(finalOrder?.total).toBe(150);
+  expect(finalOrder?.loyaltyDiscount).toBe(50);
+  expect(finalOrder?.loyaltyPointsRedeemed).toBe(50);
+  
+  // Waiter commission earned should be scaled to net order price: 200 * (150/200) = R150 * 10% = R15
+  expect(finalOrder?.items[0].commissionEarned).toBe(15);
+
+  // Assert diner's points: 230 (prev) - 50 (redeemed) + 150 (earned on net cash spend R150) = 330
+  customer = await t.run(async (ctx) => {
+    return await ctx.db.get(custId);
+  });
+  expect(customer?.loyaltyPoints).toBe(330);
+});
+
+test("POS Vehicle Normalization: duplicate vehicle prevention & plate lookup matching", async () => {
+  let t = convexTest(schema, modules);
+
+  const cashier = await t.run(async (ctx) => {
+    return await ctx.db.insert("users", { name: "Cashier" });
+  });
+  t = t.withIdentity({ subject: cashier }) as any;
+
+  const orgId = await t.mutation(api.organisations.create, {
+    name: "Car Wash Ops",
+    businessType: "car wash",
+  });
+
+  const custId = await t.mutation(api.customers.create, {
+    organisationId: orgId,
+    name: "Jane Smith",
+    phone: "0825555555",
+  });
+
+  const washProdId = await t.run(async (ctx) => {
+    return await ctx.db.insert("products", {
+      organisationId: orgId,
+      name: "Full Wash",
+      price: 150,
+      cost: 50,
+      type: "product",
+    });
+  });
+
+  // 1. Add queue item with messy plate: "ca-123-456"
+  await t.mutation(api.carWash.addQueueItem, {
+    organisationId: orgId,
+    vehiclePlate: "ca-123-456",
+    vehicleModel: "Toyota Corolla",
+    productId: washProdId,
+    customerId: custId,
+  });
+
+  // Verify that the plate is saved normalized in the carWashQueue table
+  const queueItem = await t.run(async (ctx) => {
+    return await ctx.db
+      .query("carWashQueue")
+      .withIndex("by_organisation_id", (q) => q.eq("organisationId", orgId))
+      .first();
+  });
+  expect(queueItem?.vehiclePlate).toBe("CA123456");
+
+  // Verify that the customer has the normalized plate saved in their vehicle profile
+  let customer = await t.run(async (ctx) => {
+    return await ctx.db.get(custId);
+  });
+  expect(customer?.vehicles).toEqual([{ plate: "CA123456", model: "Toyota Corolla" }]);
+
+  // 2. Add another queue item with different format plate: "CA 123 456" for same customer
+  // This should not duplicate the vehicle in the customer profile because of normalization
+  await t.mutation(api.carWash.addQueueItem, {
+    organisationId: orgId,
+    vehiclePlate: "CA 123 456",
+    vehicleModel: "Toyota Corolla",
+    productId: washProdId,
+    customerId: custId,
+  });
+
+  customer = await t.run(async (ctx) => {
+    return await ctx.db.get(custId);
+  });
+  // Vehicles array should still have exactly 1 item (no duplicate)
+  expect(customer?.vehicles?.length).toBe(1);
+  expect(customer?.vehicles?.[0].plate).toBe("CA123456");
+
+  // 3. Test vehicle lookup mutation with yet another format: "ca 123-456"
+  // It should successfully recognize the returning vehicle model & customer details
+  const lookupRes = await t.query(api.carWash.lookupVehicle, {
+    organisationId: orgId,
+    vehiclePlate: "ca 123-456",
+  });
+  expect(lookupRes).not.toBeNull();
+  expect(lookupRes?.vehicleModel).toBe("Toyota Corolla");
+  expect(lookupRes?.customerId).toBe(custId);
+});
+
 

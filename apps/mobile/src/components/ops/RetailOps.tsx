@@ -24,8 +24,9 @@ import { api } from "../../../../../convex/_generated/api";
 import { ProductCatalogSelector } from "@/components/ProductCatalogSelector";
 import { CheckoutWizard } from "@/components/CheckoutWizard";
 import { RegisterCustomerModal } from "@/components/RegisterCustomerModal";
-import { getChannelConfig, getOrderAge, isSameDay } from "./opsHelpers";
+import { getChannelConfig, getOrderAge } from "./opsHelpers";
 import { getCachedData, setCachedData } from "@/lib/storage";
+import { useIsTablet } from "@/hooks/useIsTablet";
 
 const normalizeDigits = (s: string) => s.replace(/\D/g, "");
 
@@ -53,6 +54,7 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
   const { activeOrg, activeOrgId } = useOrganization();
   const { isOnline } = useConnection();
   const { addOfflineOpToQueue } = useSync();
+  const isTablet = useIsTablet();
 
   const { data: ordersList } = useOfflineQuery<any[]>(api.orders.list, activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any, `cache:orders:${activeOrgId}`);
   const { data: productsList } = useOfflineQuery<any[]>(api.products.list, activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any, `cache:products:${activeOrgId}`);
@@ -194,10 +196,8 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
     });
   }, [resolvedOrders, retailFilter]);
 
-  const pCount = resolvedOrders.filter(o => o.orderSource && o.orderSource !== "pos" && o.fulfillmentStatus === "pending").length;
-  const prCount = resolvedOrders.filter(o => o.orderSource && o.orderSource !== "pos" && o.fulfillmentStatus === "preparing").length;
-  const rCount = resolvedOrders.filter(o => o.orderSource && o.orderSource !== "pos" && (o.fulfillmentStatus === "ready" || o.fulfillmentStatus === "shipped")).length;
-  const cCount = resolvedOrders.filter(o => o.orderSource && o.orderSource !== "pos" && o.fulfillmentStatus === "completed" && isSameDay(o._creationTime, new Date())).length;
+
+
 
   const pendingOrders = onlineOrders.filter(o => o.fulfillmentStatus === "pending");
   const preparingOrders = onlineOrders.filter(o => o.fulfillmentStatus === "preparing");
@@ -293,20 +293,32 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
       <TouchableOpacity key={order._id} activeOpacity={0.85} onPress={() => { setSelectedOrder(order); setIsOrderDetailModalOpen(true); }} style={{ marginBottom: Spacing.sm }}>
         <Card border shadow="sm" style={{ padding: Spacing.md, borderRadius: Radius.xl, borderColor: theme.border, backgroundColor: theme.surface, gap: Spacing.xs }}>
           <View row align="center" justify="space-between">
-            <View row align="center" gap="xs" rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: channel.bgColor }}>
-              {channel.icon}
-              <Text variant="caption" weight="bold" style={{ fontSize: 9, color: channel.textColor }}>{channel.label}</Text>
+            <View rounded="md" paddingX="sm" paddingY="xs" style={{ backgroundColor: channel.bgColor, borderWidth: 1, borderColor: channel.color || theme.primary }}>
+              <Text variant="caption" weight="bold" style={{ fontSize: 8, color: channel.textColor }}>
+                {channel.label.toUpperCase()}
+              </Text>
             </View>
-            <View row align="center" gap="xs"><Clock size={10} color={theme.textMuted} /><Text variant="caption" color="textMuted" style={{ fontSize: 9 }}>{getOrderAge(order.localCreatedAt)}</Text></View>
+            <Text variant="caption" color="textMuted" style={{ fontSize: 9, fontWeight: "600" }}>
+              AGE: {getOrderAge(order.localCreatedAt).toUpperCase()}
+            </Text>
           </View>
           <View style={{ marginVertical: 2 }}>
-            <View row align="center" gap="xs" style={{ marginBottom: 4 }}><User size={12} color={theme.textSecondary} /><Text variant="bodySm" weight="bold">{order.customerName || "Anonymous Customer"}</Text></View>
-            <View style={{ marginTop: 2, gap: 1 }}>{order.items.map((item: any, idx: number) => <Text key={idx} variant="caption" color="textSecondary" numberOfLines={1}>{item.qty}x {item.name}</Text>)}</View>
+            <Text variant="bodySm" weight="bold" style={{ marginBottom: 4 }}>
+              {order.customerName || "Anonymous Customer"}
+            </Text>
+            <Text variant="caption" color="textSecondary" numberOfLines={2} style={{ marginTop: 2 }}>
+              {order.items.map((item: any) => {
+                const addonStr = item.selectedAddons && item.selectedAddons.length > 0
+                  ? `(${item.selectedAddons.join(", ")}) `
+                  : "";
+                return `${item.qty}x ${addonStr}${item.name}`;
+              }).join(", ")}
+            </Text>
           </View>
           <View style={{ height: 1, backgroundColor: theme.border, marginVertical: 2 }} />
           <View row align="center" justify="space-between">
             <Text variant="bodySm" weight="bold" color="primaryText">{formatCurrency(order.total)}</Text>
-            <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: isPaid ? theme.successLight : theme.warningLight }}>
+            <View rounded="md" paddingX="sm" paddingY="xs" style={{ backgroundColor: isPaid ? theme.successLight : theme.warningLight, borderWidth: 1, borderColor: isPaid ? theme.success : theme.warning }}>
               <Text variant="caption" weight="bold" style={{ fontSize: 8, color: isPaid ? theme.successText : theme.warningText }}>{isPaid ? "PAID" : "UNPAID"}</Text>
             </View>
           </View>
@@ -322,7 +334,7 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
     else if (title === "Ready / Dispatched") columnBg = isDark ? "#451A03" : "#D97706";
     else columnBg = isDark ? "#064E3B" : "#059669";
     return (
-      <View style={[styles.kanbanColumn, { marginRight: Spacing.xs }]}>
+      <View style={[styles.kanbanColumn, isTablet && { width: undefined, flex: 1 }, { marginRight: Spacing.xs }]}>
         <Card border style={{ flex: 1, backgroundColor: columnBg, borderColor: theme.border, borderRadius: Radius.xl, padding: Spacing.sm }}>
           <View row align="center" justify="space-between" style={{ paddingHorizontal: Spacing.xs, paddingBottom: Spacing.sm, borderBottomWidth: 1, borderBottomColor: theme.border, marginBottom: Spacing.md }}>
             <View row align="center" gap="xs">{icon}<Text variant="bodySm" weight="bold" style={{ color: "white" }}>{title}</Text></View>
@@ -342,28 +354,6 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
 
   return (
     <View flex style={{ height: "100%" }}>
-      {/* Stats bar */}
-      <View paddingX="md" paddingY="sm" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, backgroundColor: theme.surface }}>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.sm, paddingVertical: 2 }}>
-          <Card border={false} style={{ width: 135, padding: Spacing.sm, borderRadius: Radius.lg, backgroundColor: isDark ? "#1E293B" : "#F1F5F9", flexDirection: "row", alignItems: "center", gap: Spacing.xs }}>
-            <View centered rounded="full" style={{ width: 24, height: 24, backgroundColor: isDark ? "#384252" : "#E2E8F0" }}><Clock size={12} color={theme.textSecondary} /></View>
-            <View><Text variant="caption" style={{ fontSize: 8 }} color="textSecondary" weight="medium">PENDING</Text><Text variant="bodySm" weight="bold">{pCount}</Text></View>
-          </Card>
-          <Card border={false} style={{ width: 135, padding: Spacing.sm, borderRadius: Radius.lg, backgroundColor: isDark ? "#312E81" : "#EEF2FF", flexDirection: "row", alignItems: "center", gap: Spacing.xs }}>
-            <View centered rounded="full" style={{ width: 24, height: 24, backgroundColor: isDark ? "#3730A3" : "#E0E7FF" }}><Layers size={12} color="#6366F1" /></View>
-            <View><Text variant="caption" style={{ fontSize: 8 }} color="textSecondary" weight="medium">PACKING</Text><Text variant="bodySm" weight="bold">{prCount}</Text></View>
-          </Card>
-          <Card border={false} style={{ width: 135, padding: Spacing.sm, borderRadius: Radius.lg, backgroundColor: isDark ? "#78350F" : "#FEF3C7", flexDirection: "row", alignItems: "center", gap: Spacing.xs }}>
-            <View centered rounded="full" style={{ width: 24, height: 24, backgroundColor: isDark ? "#92400E" : "#FDE68A" }}><Truck size={12} color="#F59E0B" /></View>
-            <View><Text variant="caption" style={{ fontSize: 8 }} color="textSecondary" weight="medium">READY/SHIPPED</Text><Text variant="bodySm" weight="bold">{rCount}</Text></View>
-          </Card>
-          <Card border={false} style={{ width: 135, padding: Spacing.sm, borderRadius: Radius.lg, backgroundColor: isDark ? "#064E3B" : "#ECFDF5", flexDirection: "row", alignItems: "center", gap: Spacing.xs }}>
-            <View centered rounded="full" style={{ width: 24, height: 24, backgroundColor: isDark ? "#065F46" : "#D1FAE5" }}><CheckCircle2 size={12} color="#10B981" /></View>
-            <View><Text variant="caption" style={{ fontSize: 8 }} color="textSecondary" weight="medium">DELIVERED TODAY</Text><Text variant="bodySm" weight="bold">{cCount}</Text></View>
-          </Card>
-        </ScrollView>
-      </View>
-
       {/* Channel filters */}
       <View paddingX="md" paddingY="sm" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, backgroundColor: theme.surface }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.xs, paddingVertical: 2 }}>
@@ -406,12 +396,21 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
       </View>
 
       {/* Kanban lanes */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: Spacing.md, gap: Spacing.md }} style={{ flex: 1 }}>
-        {renderRetailKanbanColumn("New / Pending", pendingOrders, <Clock size={14} color="white" />)}
-        {renderRetailKanbanColumn("Preparing", preparingOrders, <Layers size={14} color="white" />)}
-        {renderRetailKanbanColumn("Ready / Dispatched", readyOrders, <Truck size={14} color="white" />)}
-        {renderRetailKanbanColumn("Completed", completedOrders, <CheckCircle2 size={14} color="white" />)}
-      </ScrollView>
+      {isTablet ? (
+        <View row style={{ flex: 1, padding: Spacing.md, gap: Spacing.md }}>
+          {renderRetailKanbanColumn("New / Pending", pendingOrders, <Clock size={14} color="white" />)}
+          {renderRetailKanbanColumn("Preparing", preparingOrders, <Layers size={14} color="white" />)}
+          {renderRetailKanbanColumn("Ready / Dispatched", readyOrders, <Truck size={14} color="white" />)}
+          {renderRetailKanbanColumn("Completed", completedOrders, <CheckCircle2 size={14} color="white" />)}
+        </View>
+      ) : (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ padding: Spacing.md, gap: Spacing.md }} style={{ flex: 1 }}>
+          {renderRetailKanbanColumn("New / Pending", pendingOrders, <Clock size={14} color="white" />)}
+          {renderRetailKanbanColumn("Preparing", preparingOrders, <Layers size={14} color="white" />)}
+          {renderRetailKanbanColumn("Ready / Dispatched", readyOrders, <Truck size={14} color="white" />)}
+          {renderRetailKanbanColumn("Completed", completedOrders, <CheckCircle2 size={14} color="white" />)}
+        </ScrollView>
+      )}
 
       {/* External Order Modal */}
       <Modal
@@ -698,6 +697,8 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
     </View>
   );
 });
+
+RetailOps.displayName = "RetailOps";
 
 const styles = StyleSheet.create({
   kanbanColumn: { width: 290 },

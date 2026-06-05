@@ -86,22 +86,17 @@ export const seedTables = mutation({
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
       .take(200);
 
-    if (existing.length === 0) {
-      const defaultTables = [
-        "Table 1",
-        "Table 2",
-        "Table 3",
-        "Table 4",
-        "Table 5",
-        "Table 6",
-      ];
-
-      for (const name of defaultTables) {
-        await ctx.db.insert("restaurantTables", {
-          organisationId: args.organisationId,
-          name,
-          status: "free",
-        });
+    if (existing.length < 10) {
+      const existingNames = new Set(existing.map(t => t.name));
+      for (let i = 1; i <= 10; i++) {
+        const name = `Table ${i}`;
+        if (!existingNames.has(name)) {
+          await ctx.db.insert("restaurantTables", {
+            organisationId: args.organisationId,
+            name,
+            status: "free",
+          });
+        }
       }
     }
 
@@ -384,6 +379,10 @@ export const checkoutTable = mutation({
       throw new Error("Linked dining tab is either invalid or already finalized");
     }
 
+    const discount = (order.discount || 0) + (args.loyaltyDiscount || 0);
+    const total = Math.max(0, order.subtotal - discount);
+    const discountRatio = order.subtotal > 0 ? (total / order.subtotal) : 1;
+
     const finalCustomerId = args.customerId || order.customerId;
 
     // Fetch organization commission rules
@@ -430,11 +429,13 @@ export const checkoutTable = mutation({
 
           if (earnsCommission) {
             const rate = member?.commissionRate !== undefined ? member.commissionRate : globalRate;
-            commissionEarned = item.price * item.qty * (rate / 100);
+            const netItemPrice = item.price * discountRatio;
+            commissionEarned = netItemPrice * item.qty * (rate / 100);
           }
         } else {
           // No staff assigned, calculate under global default bucket
-          commissionEarned = item.price * item.qty * (globalRate / 100);
+          const netItemPrice = item.price * discountRatio;
+          commissionEarned = netItemPrice * item.qty * (globalRate / 100);
         }
       }
 
@@ -508,6 +509,8 @@ export const checkoutTable = mutation({
       status: "paid",
       customerId: finalCustomerId,
       items: processedItems,
+      discount,
+      total,
       paymentMethod: args.paymentMethod,
       amountPaid: args.amountPaid,
       changeGiven: args.changeGiven,
@@ -525,11 +528,14 @@ export const checkoutTable = mutation({
 
       if (customer && org) {
         // Calculate eligible spending amount (cash/card/eft portion only)
-        let eligibleSpend = order.total;
+        let eligibleSpend = total;
         if (args.payments) {
-          eligibleSpend = args.payments
-            .filter((p) => p.method === "cash" || p.method === "card" || p.method === "eft")
+          const cashPayment = args.payments.find((p) => p.method === "cash");
+          const cashAmount = cashPayment ? Math.max(0, cashPayment.amount - args.changeGiven) : 0;
+          const otherAmount = args.payments
+            .filter((p) => p.method === "card" || p.method === "eft")
             .reduce((sum, p) => sum + p.amount, 0);
+          eligibleSpend = cashAmount + otherAmount;
         } else if (args.paymentMethod === "loyalty") {
           eligibleSpend = 0; // single loyalty payment does not earn loyalty points
         }

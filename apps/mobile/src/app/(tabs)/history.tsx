@@ -27,6 +27,7 @@ import { useConnection } from "@/context/ConnectionContext";
 import { useSync } from "@/context/SyncContext";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import { CheckoutWizard } from "@/components/CheckoutWizard";
+import { useIsTablet } from "@/hooks/useIsTablet";
 
 
 
@@ -55,6 +56,8 @@ export default function HistoryScreen() {
   const [sendingEmail, setSendingEmail] = useState(false);
   const [emailSent, setEmailSent] = useState(false);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [selectedStaffId, setSelectedStaffId] = useState<string | null>(null);
+  const isTablet = useIsTablet();
 
   // --- Convex Hooks ---
   const { data: ordersList } = useOfflineQuery<any[]>(
@@ -286,12 +289,32 @@ export default function HistoryScreen() {
     })).filter(s => s.commission > 0 || s.jobs > 0);
 
     return {
-      totalStaffPayouts: parseFloat(totalStaffPayouts.toFixed(2)),
+      totalStaffPayouts,
       staffRoster,
-      globalDefaultCommission: parseFloat(globalDefaultCommission.toFixed(2)),
+      globalDefaultCommission,
       globalDefaultJobs,
     };
-  }, [filteredOrders, members, activeOrg]);
+  }, [filteredOrders, members, orgDetails]);
+
+  // Memoized staff jobs breakdown
+  const staffJobs = useMemo(() => {
+    if (!selectedStaffId) return [];
+    const jobs: any[] = [];
+    for (const order of filteredOrders) {
+      for (const item of order.items) {
+        if (item.staffId === selectedStaffId && item.commissionEarned) {
+          jobs.push({
+            orderId: order._id,
+            localCreatedAt: order.localCreatedAt,
+            itemName: item.name,
+            total: item.price * item.qty,
+            commission: item.commissionEarned,
+          });
+        }
+      }
+    }
+    return jobs;
+  }, [filteredOrders, selectedStaffId]);
 
   // --- Rendering dynamic subtabs ---
 
@@ -351,6 +374,7 @@ export default function HistoryScreen() {
                         paddingVertical: Spacing.md,
                         borderBottomWidth: isLast ? 0 : 1, 
                         borderBottomColor: theme.border,
+                        backgroundColor: selectedOrderForSheet?._id === order._id && isTablet ? theme.primaryLight : "transparent",
                       }}
                     >
                       <View row justify="space-between" align="center">
@@ -358,7 +382,7 @@ export default function HistoryScreen() {
                           <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: getOrderSourceBg(order.orderSource, order.paymentMethod) }}>
                             {getOrderSourceIcon(order.orderSource, order.paymentMethod)}
                           </View>
-                          <View>
+                          <View style={{ flex: 1, minWidth: 100 }}>
                             <View row align="center" gap="xs">
                               <Text variant="bodySm" weight="bold">Order #{order._id.substring(order._id.length - 4).toUpperCase()}</Text>
                               {order.orderSource && order.orderSource !== "pos" && (
@@ -547,27 +571,35 @@ export default function HistoryScreen() {
             <View gap="sm">
               {/* Individual staff splits */}
               {calculations.staffRoster.map((staff) => (
-                <Card key={staff.userId} shadow="sm" border style={{ padding: Spacing.md, borderColor: theme.border }}>
-                  <View row justify="space-between" align="center">
-                    <View row align="center" gap="sm">
-                      <View bg="panel" centered rounded="lg" style={{ width: 36, height: 36 }}>
-                        <UserCheck size={16} color={theme.primary} />
+                <TouchableOpacity 
+                  key={staff.userId} 
+                  activeOpacity={0.8} 
+                  onPress={() => {
+                    if (isTablet) setSelectedStaffId(staff.userId);
+                  }}
+                >
+                  <Card shadow="sm" border style={{ padding: Spacing.md, borderColor: theme.border, backgroundColor: selectedStaffId === staff.userId && isTablet ? theme.primaryLight : theme.surface }}>
+                    <View row justify="space-between" align="center">
+                      <View row align="center" gap="sm">
+                        <View bg="panel" centered rounded="lg" style={{ width: 36, height: 36 }}>
+                          <UserCheck size={16} color={theme.primary} />
+                        </View>
+                        <View>
+                          <Text variant="bodySm" weight="bold">{staff.name}</Text>
+                          <Text variant="caption" color="textSecondary">
+                            {staff.rate}% {staff.rate !== orgDetails?.globalCommissionRate ? 'Staff Override' : 'Global Default'} Rate
+                          </Text>
+                        </View>
                       </View>
                       <View>
-                        <Text variant="bodySm" weight="bold">{staff.name}</Text>
-                        <Text variant="caption" color="textSecondary">
-                          {staff.rate}% {staff.rate !== orgDetails?.globalCommissionRate ? 'Staff Override' : 'Global Default'} Rate
+                        <Text variant="bodySm" weight="bold" color="successText">+ {formatCurrency(staff.commission)}</Text>
+                        <Text variant="caption" color="textMuted" align="right">
+                          {staff.jobs} {staff.jobs === 1 ? 'Job' : 'Jobs'}
                         </Text>
                       </View>
                     </View>
-                    <View>
-                      <Text variant="bodySm" weight="bold" color="successText">+ {formatCurrency(staff.commission)}</Text>
-                      <Text variant="caption" color="textMuted" align="right">
-                        {staff.jobs} {staff.jobs === 1 ? 'Job' : 'Jobs'}
-                      </Text>
-                    </View>
-                  </View>
-                </Card>
+                  </Card>
+                </TouchableOpacity>
               ))}
 
               {/* Global Default Bucket for unassigned items */}
@@ -609,6 +641,296 @@ export default function HistoryScreen() {
     );
   };
 
+  const renderOrderDetailsContent = () => {
+    if (!selectedOrderForSheet) return null;
+    return (
+      <View flex gap="md" style={{ paddingBottom: Spacing.lg }}>
+        {/* Header / Meta */}
+        <View row justify="space-between" align="center" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
+          <View row align="center" gap="sm" style={{ flex: 1 }}>
+            <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: getOrderSourceBg(selectedOrderForSheet.orderSource, selectedOrderForSheet.paymentMethod) }}>
+              {getOrderSourceIcon(selectedOrderForSheet.orderSource, selectedOrderForSheet.paymentMethod)}
+            </View>
+            <View style={{ gap: 1 }}>
+              <View row align="center" gap="xs">
+                <Text variant="bodySm" weight="bold">Order #{selectedOrderForSheet._id.substring(selectedOrderForSheet._id.length - 6).toUpperCase()}</Text>
+                {selectedOrderForSheet.orderSource && selectedOrderForSheet.orderSource !== "pos" && (
+                  <Text variant="caption" weight="bold" color="textSecondary" style={{ fontSize: 9 }}>
+                    ({getChannelConfig(selectedOrderForSheet.orderSource, isDark, (activeOrg as any)?.orderChannels).label})
+                  </Text>
+                )}
+              </View>
+              <Text variant="caption" color="textSecondary">
+                {new Date(selectedOrderForSheet.localCreatedAt || selectedOrderForSheet._creationTime).toLocaleDateString([], { month: 'short', day: 'numeric' })}, {new Date(selectedOrderForSheet.localCreatedAt || selectedOrderForSheet._creationTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • {selectedOrderForSheet.paymentMethod.toUpperCase()}
+              </Text>
+            </View>
+          </View>
+
+          <View row gap="sm" align="center">
+            <View align="flex-end" style={{ marginRight: Spacing.xs }}>
+              <Text variant="body" weight="bold" color={selectedOrderForSheet.status === "paid" ? "successText" : selectedOrderForSheet.status === "refunded" ? "error" : "warningText"}>
+                {formatCurrency(selectedOrderForSheet.total)}
+              </Text>
+              {selectedOrderForSheet.fulfillmentStatus && (
+                <View 
+                  rounded="full" 
+                  paddingX="xs" 
+                  style={{ 
+                    backgroundColor: selectedOrderForSheet.fulfillmentStatus === "completed" ? theme.successLight 
+                      : selectedOrderForSheet.fulfillmentStatus === "pending" ? (isDark ? "#384252" : "#E2E8F0")
+                      : selectedOrderForSheet.fulfillmentStatus === "preparing" ? (isDark ? "#312E81" : "#EEF2FF")
+                      : (isDark ? "#78350F" : "#FEF3C7"),
+                    marginTop: 2
+                  }}
+                >
+                  <Text 
+                    variant="caption" 
+                    weight="bold" 
+                    style={{ 
+                      fontSize: 8, 
+                      color: selectedOrderForSheet.fulfillmentStatus === "completed" ? theme.successText
+                        : selectedOrderForSheet.fulfillmentStatus === "pending" ? theme.textSecondary
+                        : selectedOrderForSheet.fulfillmentStatus === "preparing" ? "#6366F1"
+                        : "#F59E0B"
+                    }}
+                  >
+                    {selectedOrderForSheet.fulfillmentStatus.toUpperCase()}
+                  </Text>
+                </View>
+              )}
+            </View>
+            {isTablet && (
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={() => setSelectedOrderForSheet(null)}
+                style={{ backgroundColor: theme.panel, width: 32, height: 32, borderRadius: Radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border }}
+              >
+                <X size={16} color={theme.text} />
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+
+        {/* Scrollable details */}
+        <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: Spacing.md }}>
+          {/* Customer Info Box */}
+          <View row align="center" gap="xs" style={{ padding: Spacing.sm, backgroundColor: theme.panel, borderRadius: Radius.sm, marginHorizontal: -2 }}>
+            <Text variant="caption" color="textSecondary" weight="bold" style={{ marginLeft: Spacing.xs }}>CUSTOMER:</Text>
+            <Text variant="bodySm" weight="bold">{selectedOrderForSheet.customerName || "Anonymous Customer"}</Text>
+          </View>
+
+          {/* Items Section */}
+          <Text variant="caption" color="textSecondary" weight="bold">ORDER BREAKDOWN ({selectedOrderForSheet.items.reduce((sum: number, i: any) => sum + i.qty, 0)} items)</Text>
+          
+          <View gap="xs">
+            {selectedOrderForSheet.items.map((item: any, index: number) => {
+              const isLastItem = index === selectedOrderForSheet.items.length - 1;
+              return (
+                <View key={index} row justify="space-between" align="center" paddingY="xs" style={{ borderBottomWidth: isLastItem ? 0 : 1, borderBottomColor: theme.border }}>
+                  <View flex style={{ marginRight: Spacing.md }}>
+                    <Text variant="bodySm" weight="semibold">{item.name}</Text>
+                    {item.selectedAddons && item.selectedAddons.length > 0 && (
+                      <Text variant="caption" color="textMuted">+ {item.selectedAddons.join(", ")}</Text>
+                    )}
+                    {item.commissionEarned && (
+                      <Text variant="caption" color="successText">
+                        ✂️ Commission: {formatCurrency(item.commissionEarned)}
+                      </Text>
+                    )}
+                  </View>
+                  <Text variant="bodySm" weight="semibold">
+                    {item.qty}x {formatCurrency(item.price)}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+
+          <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
+
+          {/* Pricing breakdown */}
+          <View gap="xs">
+            <View row justify="space-between" align="center">
+              <Text variant="bodySm">Subtotal</Text>
+              <Text variant="bodySm" weight="semibold">{formatCurrency(selectedOrderForSheet.subtotal)}</Text>
+            </View>
+            {selectedOrderForSheet.loyaltyDiscount !== undefined && selectedOrderForSheet.loyaltyDiscount > 0 && (
+              <View row justify="space-between" align="center">
+                <Text variant="bodySm" color="successText">Loyalty Discount</Text>
+                <Text variant="bodySm" weight="semibold" color="successText">- {formatCurrency(selectedOrderForSheet.loyaltyDiscount)}</Text>
+              </View>
+            )}
+            {selectedOrderForSheet.loyaltyPointsRedeemed !== undefined && selectedOrderForSheet.loyaltyPointsRedeemed > 0 && (
+              <View row justify="space-between" align="center">
+                <Text variant="bodySm" color="successText">Loyalty Points Redeemed</Text>
+                <Text variant="bodySm" weight="semibold" color="successText">{selectedOrderForSheet.loyaltyPointsRedeemed} Pts</Text>
+              </View>
+            )}
+            {selectedOrderForSheet.cashbackRedeemed !== undefined && selectedOrderForSheet.cashbackRedeemed > 0 && (
+              <View row justify="space-between" align="center">
+                <Text variant="bodySm" color="successText">Cashback Redeemed</Text>
+                <Text variant="bodySm" weight="semibold" color="successText">- {formatCurrency(selectedOrderForSheet.cashbackRedeemed)}</Text>
+              </View>
+            )}
+            {(() => {
+              if (!selectedOrderForSheet.customerId || selectedOrderForSheet.status !== "paid" || selectedOrderForSheet.paymentMethod === "loyalty") return null;
+              const spend = selectedOrderForSheet.total;
+              let earnedText = "";
+              if (orgDetails?.loyaltyType === "points") {
+                const ratio = orgDetails.loyaltyPointsRatio || 1;
+                const points = Math.floor(spend * ratio);
+                if (points > 0) earnedText = `+${points} Points Earned`;
+              } else if (orgDetails?.loyaltyType === "stamps") {
+                earnedText = `+1 Stamp Earned`;
+              } else if (orgDetails?.loyaltyType === "cashback") {
+                const rate = orgDetails.loyaltyCashbackRate || 0;
+                const cashback = spend * (rate / 100);
+                if (cashback > 0) earnedText = `+${formatCurrency(cashback)} Cashback Earned`;
+              }
+              if (!earnedText) return null;
+              return (
+                <View row justify="space-between" align="center">
+                  <Text variant="bodySm" color="successText">Loyalty Reward Earned</Text>
+                  <Text variant="bodySm" weight="semibold" color="successText">{earnedText}</Text>
+                </View>
+              );
+            })()}
+            <View row justify="space-between" align="center">
+              <Text variant="bodySm">Discount</Text>
+              <Text variant="bodySm" weight="semibold">{formatCurrency(selectedOrderForSheet.discount)}</Text>
+            </View>
+            <View row justify="space-between" align="center">
+              <Text variant="bodySm" weight="bold">Total Paid</Text>
+              <Text variant="body" weight="bold" color="primaryText">{formatCurrency(selectedOrderForSheet.total)}</Text>
+            </View>
+
+            {selectedOrderForSheet.paymentMethod === "cash" && (
+              <View row justify="space-between" align="center">
+                <Text variant="caption" color="textMuted">Cash change given</Text>
+                <Text variant="caption" color="successText" weight="bold">{formatCurrency(selectedOrderForSheet.changeGiven)}</Text>
+              </View>
+            )}
+          </View>
+        </ScrollView>
+
+        {/* Actions Block */}
+        <View style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingTop: Spacing.md, gap: Spacing.sm }}>
+          {selectedOrderForSheet.status === "open" && (
+            <Button
+              size="md"
+              variant="solid"
+              color="primary"
+              iconLeft={<ShoppingCart size={16} color="white" />}
+              label="Make Payment"
+              onPress={() => setIsCheckoutOpen(true)}
+              style={{ width: "100%", borderRadius: Radius.xl, height: 44 }}
+            />
+          )}
+          <View row gap="sm" style={{ width: "100%" }}>
+            <Button
+              size="md"
+              variant="solid"
+              color="success"
+              iconLeft={<Send size={16} color="white" />}
+              label="Send WhatsApp"
+              onPress={() => handleShareWhatsApp(selectedOrderForSheet)}
+              style={{ flex: 1, borderRadius: Radius.xl, height: 44 }}
+            />
+
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={() => setEmailModalOpen(true)}
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: Radius.xl,
+                borderWidth: 1,
+                borderColor: theme.primary,
+                backgroundColor: theme.primaryLight,
+                alignItems: "center",
+                justifyContent: "center"
+              }}
+            >
+              <Mail size={18} color={theme.primary} />
+            </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    );
+  };
+
+  const renderStaffDetailsContent = () => {
+    if (!selectedStaffId) return null;
+    const staff = calculations.staffRoster.find(s => s.userId === selectedStaffId);
+    if (!staff) return null;
+
+    return (
+      <View flex gap="md" style={{ paddingBottom: Spacing.lg }}>
+        <View row justify="space-between" align="center" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
+          <View row align="center" gap="sm">
+            <View bg="panel" centered rounded="lg" style={{ width: 36, height: 36 }}>
+              <UserCheck size={16} color={theme.primary} />
+            </View>
+            <View>
+              <Text variant="bodySm" weight="bold">{staff.name}</Text>
+              <Text variant="caption" color="textSecondary">{staff.role || "Stylist"}</Text>
+            </View>
+          </View>
+          <View row align="center" gap="md">
+            <Text variant="h3" weight="bold" color="successText">
+              {formatCurrency(staff.commission)}
+            </Text>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={() => setSelectedStaffId(null)}
+              style={{ backgroundColor: theme.panel, width: 32, height: 32, borderRadius: Radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border }}
+            >
+              <X size={16} color={theme.text} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        <Card border style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.sm, backgroundColor: theme.surface }}>
+          <Text variant="bodySm" weight="bold">Earning Details</Text>
+          <View style={{ height: 1, backgroundColor: theme.border }} />
+          <View row justify="space-between" align="center">
+            <Text variant="caption" color="textSecondary">Commission Rate</Text>
+            <Text variant="bodySm" weight="semibold">{staff.rate}%</Text>
+          </View>
+          <View row justify="space-between" align="center">
+            <Text variant="caption" color="textSecondary">Total Commission</Text>
+            <Text variant="bodySm" weight="bold" color="successText">{formatCurrency(staff.commission)}</Text>
+          </View>
+          <View row justify="space-between" align="center">
+            <Text variant="caption" color="textSecondary">Completed Jobs</Text>
+            <Text variant="bodySm" weight="semibold">{staff.jobs}</Text>
+          </View>
+        </Card>
+
+        <Text variant="caption" color="textSecondary" weight="bold">JOBS LOG ({staffJobs.length} jobs)</Text>
+        <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }}>
+          <Card border style={{ padding: 0, overflow: "hidden", backgroundColor: theme.surface }}>
+            {staffJobs.map((job: any, index: number) => {
+              const isLastJob = index === staffJobs.length - 1;
+              return (
+                <View key={index} style={{ paddingHorizontal: Spacing.md, paddingVertical: Spacing.sm, borderBottomWidth: isLastJob ? 0 : 1, borderBottomColor: theme.border }}>
+                  <View row justify="space-between" align="center">
+                    <Text variant="bodySm" weight="bold">{job.itemName}</Text>
+                    <Text variant="bodySm" weight="bold" color="successText">+{formatCurrency(job.commission)}</Text>
+                  </View>
+                  <View row justify="space-between" align="center" style={{ marginTop: 2 }}>
+                    <Text variant="caption" color="textSecondary">Order #{job.orderId.substring(job.orderId.length - 6).toUpperCase()}</Text>
+                    <Text variant="caption" color="textMuted">Job Total: {formatCurrency(job.total)}</Text>
+                  </View>
+                </View>
+              );
+            })}
+          </Card>
+        </ScrollView>
+      </View>
+    );
+  };
+
   return (
     <View flex bg="background" style={{ paddingTop: insets.top }}>
       {/* 1. Consistent Topbar Header */}
@@ -625,8 +947,6 @@ export default function HistoryScreen() {
 
         {/* Right items */}
         <View row align="center" gap="sm">
-
-
           {/* Settings Icon */}
           <TouchableOpacity
             activeOpacity={0.7}
@@ -689,218 +1009,58 @@ export default function HistoryScreen() {
         </View>
       </View>
 
-      {activeSubTab === "sales" ? renderSalesHistory() : renderStaffEarnings()}
+      <View row={isTablet} flex>
+        {/* Left Side: Sales List or Earnings list */}
+        <View flex={1} style={{ height: "100%" }}>
+          {activeSubTab === "sales" ? renderSalesHistory() : renderStaffEarnings()}
+        </View>
 
-      {/* Orders Ledger Detail Bottom Sheet */}
-      <BottomSheet
-        isOpen={!!selectedOrderForSheet}
-        onClose={() => setSelectedOrderForSheet(null)}
-        snapPoints={["85%"]}
-      >
-        {selectedOrderForSheet && (
-          <View flex gap="md" style={{ paddingBottom: Spacing.lg, height: "100%" }}>
-            {/* Header / Meta */}
-            <View row justify="space-between" align="center" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
-              <View row align="center" gap="sm">
-                <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: getOrderSourceBg(selectedOrderForSheet.orderSource, selectedOrderForSheet.paymentMethod) }}>
-                  {getOrderSourceIcon(selectedOrderForSheet.orderSource, selectedOrderForSheet.paymentMethod)}
-                </View>
-                <View style={{ gap: 1 }}>
-                  <View row align="center" gap="xs">
-                    <Text variant="bodySm" weight="bold">Order #{selectedOrderForSheet._id.substring(selectedOrderForSheet._id.length - 6).toUpperCase()}</Text>
-                    {selectedOrderForSheet.orderSource && selectedOrderForSheet.orderSource !== "pos" && (
-                      <Text variant="caption" weight="bold" color="textSecondary" style={{ fontSize: 9 }}>
-                        ({getChannelConfig(selectedOrderForSheet.orderSource, isDark, (activeOrg as any)?.orderChannels).label})
-                      </Text>
-                    )}
+        {/* Right Side: Details panel inline on tablet */}
+        {isTablet && (
+          <View style={{ flex: 1.5, borderLeftWidth: 1, borderLeftColor: theme.border, backgroundColor: theme.surface, padding: Spacing.lg }}>
+            {activeSubTab === "sales" ? (
+              selectedOrderForSheet ? (
+                renderOrderDetailsContent()
+              ) : (
+                <View flex centered gap="sm" style={{ padding: Spacing.xl }}>
+                  <View bg="panel" centered rounded="full" style={{ width: 64, height: 64 }}>
+                    <ReceiptIcon size={32} color={theme.textMuted} />
                   </View>
-                  <Text variant="caption" color="textSecondary">
-                    {new Date(selectedOrderForSheet.localCreatedAt || selectedOrderForSheet._creationTime).toLocaleDateString([], { month: 'short', day: 'numeric' })}, {new Date(selectedOrderForSheet.localCreatedAt || selectedOrderForSheet._creationTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • {selectedOrderForSheet.paymentMethod.toUpperCase()}
+                  <Text variant="body" weight="bold" color="textSecondary">No Order Selected</Text>
+                  <Text variant="caption" color="textMuted" style={{ textAlign: "center" }}>
+                    Select an order from the list on the left to see the receipt details, items breakdown, payment breakdown, and send receipt via WhatsApp/Email.
                   </Text>
                 </View>
-              </View>
-
-              <View align="flex-end">
-                <Text variant="body" weight="bold" color={selectedOrderForSheet.status === "paid" ? "successText" : selectedOrderForSheet.status === "refunded" ? "error" : "warningText"}>
-                  {formatCurrency(selectedOrderForSheet.total)}
-                </Text>
-                {selectedOrderForSheet.fulfillmentStatus && (
-                  <View 
-                    rounded="full" 
-                    paddingX="xs" 
-                    style={{ 
-                      backgroundColor: selectedOrderForSheet.fulfillmentStatus === "completed" ? theme.successLight 
-                        : selectedOrderForSheet.fulfillmentStatus === "pending" ? (isDark ? "#384252" : "#E2E8F0")
-                        : selectedOrderForSheet.fulfillmentStatus === "preparing" ? (isDark ? "#312E81" : "#EEF2FF")
-                        : (isDark ? "#78350F" : "#FEF3C7"),
-                      marginTop: 2
-                    }}
-                  >
-                    <Text 
-                      variant="caption" 
-                      weight="bold" 
-                      style={{ 
-                        fontSize: 8, 
-                        color: selectedOrderForSheet.fulfillmentStatus === "completed" ? theme.successText
-                          : selectedOrderForSheet.fulfillmentStatus === "pending" ? theme.textSecondary
-                          : selectedOrderForSheet.fulfillmentStatus === "preparing" ? "#6366F1"
-                          : "#F59E0B"
-                      }}
-                    >
-                      {selectedOrderForSheet.fulfillmentStatus.toUpperCase()}
-                    </Text>
+              )
+            ) : (
+              selectedStaffId ? (
+                renderStaffDetailsContent()
+              ) : (
+                <View flex centered gap="sm" style={{ padding: Spacing.xl }}>
+                  <View bg="panel" centered rounded="full" style={{ width: 64, height: 64 }}>
+                    <UserCheck size={32} color={theme.textMuted} />
                   </View>
-                )}
-              </View>
-            </View>
-
-            {/* Scrollable details */}
-            <ScrollView showsVerticalScrollIndicator={false} style={{ flex: 1 }} contentContainerStyle={{ gap: Spacing.md }}>
-              {/* Customer Info Box */}
-              <View row align="center" gap="xs" style={{ padding: Spacing.sm, backgroundColor: theme.panel, borderRadius: Radius.sm, marginHorizontal: -2 }}>
-                <Text variant="caption" color="textSecondary" weight="bold" style={{ marginLeft: Spacing.xs }}>CUSTOMER:</Text>
-                <Text variant="bodySm" weight="bold">{selectedOrderForSheet.customerName || "Anonymous Customer"}</Text>
-              </View>
-
-              {/* Items Section */}
-              <Text variant="caption" color="textSecondary" weight="bold">ORDER BREAKDOWN ({selectedOrderForSheet.items.reduce((sum: number, i: any) => sum + i.qty, 0)} items)</Text>
-              
-              <View gap="xs">
-                {selectedOrderForSheet.items.map((item: any, index: number) => {
-                  const isLastItem = index === selectedOrderForSheet.items.length - 1;
-                  return (
-                    <View key={index} row justify="space-between" align="center" paddingY="xs" style={{ borderBottomWidth: isLastItem ? 0 : 1, borderBottomColor: theme.border }}>
-                      <View flex style={{ marginRight: Spacing.md }}>
-                        <Text variant="bodySm" weight="semibold">{item.name}</Text>
-                        {item.selectedAddons && item.selectedAddons.length > 0 && (
-                          <Text variant="caption" color="textMuted">+ {item.selectedAddons.join(", ")}</Text>
-                        )}
-                        {item.commissionEarned && (
-                          <Text variant="caption" color="successText">
-                            ✂️ Commission: {formatCurrency(item.commissionEarned)}
-                          </Text>
-                        )}
-                      </View>
-                      <Text variant="bodySm" weight="semibold">
-                        {item.qty}x {formatCurrency(item.price)}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
-
-              <View style={{ height: 1, backgroundColor: theme.border, marginVertical: Spacing.xs }} />
-
-              {/* Pricing breakdown */}
-              <View gap="xs">
-                <View row justify="space-between" align="center">
-                  <Text variant="bodySm">Subtotal</Text>
-                  <Text variant="bodySm" weight="semibold">{formatCurrency(selectedOrderForSheet.subtotal)}</Text>
+                  <Text variant="body" weight="bold" color="textSecondary">No Staff Selected</Text>
+                  <Text variant="caption" color="textMuted" style={{ textAlign: "center" }}>
+                    Select a staff member from the roster on the left to see their commission details, completed job counts, and detailed earning ledger breakdown.
+                  </Text>
                 </View>
-                {selectedOrderForSheet.loyaltyDiscount !== undefined && selectedOrderForSheet.loyaltyDiscount > 0 && (
-                  <View row justify="space-between" align="center">
-                    <Text variant="bodySm" color="successText">Loyalty Discount</Text>
-                    <Text variant="bodySm" weight="semibold" color="successText">- {formatCurrency(selectedOrderForSheet.loyaltyDiscount)}</Text>
-                  </View>
-                )}
-                {selectedOrderForSheet.loyaltyPointsRedeemed !== undefined && selectedOrderForSheet.loyaltyPointsRedeemed > 0 && (
-                  <View row justify="space-between" align="center">
-                    <Text variant="bodySm" color="successText">Loyalty Points Redeemed</Text>
-                    <Text variant="bodySm" weight="semibold" color="successText">{selectedOrderForSheet.loyaltyPointsRedeemed} Pts</Text>
-                  </View>
-                )}
-                {selectedOrderForSheet.cashbackRedeemed !== undefined && selectedOrderForSheet.cashbackRedeemed > 0 && (
-                  <View row justify="space-between" align="center">
-                    <Text variant="bodySm" color="successText">Cashback Redeemed</Text>
-                    <Text variant="bodySm" weight="semibold" color="successText">- {formatCurrency(selectedOrderForSheet.cashbackRedeemed)}</Text>
-                  </View>
-                )}
-                {(() => {
-                  if (!selectedOrderForSheet.customerId || selectedOrderForSheet.status !== "paid" || selectedOrderForSheet.paymentMethod === "loyalty") return null;
-                  const spend = selectedOrderForSheet.total;
-                  let earnedText = "";
-                  if (orgDetails?.loyaltyType === "points") {
-                    const ratio = orgDetails.loyaltyPointsRatio || 1;
-                    const points = Math.floor(spend * ratio);
-                    if (points > 0) earnedText = `+${points} Points Earned`;
-                  } else if (orgDetails?.loyaltyType === "stamps") {
-                    earnedText = `+1 Stamp Earned`;
-                  } else if (orgDetails?.loyaltyType === "cashback") {
-                    const rate = orgDetails.loyaltyCashbackRate || 0;
-                    const cashback = spend * (rate / 100);
-                    if (cashback > 0) earnedText = `+${formatCurrency(cashback)} Cashback Earned`;
-                  }
-                  if (!earnedText) return null;
-                  return (
-                    <View row justify="space-between" align="center">
-                      <Text variant="bodySm" color="successText">Loyalty Reward Earned</Text>
-                      <Text variant="bodySm" weight="semibold" color="successText">{earnedText}</Text>
-                    </View>
-                  );
-                })()}
-                <View row justify="space-between" align="center">
-                  <Text variant="bodySm">Discount</Text>
-                  <Text variant="bodySm" weight="semibold">{formatCurrency(selectedOrderForSheet.discount)}</Text>
-                </View>
-                <View row justify="space-between" align="center">
-                  <Text variant="bodySm" weight="bold">Total Paid</Text>
-                  <Text variant="body" weight="bold" color="primaryText">{formatCurrency(selectedOrderForSheet.total)}</Text>
-                </View>
-
-                {selectedOrderForSheet.paymentMethod === "cash" && (
-                  <View row justify="space-between" align="center">
-                    <Text variant="caption" color="textMuted">Cash change given</Text>
-                    <Text variant="caption" color="successText" weight="bold">{formatCurrency(selectedOrderForSheet.changeGiven)}</Text>
-                  </View>
-                )}
-              </View>
-            </ScrollView>
-
-            {/* Actions Block */}
-            <View style={{ borderTopWidth: 1, borderTopColor: theme.border, paddingTop: Spacing.md, gap: Spacing.sm }}>
-              {selectedOrderForSheet.status === "open" && (
-                <Button
-                  size="md"
-                  variant="solid"
-                  color="primary"
-                  iconLeft={<ShoppingCart size={16} color="white" />}
-                  label="Make Payment"
-                  onPress={() => setIsCheckoutOpen(true)}
-                  style={{ width: "100%", borderRadius: Radius.xl, height: 44 }}
-                />
-              )}
-              <View row gap="sm" style={{ width: "100%" }}>
-                <Button
-                  size="md"
-                  variant="solid"
-                  color="success"
-                  iconLeft={<Send size={16} color="white" />}
-                  label="Send WhatsApp"
-                  onPress={() => handleShareWhatsApp(selectedOrderForSheet)}
-                  style={{ flex: 1, borderRadius: Radius.xl, height: 44 }}
-                />
-
-                <TouchableOpacity
-                  activeOpacity={0.8}
-                  onPress={() => setEmailModalOpen(true)}
-                  style={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: Radius.xl,
-                    borderWidth: 1,
-                    borderColor: theme.primary,
-                    backgroundColor: theme.primaryLight,
-                    alignItems: "center",
-                    justifyContent: "center"
-                  }}
-                >
-                  <Mail size={18} color={theme.primary} />
-                </TouchableOpacity>
-              </View>
-            </View>
+              )
+            )}
           </View>
         )}
-      </BottomSheet>
+      </View>
+
+      {/* Orders Ledger Detail Bottom Sheet (for mobile only) */}
+      {!isTablet && (
+        <BottomSheet
+          isOpen={!!selectedOrderForSheet}
+          onClose={() => setSelectedOrderForSheet(null)}
+          snapPoints={["85%"]}
+        >
+          {renderOrderDetailsContent()}
+        </BottomSheet>
+      )}
 
       {/* Email Input Popup Modal */}
       <Modal

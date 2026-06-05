@@ -1,6 +1,7 @@
 import { query, mutation } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
+import { normalizeLicensePlate } from "./licensePlate";
 
 /**
  * Helper to check if a user is a member of an organisation.
@@ -39,15 +40,41 @@ export const listQueue = query({
 
     const results = [];
     for (const item of queueItems) {
-      const product = await ctx.db.get(item.productId);
       const washer = item.washerId ? await ctx.db.get(item.washerId) : null;
       const bay = item.bayId ? await ctx.db.get(item.bayId) : null;
       const customer = item.customerId ? await ctx.db.get(item.customerId) : null;
 
+      // Handle items fallback for backward compatibility
+      let resolvedItems = item.items;
+      if (!resolvedItems) {
+        const product = await ctx.db.get(item.productId);
+        resolvedItems = [{
+          productId: item.productId,
+          name: product?.name || "Unknown Wash",
+          qty: 1,
+          price: product?.price || 0,
+          cost: product?.cost,
+          selectedAddons: [],
+        }];
+      }
+
+      // Format productName: (Addon1, Addon2) Service1, Service2
+      const formattedProductName = resolvedItems
+        .map(it => {
+          const addonStr = it.selectedAddons && it.selectedAddons.length > 0
+            ? `(${it.selectedAddons.join(", ")}) `
+            : "";
+          return `${it.qty > 1 ? `${it.qty}x ` : ""}${addonStr}${it.name}`;
+        })
+        .join(", ");
+
+      const totalProductPrice = resolvedItems.reduce((sum, it) => sum + (it.price * it.qty), 0);
+
       results.push({
         ...item,
-        productName: product?.name || "Unknown Wash",
-        productPrice: product?.price || 0,
+        items: resolvedItems,
+        productName: formattedProductName,
+        productPrice: totalProductPrice,
         washerName: washer ? (washer.firstName ? `${washer.firstName} ${washer.lastName || ""}`.trim() : washer.name || "Washer") : "Unassigned",
         bayName: bay?.name || "Unassigned",
         customerName: customer?.name || undefined,
@@ -89,6 +116,18 @@ export const addQueueItem = mutation({
     productId: v.id("products"),
     customerId: v.optional(v.id("customers")),
     localCreatedAt: v.optional(v.number()),
+    items: v.optional(
+      v.array(
+        v.object({
+          productId: v.id("products"),
+          name: v.string(),
+          qty: v.number(),
+          price: v.number(),
+          cost: v.optional(v.number()),
+          selectedAddons: v.optional(v.array(v.string())),
+        })
+      )
+    ),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -96,7 +135,7 @@ export const addQueueItem = mutation({
 
     await checkMembership(ctx, userId, args.organisationId);
 
-    const plateClean = args.vehiclePlate.trim().toUpperCase();
+    const plateClean = normalizeLicensePlate(args.vehiclePlate);
     const modelClean = args.vehicleModel.trim();
 
     const id = await ctx.db.insert("carWashQueue", {
@@ -107,6 +146,7 @@ export const addQueueItem = mutation({
       customerId: args.customerId,
       status: "queue",
       lastModified: args.localCreatedAt || Date.now(),
+      items: args.items,
     });
 
     // Auto-link vehicle to customer profile if attached
@@ -114,7 +154,7 @@ export const addQueueItem = mutation({
       const customer = await ctx.db.get(args.customerId);
       if (customer) {
         const currentVehicles = customer.vehicles || [];
-        const exists = currentVehicles.some(v => v.plate.toUpperCase() === plateClean);
+        const exists = currentVehicles.some(v => normalizeLicensePlate(v.plate) === plateClean);
         if (!exists) {
           await ctx.db.patch(args.customerId, {
             vehicles: [...currentVehicles, { plate: plateClean, model: modelClean }],
@@ -315,7 +355,7 @@ export const lookupVehicle = query({
 
     await checkMembership(ctx, userId, args.organisationId);
 
-    const plate = args.vehiclePlate.trim().toUpperCase();
+    const plate = normalizeLicensePlate(args.vehiclePlate);
     if (!plate) return null;
 
     // Retrieve the most recent queue item for this vehicle plate
