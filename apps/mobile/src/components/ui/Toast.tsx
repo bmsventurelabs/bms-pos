@@ -37,6 +37,9 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const timerRef = useRef<any>(null);
 
   const showToast = (msg: string, toastType: ToastType = "info") => {
+    if (toastType !== "error") {
+      return;
+    }
     // Clear any active timers
     if (timerRef.current) {
       clearTimeout(timerRef.current);

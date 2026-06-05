@@ -39,7 +39,7 @@ export const list = query({
     const products = await ctx.db
       .query("products")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
-      .collect();
+      .take(200);
 
     const results = [];
     for (const p of products) {
@@ -77,7 +77,15 @@ export const create = mutation({
     cost: v.optional(v.number()),
     qtyAvailable: v.optional(v.number()),
     type: v.union(v.literal("product"), v.literal("service")),
-    addons: v.optional(v.array(v.object({ name: v.string(), price: v.number() }))),
+    addons: v.optional(
+      v.array(
+        v.object({
+          name: v.string(),
+          price: v.number(),
+          cost: v.optional(v.number()),
+        })
+      )
+    ),
     localCreatedAt: v.optional(v.number()),
     archived: v.optional(v.boolean()),
     stockHistory: v.optional(
@@ -106,7 +114,7 @@ export const create = mutation({
     const existing = await ctx.db
       .query("products")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
-      .collect();
+      .take(200);
 
     const duplicate = existing.find(
       (p) => p.name.trim().toLowerCase() === args.name.trim().toLowerCase()
@@ -149,7 +157,15 @@ export const update = mutation({
     cost: v.optional(v.number()),
     qtyAvailable: v.optional(v.number()),
     type: v.union(v.literal("product"), v.literal("service")),
-    addons: v.optional(v.array(v.object({ name: v.string(), price: v.number() }))),
+    addons: v.optional(
+      v.array(
+        v.object({
+          name: v.string(),
+          price: v.number(),
+          cost: v.optional(v.number()),
+        })
+      )
+    ),
     localCreatedAt: v.optional(v.number()),
     archived: v.optional(v.boolean()),
     stockHistory: v.optional(

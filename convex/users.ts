@@ -222,3 +222,22 @@ export const updatePin = mutation({
     });
   },
 });
+
+/**
+ * Updates the user's last active organisation ID.
+ */
+export const updateLastActiveOrg = mutation({
+  args: {
+    organisationId: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (userId === null) {
+      throw new Error("Unauthenticated");
+    }
+    await ctx.db.patch(userId, {
+      lastActiveOrganisationId: args.organisationId,
+    });
+  },
+});
+

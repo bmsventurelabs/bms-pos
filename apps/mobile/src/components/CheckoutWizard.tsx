@@ -22,6 +22,7 @@ import { useConnection } from "@/context/ConnectionContext";
 import { useSync } from "@/context/SyncContext";
 import { BottomSheet } from "./ui/BottomSheet";
 import { Avatar } from "./ui/Avatar";
+import { StepProgress } from "./ui/StepProgress";
 
 interface Product {
   _id: string;
@@ -29,7 +30,7 @@ interface Product {
   price: number;
   cost?: number;
   type?: "product" | "service";
-  addons?: { name: string; price: number }[];
+  addons?: { name: string; price: number; cost?: number }[];
   imageUrl?: string;
 }
 
@@ -486,6 +487,10 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
           amountPaid: calculatedAmountPaid,
           changeGiven: calculatedChange,
           customerId: selectedCustomer ? (selectedCustomer._id as any) : undefined,
+          payments: resolvedPayments,
+          loyaltyDiscount: loyaltyDiscountAmount > 0 ? loyaltyDiscountAmount : undefined,
+          loyaltyPointsRedeemed: pointsRedeemed > 0 ? pointsRedeemed : undefined,
+          cashbackRedeemed: cashbackRedeemed > 0 ? cashbackRedeemed : undefined,
         });
       } else if (existingOrderId) {
         const payPayload = {
@@ -696,36 +701,10 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
 
   const renderProgressBar = () => {
     return (
-      <View row align="center" gap="sm" style={{ marginVertical: Spacing.sm, paddingHorizontal: Spacing.md }}>
-        {[0, 1, 2, 3].map((s) => {
-          const isActive = step >= s;
-          let label = "";
-          if (s === 0) label = "Order";
-          else if (s === 1) label = "Customer";
-          else if (s === 2) label = "Payment";
-          else if (s === 3) label = "Success";
-
-          return (
-            <View key={s} flex style={{ gap: 4 }}>
-              <View 
-                style={{ 
-                  height: 3, 
-                  borderRadius: Radius.full, 
-                  backgroundColor: isActive ? theme.primary : theme.border 
-                }} 
-              />
-              <Text 
-                variant="caption" 
-                weight="bold" 
-                color={isActive ? "primaryText" : "textMuted"} 
-                style={{ fontSize: 9, textAlign: "center" }}
-              >
-                {label}
-              </Text>
-            </View>
-          );
-        })}
-      </View>
+      <StepProgress
+        steps={["Order", "Customer", "Payment", "Success"]}
+        currentStep={step}
+      />
     );
   };
 
@@ -804,17 +783,13 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
       presentationStyle="pageSheet"
       onRequestClose={handleClose}
     >
-      <View flex style={{ backgroundColor: theme.background, padding: Spacing.lg, justifyContent: "space-between" }}>
-        {/* ========================================================
-            HEADER ROW: STEP PROGRESS
-            ======================================================== */}
-        <View row align="center" justify="center" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 0.5, paddingBottom: Spacing.sm }}>
-          <View flex>
-            {renderProgressBar()}
-          </View>
+      <View flex style={{ backgroundColor: theme.background }}>
+        {/* Progress Bar at the top alone inside a grey div with top roundness */}
+        <View style={{ backgroundColor: theme.panel, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md, borderBottomWidth: 1, borderBottomColor: theme.border }}>
+          {renderProgressBar()}
         </View>
 
-        <View flex style={{ flex: 1 }}>
+        <View flex style={{ padding: Spacing.lg, justifyContent: "space-between" }}>
           {wizardError && (
             <View 
               row 
@@ -1235,6 +1210,9 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                     const splitChangeDue = Math.max(0, splitPaidSoFar - finalTotalDue);
 
                     const creditWalletCap = selectedCustomer ? Math.max(0, (selectedCustomer.creditLimit || 0) - (selectedCustomer.creditBalance || 0)) : 0;
+                    const totalCreditWalletSplit = splitPayments.filter(p => p.method === "credit_wallet").reduce((sum, p) => sum + p.amount, 0);
+                    const remainingCreditCap = Math.max(0, creditWalletCap - totalCreditWalletSplit);
+                    const hasExceededCreditLimit = totalCreditWalletSplit > creditWalletCap;
 
                     const singleCashChangeDue = Math.max(0, cashPaid - finalTotalDue);
                     const singleCashOutstandingAmount = Math.max(0, finalTotalDue - cashPaid);
@@ -1445,6 +1423,16 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                               </View>
                             )}
 
+                            {/* Credit limit exceeded warning */}
+                            {totalCreditWalletSplit > 0 && hasExceededCreditLimit && (
+                              <View row align="center" gap="xs" style={{ paddingHorizontal: Spacing.xs, paddingVertical: Spacing.xs }}>
+                                <AlertTriangle size={14} color={theme.error} />
+                                <Text variant="caption" weight="bold" color="error">
+                                  Credit wallet splits exceed remaining limit by {formatCurrency(totalCreditWalletSplit - creditWalletCap)}. Remove a credit payment to proceed.
+                                </Text>
+                              </View>
+                            )}
+
                             {/* Add Payment parts input & controls */}
                             {remainingSplitDue > 0 && (
                               <Card border style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.sm }}>
@@ -1505,11 +1493,11 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                   {selectedCustomer && ((selectedCustomer.creditLimit || 0) > 0 || (selectedCustomer.creditBalance || 0) < 0) && (
                                     <TouchableOpacity
                                       activeOpacity={0.8}
-                                      disabled={creditWalletCap <= 0}
+                                      disabled={remainingCreditCap <= 0}
                                       onPress={() => {
                                         const amt = parseFloat(customSplitAmountText) || remainingSplitDue;
                                         if (amt <= 0) return;
-                                        const finalAmt = Math.min(amt, remainingSplitDue, creditWalletCap);
+                                        const finalAmt = Math.min(amt, remainingSplitDue, remainingCreditCap);
                                         if (finalAmt <= 0) {
                                           setWizardError("Customer credit cap reached");
                                           return;
@@ -1522,16 +1510,16 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
                                         height: 36,
                                         borderRadius: Radius.lg,
                                         borderWidth: 1,
-                                        borderColor: creditWalletCap > 0 ? theme.warning : theme.border,
-                                        backgroundColor: creditWalletCap > 0 ? theme.warningLight : theme.panel,
+                                        borderColor: remainingCreditCap > 0 ? theme.warning : theme.border,
+                                        backgroundColor: remainingCreditCap > 0 ? theme.warningLight : theme.panel,
                                         alignItems: "center",
                                         justifyContent: "center",
                                         marginTop: 4,
-                                        opacity: creditWalletCap > 0 ? 1 : 0.5
+                                        opacity: remainingCreditCap > 0 ? 1 : 0.5
                                       }}
                                     >
-                                      <Text variant="caption" weight="bold" color={creditWalletCap > 0 ? "warningText" : "textMuted"} style={{ textTransform: "uppercase" }}>
-                                        + Credit Wallet ({formatCurrency(creditWalletCap)} remaining)
+                                      <Text variant="caption" weight="bold" color={remainingCreditCap > 0 ? "warningText" : "textMuted"} style={{ textTransform: "uppercase" }}>
+                                        + Credit Wallet ({formatCurrency(remainingCreditCap)} remaining)
                                       </Text>
                                     </TouchableOpacity>
                                   )}
@@ -1820,10 +1808,12 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
 
                 const splitPaidSoFar = splitPayments.reduce((sum, p) => sum + p.amount, 0);
                 const creditWalletCap = selectedCustomer ? Math.max(0, (selectedCustomer.creditLimit || 0) - (selectedCustomer.creditBalance || 0)) : 0;
+                const totalCreditWalletSplitBtn = splitPayments.filter(p => p.method === "credit_wallet").reduce((sum, p) => sum + p.amount, 0);
+                const hasExceededCreditLimitBtn = totalCreditWalletSplitBtn > creditWalletCap;
 
                 let checkoutButtonDisabled = false;
                 if (isSplitPayment) {
-                  checkoutButtonDisabled = splitPaidSoFar < finalTotalDue;
+                  checkoutButtonDisabled = splitPaidSoFar < finalTotalDue || hasExceededCreditLimitBtn;
                 } else {
                   if (paymentMethod === "cash") {
                     checkoutButtonDisabled = cashPaid < finalTotalDue;
@@ -1978,12 +1968,13 @@ export const CheckoutWizard: React.FC<CheckoutWizardProps> = ({
         onRequestClose={() => setEmailModalOpen(false)}
       >
         <View 
-          centered 
           style={{ 
             flex: 1, 
             backgroundColor: "rgba(0, 0, 0, 0.5)",
+            justifyContent: "flex-start",
+            alignItems: "center",
             padding: Spacing.lg,
-            paddingBottom: 120
+            paddingTop: Platform.OS === "ios" ? 120 : 80
           }}
         >
           <Card 

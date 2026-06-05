@@ -1,9 +1,9 @@
 import React, { useState, useMemo } from "react";
-import { StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, Platform } from "react-native";
+import { StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, Modal, Platform, KeyboardAvoidingView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery } from "convex/react";
-import { Coins, Settings, Plus, Search, Trash2, Clock, Calendar, Check, Tag, ChevronDown, Sparkles, X } from "lucide-react-native";
+import { Coins, Settings, Plus, Search, Trash2, Clock, Calendar, Check, Tag, ChevronDown, ChevronRight, Sparkles, X, Pencil, Ban } from "lucide-react-native";
 
 // UI System Components
 import { View } from "@/components/ui/View";
@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/ui/Toast";
 import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius, Shadows } from "@/components/ui/theme";
+import { BottomSheet } from "@/components/ui/BottomSheet";
 import { useOfflineQuery } from "@/hooks/useOfflineQuery";
 import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { useConnection } from "@/context/ConnectionContext";
@@ -31,6 +32,11 @@ export default function ExpensesScreen() {
   const { activeOrgId } = useOrganization();
   const { isOnline } = useConnection();
 
+  // Tab State
+  const [activeSubTab, setActiveSubTab] = useState<"expenses" | "categories">("expenses");
+
+  // Bottom sheet state for expense detail
+  const [selectedExpense, setSelectedExpense] = useState<any | null>(null);
 
   // Load offline-first queries
   const { data: expensesList } = useOfflineQuery<any[]>(
@@ -54,11 +60,30 @@ export default function ExpensesScreen() {
         _id: args.tempId || `offline_cat_${Date.now()}`,
         organisationId: activeOrgId as string,
         name: args.name,
-        description: args.description,
         archived: false,
       };
       const { setCachedData } = require("@/lib/storage");
       await setCachedData(`cache:expense_categories:${activeOrgId}`, [...currentCategories, localCategory]);
+    }
+  });
+
+  const { mutate: archiveCategory } = useOfflineMutation(api.expenses.archiveCategory, {
+    offlineOp: { type: "category_archive" as any, mutationName: "api.expenses.archiveCategory" },
+    onOfflineQueue: async (args) => {
+      const currentCategories = categoriesList || [];
+      const updated = currentCategories.filter(c => c._id !== args.categoryId);
+      const { setCachedData } = require("@/lib/storage");
+      await setCachedData(`cache:expense_categories:${activeOrgId}`, updated);
+    }
+  });
+
+  const { mutate: updateCategoryMut } = useOfflineMutation(api.expenses.updateCategory, {
+    offlineOp: { type: "category_update" as any, mutationName: "api.expenses.updateCategory" },
+    onOfflineQueue: async (args) => {
+      const currentCategories = categoriesList || [];
+      const updated = currentCategories.map(c => c._id === args.categoryId ? { ...c, name: args.name } : c);
+      const { setCachedData } = require("@/lib/storage");
+      await setCachedData(`cache:expense_categories:${activeOrgId}`, updated);
     }
   });
 
@@ -85,6 +110,7 @@ export default function ExpensesScreen() {
   });
 
   const { mutate: removeExpense } = useOfflineMutation(api.expenses.removeExpense, {
+    offlineOp: { type: "expense_delete", mutationName: "api.expenses.removeExpense" },
     onOfflineQueue: async (args) => {
       const currentExpenses = expensesList || [];
       const updated = currentExpenses.filter(e => e._id !== args.expenseId);
@@ -106,9 +132,9 @@ export default function ExpensesScreen() {
   const [selectedCategoryId, setSelectedCategoryId] = useState("");
   const [expenseDescription, setExpenseDescription] = useState("");
 
-  // Add Category Form fields
+  // Add/Edit Category Form fields
   const [categoryName, setCategoryName] = useState("");
-  const [categoryDesc, setCategoryDesc] = useState("");
+  const [editingCategory, setEditingCategory] = useState<any | null>(null);
 
   // Calculations for filtered ranges
   const startOfDayTimestamp = () => {
@@ -153,28 +179,61 @@ export default function ExpensesScreen() {
   }, [filteredExpenses]);
 
   // Action Handlers
-  const handleCreateCategory = async () => {
+  const handleCreateOrUpdateCategory = async () => {
     if (!categoryName.trim()) {
       showToast("Category name is required", "error");
       return;
     }
 
     try {
-      const tempId = `offline_cat_${Date.now()}`;
-      const payload = {
-        organisationId: activeOrgId as any,
-        name: categoryName.trim(),
-        description: categoryDesc.trim() || undefined,
-        tempId,
-      };
+      if (editingCategory) {
+        // Update existing category
+        await updateCategoryMut({
+          organisationId: activeOrgId as any,
+          categoryId: editingCategory._id as any,
+          name: categoryName.trim(),
+        });
+        showToast(`Category renamed to "${categoryName.trim()}"`, "success");
+      } else {
+        // Create new category
+        const tempId = `offline_cat_${Date.now()}`;
+        const payload = {
+          organisationId: activeOrgId as any,
+          name: categoryName.trim(),
+          tempId,
+        };
+        const res = await createCategory(payload);
+        showToast(`Category "${categoryName}" created successfully`, "success");
+        const newId = res || tempId;
+        setSelectedCategoryId(newId);
+      }
 
-      await createCategory(payload);
-      showToast(`Category "${categoryName}" registered successfully`, "success");
       setCategoryName("");
-      setCategoryDesc("");
+      setEditingCategory(null);
       setAddCategoryOpen(false);
     } catch (e: any) {
-      showToast(e.message || "Failed to create category", "error");
+      showToast(e.message || "Failed to save category", "error");
+    }
+  };
+
+  const handleOpenEditCategory = (category: any) => {
+    setEditingCategory(category);
+    setCategoryName(category.name);
+    setAddCategoryOpen(true);
+  };
+
+  const handleArchiveCategory = async (categoryId: string, name: string) => {
+    try {
+      await archiveCategory({
+        organisationId: activeOrgId as any,
+        categoryId: categoryId as any,
+      });
+      showToast(`Archived category "${name}"`, "success");
+      if (selectedCategoryId === categoryId) {
+        setSelectedCategoryId("");
+      }
+    } catch (e: any) {
+      showToast("Failed to archive category", "error");
     }
   };
 
@@ -189,17 +248,19 @@ export default function ExpensesScreen() {
       return;
     }
     if (!expenseDescription.trim()) {
-      showToast("Please enter an outlay description", "error");
+      showToast("Please enter an expense description", "error");
       return;
     }
 
     try {
+      const tempId = `offline_exp_${Date.now()}`;
       await createExpense({
         organisationId: activeOrgId as any,
         categoryId: selectedCategoryId as any,
         amount: amountNum,
         description: expenseDescription.trim(),
         date: Date.now(),
+        tempId: tempId as any,
       });
 
       showToast("Expense recorded successfully 💰", "success");
@@ -212,17 +273,173 @@ export default function ExpensesScreen() {
     }
   };
 
-  const handleDeleteExpense = async (expenseId: string, name: string) => {
+  const handleVoidExpense = async (expenseId: string, name: string) => {
     try {
       await removeExpense({
         organisationId: activeOrgId as any,
         expenseId: expenseId as any,
       });
-      showToast(`Voided outlay "${name}"`, "success");
+      showToast(`Voided expense "${name}"`, "success");
+      setSelectedExpense(null);
     } catch (e: any) {
-      showToast("Failed to void expense ledger entry", "error");
+      showToast("Failed to void expense", "error");
     }
   };
+
+  const renderCategoriesTab = () => {
+    if (categoriesList === undefined) {
+      return (
+        <View centered flex style={{ padding: Spacing.xl }}>
+          <ActivityIndicator size="large" color={theme.primary} />
+          <Text variant="bodySm" color="textSecondary" style={{ marginTop: Spacing.sm }}>
+            Loading categories...
+          </Text>
+        </View>
+      );
+    }
+
+    return (
+      <ScrollView 
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingBottom: 100 }}
+        style={{ flex: 1 }}
+      >
+        <View style={{ width: "100%", marginTop: Spacing.md, paddingHorizontal: Spacing.lg }}>
+          {categoriesList.length === 0 ? (
+            <Card border style={{ padding: Spacing.xl, alignItems: "center", justifyContent: "center", borderColor: theme.border, gap: Spacing.xs }}>
+              <Tag size={32} color={theme.textMuted} />
+              <Text variant="body" weight="bold" color="textSecondary">No Categories Yet</Text>
+              <Text variant="caption" color="textMuted" style={{ textAlign: "center" }}>
+                Create categories to organize your business expenses.
+              </Text>
+            </Card>
+          ) : (
+            <Card border style={{ padding: 0, overflow: "hidden", backgroundColor: theme.surface }}>
+              {categoriesList.map((category, index) => {
+                const count = expensesList?.filter(e => e.categoryId === category._id).length || 0;
+                const sum = expensesList?.filter(e => e.categoryId === category._id).reduce((s, e) => s + e.amount, 0) || 0;
+                const isLast = index === categoriesList.length - 1;
+                const canDelete = count === 0;
+
+                return (
+                  <View
+                    key={category._id}
+                    style={{ 
+                      paddingHorizontal: Spacing.md, 
+                      paddingVertical: Spacing.md,
+                      borderBottomWidth: isLast ? 0 : 1, 
+                      borderBottomColor: theme.border,
+                    }}
+                  >
+                    <View row justify="space-between" align="center">
+                      <View row align="center" gap="sm" style={{ flex: 1 }}>
+                        <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: theme.primaryLight }}>
+                          <Tag size={16} color={theme.primary} />
+                        </View>
+                        <View style={{ flex: 1 }}>
+                          <Text variant="bodySm" weight="bold">{category.name}</Text>
+                          <Text variant="caption" color="textSecondary">
+                            {count} {count === 1 ? "expense" : "expenses"} • Total: {formatCurrency(sum)}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View row align="center" gap="md" style={{ marginLeft: Spacing.sm }}>
+                        <TouchableOpacity
+                          activeOpacity={0.7}
+                          onPress={() => handleOpenEditCategory(category)}
+                        >
+                          <Pencil size={16} color={theme.primary} />
+                        </TouchableOpacity>
+                        {canDelete && (
+                          <TouchableOpacity
+                            activeOpacity={0.7}
+                            onPress={() => handleArchiveCategory(category._id, category.name)}
+                          >
+                            <Trash2 size={16} color={theme.error} />
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+            </Card>
+          )}
+        </View>
+      </ScrollView>
+    );
+  };
+
+  const handleCloseCategoryModal = () => {
+    setAddCategoryOpen(false);
+    setEditingCategory(null);
+    setCategoryName("");
+  };
+
+  const renderAddCategoryModal = () => (
+    <Modal
+      visible={addCategoryOpen}
+      animationType="fade"
+      transparent={true}
+      onRequestClose={handleCloseCategoryModal}
+    >
+      <View flex style={{ flex: 1, backgroundColor: "rgba(0, 0, 0, 0.6)", justifyContent: "flex-start", alignItems: "center", padding: Spacing.lg, paddingTop: Platform.OS === "ios" ? 120 : 80 }}>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === "ios" ? "padding" : undefined}
+          style={{ width: "100%", maxWidth: 450 }}
+        >
+          <View style={{ backgroundColor: theme.surface, borderRadius: Radius.xl, padding: Spacing.lg, borderWidth: 1, borderColor: theme.border, gap: Spacing.md, shadowColor: "#000000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.15, shadowRadius: 12, elevation: 5 }}>
+            <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
+              <View>
+                <Text variant="body" weight="bold">{editingCategory ? "Edit Category" : "New Expense Category"}</Text>
+              </View>
+              <TouchableOpacity 
+                activeOpacity={0.7}
+                onPress={handleCloseCategoryModal}
+                style={{ 
+                  backgroundColor: theme.panel, 
+                  width: 28, 
+                  height: 28, 
+                  borderRadius: Radius.full, 
+                  alignItems: "center", 
+                  justifyContent: "center",
+                  borderWidth: 1,
+                  borderColor: theme.border
+                }}
+              >
+                <X size={14} color={theme.text} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView 
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ gap: Spacing.md, paddingTop: Spacing.sm }}
+              keyboardShouldPersistTaps="handled"
+              style={{ maxHeight: 350 }}
+            >
+              <Input
+                label="Category Name"
+                placeholder="e.g. Rent, Staff, Utility"
+                value={categoryName}
+                onChangeText={setCategoryName}
+                autoFocus={true}
+              />
+
+              <Button
+                size="lg"
+                variant="solid"
+                color="primary"
+                label={editingCategory ? "Save Changes" : "Create Category"}
+                onPress={handleCreateOrUpdateCategory}
+                style={{ borderRadius: Radius.xl, height: 48, marginTop: Spacing.sm }}
+              />
+            </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
+      </View>
+    </Modal>
+  );
 
   return (
     <View flex bg="background" style={{ paddingTop: Platform.OS === "ios" ? insets.top : Spacing.md }}>
@@ -241,16 +458,21 @@ export default function ExpensesScreen() {
 
         {/* Right Items */}
         <View row align="center" gap="sm">
-          {/* Add Expense */}
+          {/* Add Button depending on Tab */}
           <Button 
             variant="solid" 
             size="sm" 
             iconLeft={<Plus size={14} color="white" />}
-            label="Add Expense"
-            onPress={() => setAddExpenseOpen(true)}
+            label={activeSubTab === "expenses" ? "Add Expense" : "Add Category"}
+            onPress={() => {
+              if (activeSubTab === "expenses") {
+                setAddExpenseOpen(true);
+              } else {
+                setAddCategoryOpen(true);
+              }
+            }}
             style={{ borderRadius: Radius.full, height: 32 }}
           />
-
 
           {/* Settings Icon */}
           <TouchableOpacity
@@ -272,129 +494,264 @@ export default function ExpensesScreen() {
         </View>
       </View>
 
-      <ScrollView 
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ padding: Spacing.lg, gap: Spacing.md, paddingBottom: 100 }}
-        style={{ flex: 1 }}
+      {/* Sub-tab Select Header */}
+      <View 
+        row 
+        align="center" 
+        justify="space-between" 
+        paddingX="lg" 
+        border="bottom"
+        style={{ height: 50, borderBottomColor: theme.border, backgroundColor: theme.surface }}
       >
-        {/* Top Summary Card */}
-        <Card
-          glow
-          rounded="2xl"
-          style={{
-            padding: Spacing.lg,
-            borderColor: "#F59E0B",
-            borderWidth: 1.5,
-            backgroundColor: theme.surface,
-          }}
-        >
-          <View gap="xs">
-            <Text variant="caption" color="textSecondary" weight="bold" style={{ letterSpacing: 0.5 }}>
-              TOTAL EXPENSES ({dateFilter.toUpperCase()})
+        <View row gap="lg" style={{ height: "100%" }}>
+          <TouchableOpacity 
+            activeOpacity={0.8}
+            style={{ 
+              justifyContent: "center", 
+              height: "100%",
+              borderBottomWidth: 2.5,
+              borderBottomColor: activeSubTab === "expenses" ? theme.primary : "transparent"
+            }}
+            onPress={() => setActiveSubTab("expenses")}
+          >
+            <Text variant="body" weight="bold" color={activeSubTab === "expenses" ? "primaryText" : "textSecondary"}>
+              Expenses
             </Text>
-            <Text variant="h1" weight="bold" style={{ color: "#F59E0B", marginTop: 4, fontSize: 32 }}>
-              {formatCurrency(totalExpenseSum)}
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
+            activeOpacity={0.8}
+            style={{ 
+              justifyContent: "center", 
+              height: "100%",
+              borderBottomWidth: 2.5,
+              borderBottomColor: activeSubTab === "categories" ? theme.primary : "transparent"
+            }}
+            onPress={() => setActiveSubTab("categories")}
+          >
+            <Text variant="body" weight="bold" color={activeSubTab === "categories" ? "primaryText" : "textSecondary"}>
+              Categories
             </Text>
-          </View>
-        </Card>
+          </TouchableOpacity>
+        </View>
+      </View>
 
-        {/* Filters and Date pills */}
-        <View row gap="sm" style={{ marginVertical: Spacing.xs }}>
-          {(["today", "week", "month"] as const).map((filter) => {
-            const isActive = dateFilter === filter;
-            return (
-              <TouchableOpacity
-                key={filter}
-                activeOpacity={0.8}
-                onPress={() => setDateFilter(filter)}
-                style={{
-                  paddingHorizontal: Spacing.md,
-                  paddingVertical: Spacing.xs,
-                  borderRadius: Radius.full,
-                  borderWidth: 1.5,
-                  borderColor: isActive ? theme.primary : theme.border,
-                  backgroundColor: isActive ? theme.primaryLight : theme.panel,
-                }}
-              >
-                <Text
-                  variant="caption"
-                  weight="bold"
-                  color={isActive ? "primaryText" : "textSecondary"}
-                  style={{ textTransform: "uppercase" }}
-                >
-                  {filter}
+      {activeSubTab === "expenses" ? (
+        <>
+          {/* Summary + Filters */}
+          <View style={{ paddingHorizontal: Spacing.lg, paddingTop: Spacing.md, gap: Spacing.md }}>
+            {/* Top Summary Card */}
+            <Card
+              glow
+              rounded="2xl"
+              style={{
+                padding: Spacing.lg,
+                borderColor: "#F59E0B",
+                borderWidth: 1.5,
+                backgroundColor: theme.surface,
+              }}
+            >
+              <View gap="xs">
+                <Text variant="caption" color="textSecondary" weight="bold" style={{ letterSpacing: 0.5 }}>
+                  TOTAL EXPENSES ({dateFilter.toUpperCase()})
                 </Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
-
-        {/* Ledger List */}
-        <View gap="sm" style={{ marginTop: Spacing.xs }}>
-          <Text variant="body" weight="bold">Outlays Ledger</Text>
-
-          {expensesList === undefined ? (
-            <ActivityIndicator size="small" color={theme.primary} />
-          ) : filteredExpenses.length === 0 ? (
-            <Card border style={{ padding: Spacing.xl, alignItems: "center", justifyContent: "center", borderColor: theme.border }}>
-              <Coins size={32} color={theme.textMuted} />
-              <Text variant="caption" color="textMuted" style={{ textAlign: "center", marginTop: Spacing.xs }}>
-                No expenses recorded inside this filter window.
-              </Text>
+                <Text variant="h1" weight="bold" style={{ color: "#F59E0B", marginTop: 4, fontSize: 32 }}>
+                  {formatCurrency(totalExpenseSum)}
+                </Text>
+              </View>
             </Card>
-          ) : (
-            filteredExpenses.map((expense) => {
-              const isPending = expense.isPendingSync;
-              const dateStr = new Date(expense.date).toLocaleDateString([], { month: "short", day: "numeric" });
-              const timeStr = new Date(expense.date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
-              return (
-                <Card
-                  key={expense._id}
-                  border
-                  style={{
-                    padding: Spacing.md,
-                    borderColor: theme.border,
-                    backgroundColor: theme.panel,
-                    opacity: isPending ? 0.6 : 1,
-                  }}
-                >
-                  <View row justify="space-between" align="center">
-                    <View row align="center" gap="sm" style={{ flex: 1 }}>
-                      <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: theme.errorLight }}>
-                        <Coins size={16} color={theme.error} />
-                      </View>
-                      <View style={{ flex: 1, marginRight: Spacing.xs }}>
-                        <View row align="center" gap="xs">
-                          <Text variant="bodySm" weight="bold">{expense.description}</Text>
-                          {isPending && <Clock size={10} color={theme.warning} />}
-                        </View>
-                        <Text variant="caption" color="textSecondary">
-                          {expense.categoryName || "Outlay"} • By {expense.cashierName} • {dateStr}, {timeStr}
-                        </Text>
-                      </View>
-                    </View>
+            {/* Filters and Date pills */}
+            <View row gap="sm" style={{ marginBottom: Spacing.xs }}>
+              {(["today", "week", "month"] as const).map((filter) => {
+                const isActive = dateFilter === filter;
+                return (
+                  <TouchableOpacity
+                    key={filter}
+                    activeOpacity={0.8}
+                    onPress={() => setDateFilter(filter)}
+                    style={{
+                      paddingHorizontal: Spacing.md,
+                      paddingVertical: Spacing.xs,
+                      borderRadius: Radius.full,
+                      borderWidth: 1.5,
+                      borderColor: isActive ? theme.primary : theme.border,
+                      backgroundColor: isActive ? theme.primaryLight : theme.panel,
+                    }}
+                  >
+                    <Text
+                      variant="caption"
+                      weight="bold"
+                      color={isActive ? "primaryText" : "textSecondary"}
+                      style={{ textTransform: "uppercase" }}
+                    >
+                      {filter}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
 
-                    <View row align="center" gap="md">
-                      <Text variant="body" weight="bold" color="error">
-                        - {formatCurrency(expense.amount)}
-                      </Text>
-                      <TouchableOpacity
-                        activeOpacity={0.7}
-                        onPress={() => handleDeleteExpense(expense._id, expense.description)}
-                      >
-                        <Trash2 size={16} color={theme.error} />
-                      </TouchableOpacity>
-                    </View>
-                  </View>
+          {/* Expense Ledger List — matches order history layout */}
+          <ScrollView 
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={{ paddingBottom: Spacing.xl }}
+            style={{ flex: 1 }}
+          >
+            <View style={{ width: "100%", marginTop: Spacing.xs, paddingHorizontal: Spacing.lg }}>
+              {expensesList === undefined ? (
+                <View centered flex style={{ padding: Spacing.xl }}>
+                  <ActivityIndicator size="large" color={theme.primary} />
+                  <Text variant="bodySm" color="textSecondary" style={{ marginTop: Spacing.sm }}>
+                    Loading expenses...
+                  </Text>
+                </View>
+              ) : filteredExpenses.length === 0 ? (
+                <Card border style={{ padding: Spacing.xl, alignItems: "center", justifyContent: "center", borderColor: theme.border, gap: Spacing.xs }}>
+                  <Coins size={32} color={theme.textMuted} />
+                  <Text variant="body" weight="bold" color="textSecondary">No Expenses Recorded</Text>
+                  <Text variant="caption" color="textMuted" style={{ textAlign: "center" }}>
+                    No expenses recorded in this time period.
+                  </Text>
                 </Card>
-              );
-            })
-          )}
-        </View>
-      </ScrollView>
+              ) : (
+                <Card border style={{ padding: 0, overflow: "hidden", backgroundColor: theme.surface }}>
+                  {filteredExpenses.map((expense, index) => {
+                    const isPending = expense.isPendingSync;
+                    const dateStr = new Date(expense.date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                    const dateDay = new Date(expense.date).toLocaleDateString([], { month: "short", day: "numeric" });
+                    const isLast = index === filteredExpenses.length - 1;
 
-      {/* "Add Expense" Overlay Modal Drawer */}
+                    return (
+                      <TouchableOpacity 
+                        key={expense._id} 
+                        activeOpacity={0.7} 
+                        onPress={() => setSelectedExpense(expense)}
+                        style={{ 
+                          paddingHorizontal: Spacing.md, 
+                          paddingVertical: Spacing.md,
+                          borderBottomWidth: isLast ? 0 : 1, 
+                          borderBottomColor: theme.border,
+                          opacity: isPending ? 0.6 : 1,
+                        }}
+                      >
+                        <View row justify="space-between" align="center">
+                          <View row align="center" gap="sm" style={{ flex: 1, marginRight: Spacing.sm }}>
+                            <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: theme.errorLight }}>
+                              <Coins size={16} color={theme.error} />
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <View row align="center" gap="xs">
+                                <Text variant="bodySm" weight="bold" numberOfLines={1} style={{ flexShrink: 1 }}>{expense.description}</Text>
+                                {isPending && <Clock size={10} color={theme.warning} />}
+                              </View>
+                              <Text variant="caption" color="textSecondary" numberOfLines={1}>
+                                {expense.categoryName || "Uncategorized"} • {dateDay}, {dateStr}
+                              </Text>
+                            </View>
+                          </View>
+                          <View row align="center" gap="xs" style={{ flexShrink: 0 }}>
+                            <View style={{ alignItems: "flex-end", marginRight: Spacing.xs }}>
+                              <Text variant="body" weight="bold" color="error">
+                                -{formatCurrency(expense.amount)}
+                              </Text>
+                            </View>
+                            <ChevronRight size={16} color={theme.textMuted} />
+                          </View>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </Card>
+              )}
+            </View>
+          </ScrollView>
+        </>
+      ) : (
+        renderCategoriesTab()
+      )}
+
+      {/* Expense Detail Bottom Sheet */}
+      <BottomSheet
+        isOpen={!!selectedExpense}
+        onClose={() => setSelectedExpense(null)}
+        snapPoints={["50%", "70%"]}
+      >
+        {selectedExpense && (
+          <View flex gap="md" style={{ paddingBottom: Spacing.lg, height: "100%" }}>
+            {/* Header / Meta */}
+            <View row justify="space-between" align="center" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm }}>
+              <View row align="center" gap="sm">
+                <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: theme.errorLight }}>
+                  <Coins size={16} color={theme.error} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text variant="bodySm" weight="bold" numberOfLines={2}>{selectedExpense.description}</Text>
+                  <Text variant="caption" color="textSecondary">
+                    {new Date(selectedExpense.date).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })}, {new Date(selectedExpense.date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </Text>
+                </View>
+              </View>
+              <Text variant="h3" weight="bold" color="error">
+                -{formatCurrency(selectedExpense.amount)}
+              </Text>
+            </View>
+
+            {/* Detail Rows */}
+            <Card border style={{ padding: Spacing.md, borderColor: theme.border, gap: Spacing.sm, backgroundColor: theme.surface }}>
+              <Text variant="bodySm" weight="bold">Expense Details</Text>
+              <View style={{ height: 1, backgroundColor: theme.border }} />
+              <View row justify="space-between" align="center">
+                <Text variant="caption" color="textSecondary">Category</Text>
+                <Text variant="bodySm" weight="bold">{selectedExpense.categoryName || "Uncategorized"}</Text>
+              </View>
+              <View row justify="space-between" align="center">
+                <Text variant="caption" color="textSecondary">Amount</Text>
+                <Text variant="bodySm" weight="semibold" color="error">-{formatCurrency(selectedExpense.amount)}</Text>
+              </View>
+              <View row justify="space-between" align="center">
+                <Text variant="caption" color="textSecondary">Recorded By</Text>
+                <Text variant="bodySm" weight="semibold">{selectedExpense.cashierName || "Staff"}</Text>
+              </View>
+              <View row justify="space-between" align="center">
+                <Text variant="caption" color="textSecondary">Date</Text>
+                <Text variant="bodySm" weight="semibold">
+                  {new Date(selectedExpense.date).toLocaleDateString([], { year: "numeric", month: "long", day: "numeric" })}
+                </Text>
+              </View>
+              <View row justify="space-between" align="center">
+                <Text variant="caption" color="textSecondary">Time</Text>
+                <Text variant="bodySm" weight="semibold">
+                  {new Date(selectedExpense.date).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                </Text>
+              </View>
+              {selectedExpense.description && (
+                <>
+                  <View style={{ height: 1, backgroundColor: theme.border }} />
+                  <View>
+                    <Text variant="caption" color="textSecondary" style={{ marginBottom: 4 }}>Description</Text>
+                    <Text variant="bodySm" weight="semibold">{selectedExpense.description}</Text>
+                  </View>
+                </>
+              )}
+            </Card>
+
+            {/* Void Button */}
+            <Button
+              size="lg"
+              variant="outline"
+              color="error"
+              label="Void Expense"
+              iconLeft={<Ban size={16} color={theme.error} />}
+              onPress={() => handleVoidExpense(selectedExpense._id, selectedExpense.description)}
+              style={{ borderRadius: Radius.xl, height: 48, borderColor: theme.error }}
+            />
+          </View>
+        )}
+      </BottomSheet>
+
+      {/* "Add Expense" Modal (consistent pageSheet like customer detail) */}
       <Modal
         visible={addExpenseOpen}
         animationType="slide"
@@ -402,16 +759,31 @@ export default function ExpensesScreen() {
         onRequestClose={() => setAddExpenseOpen(false)}
       >
         <View flex style={{ backgroundColor: theme.background, padding: Spacing.lg }}>
-          <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.sm, marginBottom: Spacing.md }}>
-            <Text variant="h3" weight="bold">Log Cash Outlay</Text>
-            <TouchableOpacity onPress={() => setAddExpenseOpen(false)}>
-              <X size={18} color={theme.text} />
-            </TouchableOpacity>
+          {/* Consistent Modal Header — matches customer detail modal */}
+          <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
+            <View row align="center" gap="md">
+              <View centered rounded="lg" style={{ width: 48, height: 48, backgroundColor: theme.errorLight }}>
+                <Coins size={22} color={theme.error} />
+              </View>
+              <View>
+                <Text variant="h3" weight="bold">New Expense</Text>
+                <Text variant="caption" color="textSecondary">Record a new business expense</Text>
+              </View>
+            </View>
+            <View row align="center" gap="xs">
+              <TouchableOpacity 
+                activeOpacity={0.7}
+                onPress={() => setAddExpenseOpen(false)}
+                style={{ backgroundColor: theme.panel, width: 32, height: 32, borderRadius: Radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border }}
+              >
+                <X size={16} color={theme.text} />
+              </TouchableOpacity>
+            </View>
           </View>
 
           <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ gap: Spacing.md }}>
             <Input
-              label="Outlay Amount"
+              label="Amount"
               placeholder="e.g. 150"
               value={amountText}
               onChangeText={setAmountText}
@@ -420,16 +792,37 @@ export default function ExpensesScreen() {
             />
 
             <View gap="xs">
-              <View row justify="space-between" align="center">
-                <Text variant="caption" color="textSecondary" weight="bold">Expense Category</Text>
-                <TouchableOpacity onPress={() => setAddCategoryOpen(true)}>
-                  <Text variant="caption" color="primary" weight="bold">+ Create Category</Text>
-                </TouchableOpacity>
-              </View>
+              <Text variant="caption" color="textSecondary" weight="bold">Expense Category</Text>
+              
               {categoriesList === undefined ? (
-                <ActivityIndicator size="small" />
+                <ActivityIndicator size="small" color={theme.primary} style={{ alignSelf: "flex-start", marginTop: Spacing.xs }} />
               ) : (
-                <View row style={{ flexWrap: "wrap", gap: Spacing.xs, marginTop: Spacing.xs }}>
+                <ScrollView 
+                  horizontal 
+                  showsHorizontalScrollIndicator={false} 
+                  contentContainerStyle={{ gap: Spacing.xs, paddingVertical: Spacing.xs, marginTop: Spacing.xs }}
+                >
+                  {/* Inline '+ Add New' Category Chip */}
+                  <TouchableOpacity
+                    onPress={() => setAddCategoryOpen(true)}
+                    style={{
+                      paddingHorizontal: Spacing.md,
+                      paddingVertical: Spacing.xs,
+                      borderRadius: Radius.full,
+                      borderWidth: 1.5,
+                      borderColor: theme.border,
+                      backgroundColor: theme.panel,
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4
+                    }}
+                  >
+                    <Plus size={12} color={theme.primary} strokeWidth={3} />
+                    <Text variant="caption" weight="bold" color="primary">
+                      Add New
+                    </Text>
+                  </TouchableOpacity>
+
                   {categoriesList.map((cat) => {
                     const isSelected = selectedCategoryId === cat._id;
                     return (
@@ -442,7 +835,7 @@ export default function ExpensesScreen() {
                           borderRadius: Radius.full,
                           borderWidth: 1.5,
                           borderColor: isSelected ? theme.primary : theme.border,
-                          backgroundColor: isSelected ? theme.primaryLight : theme.panel,
+                          backgroundColor: isSelected ? theme.primaryLight : theme.surface,
                         }}
                       >
                         <Text variant="caption" weight="bold" color={isSelected ? "primaryText" : "textSecondary"}>
@@ -451,12 +844,12 @@ export default function ExpensesScreen() {
                       </TouchableOpacity>
                     );
                   })}
-                </View>
+                </ScrollView>
               )}
             </View>
 
             <Input
-              label="Outlay Description"
+              label="Description"
               placeholder="e.g. Buying cleaning liquids for standard service bays"
               value={expenseDescription}
               onChangeText={setExpenseDescription}
@@ -468,57 +861,19 @@ export default function ExpensesScreen() {
               size="lg"
               variant="solid"
               color="primary"
-              label="Record Daily Outlay"
+              label="Record Expense"
               onPress={handleCreateExpense}
               style={{ borderRadius: Radius.xl, height: 48, marginTop: Spacing.sm }}
             />
           </ScrollView>
+
+          {/* Render category creation modal inside the parent expense creation modal hierarchy for iOS nesting support */}
+          {renderAddCategoryModal()}
         </View>
       </Modal>
 
-      {/* "Add Category" Popup overlay dialog */}
-      <Modal
-        visible={addCategoryOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setAddCategoryOpen(false)}
-      >
-        <View centered style={{ flex: 1, backgroundColor: "rgba(0,0,0,0.5)", padding: Spacing.lg, paddingBottom: 120 }}>
-          <Card border style={{ width: "100%", maxWidth: 320, padding: Spacing.lg, gap: Spacing.md, backgroundColor: theme.surface, borderColor: theme.border }}>
-            <View row justify="space-between" align="center" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
-              <Text variant="body" weight="bold">New Expense Category</Text>
-              <TouchableOpacity onPress={() => setAddCategoryOpen(false)}>
-                <X size={14} color={theme.text} />
-              </TouchableOpacity>
-            </View>
-
-            <Input
-              label="Category Name"
-              placeholder="e.g. Rent, Staff, Utility"
-              value={categoryName}
-              onChangeText={setCategoryName}
-            />
-
-            <Input
-              label="Description (Optional)"
-              placeholder="Outlay headers details"
-              value={categoryDesc}
-              onChangeText={setCategoryDesc}
-            />
-
-            <Button
-              size="md"
-              variant="solid"
-              color="primary"
-              label="Provision Header"
-              onPress={handleCreateCategory}
-              style={{ borderRadius: Radius.xl, height: 40 }}
-            />
-          </Card>
-        </View>
-      </Modal>
+      {/* Render category creation modal at the root level for categories sub-tab addition */}
+      {renderAddCategoryModal()}
     </View>
   );
 }
-
-

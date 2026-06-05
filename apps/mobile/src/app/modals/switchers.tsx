@@ -28,9 +28,8 @@ export default function SwitchersModal() {
   const handleSelectOrg = async (orgId: string, orgName: string) => {
     try {
       await setActiveOrgId(orgId);
-      showToast(`Switched active context to ${orgName}`, "success");
-      // Go back to close the modal
-      router.back();
+      router.dismissAll();
+      router.replace("/operations" as any);
     } catch (err) {
       showToast("Failed to switch business context", "error");
     }

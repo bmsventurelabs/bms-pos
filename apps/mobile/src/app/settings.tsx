@@ -1,9 +1,10 @@
 import React, { useState } from "react";
-import { StyleSheet, ScrollView, TouchableOpacity, Platform, Alert } from "react-native";
+import { StyleSheet, ScrollView, TouchableOpacity, Platform, Alert, Modal, KeyboardAvoidingView } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import { useQuery, useMutation } from "convex/react";
-import { Building, User, Lock, Sliders, Settings, Award, UserCheck, ArrowLeft, LogOut, Plus, Check, ShieldCheck, X, Smartphone, ChevronDown, Hash, ShoppingBag } from "lucide-react-native";
+import { Building, User, Lock, Sliders, Settings, Award, UserCheck, ArrowLeft, LogOut, Plus, Check, ShieldCheck, X, Smartphone, ChevronDown, Hash, ShoppingBag, Trash2, Edit2, Camera, Play, MessageCircle, Send, Globe, ShoppingCart, Phone, Mail, MessageSquare, Music2, Users } from "lucide-react-native";
+import { getChannelConfig, hexToRgba } from "../components/ops/opsHelpers";
 
 // UI System Components & Theme
 import { View } from "@/components/ui/View";
@@ -36,7 +37,6 @@ export default function SettingsScreen() {
   const { signOutAndClear } = useSecurity();
   const [orgSheetOpen, setOrgSheetOpen] = useState(false);
   const [channelsSheetOpen, setChannelsSheetOpen] = useState(false);
-  const [newChannelName, setNewChannelName] = useState("");
 
   // Query authenticated cashier details
   const user = useQuery(api.users.viewer);
@@ -123,8 +123,7 @@ export default function SettingsScreen() {
       label: "Order Channels",
       iconLeft: <Hash size={20} color={theme.textSecondary} />,
       onPress: () => {
-        setNewChannelName("");
-        setChannelsSheetOpen(true);
+        router.push("/modals/channels" as any);
       },
     },
     {
@@ -252,40 +251,42 @@ export default function SettingsScreen() {
               elevation: 2,
             }}
           >
-            {menuItems.map((item, index) => (
-              <TouchableOpacity 
-                key={item.key}
-                activeOpacity={0.6}
-                onPress={item.onPress}
-                style={{ 
-                  flexDirection: "row", 
-                  alignItems: "center", 
-                  paddingVertical: Spacing.md,
-                  paddingHorizontal: Spacing.md,
-                  backgroundColor: "transparent",
-                  borderBottomWidth: index === menuItems.length - 1 ? 0 : 1,
-                  borderBottomColor: theme.border,
-                  gap: Spacing.md
-                }}
-              >
-                <View 
-                  centered 
+            {menuItems
+              .filter(item => item.key !== "order-channels" || activeOrg?.businessType === "retail")
+              .map((item, index, arr) => (
+                <TouchableOpacity 
+                  key={item.key}
+                  activeOpacity={0.6}
+                  onPress={item.onPress}
                   style={{ 
-                    width: 36, 
-                    height: 36, 
-                    borderRadius: Radius.md, 
-                    backgroundColor: theme.panel,
+                    flexDirection: "row", 
+                    alignItems: "center", 
+                    paddingVertical: Spacing.md,
+                    paddingHorizontal: Spacing.md,
+                    backgroundColor: "transparent",
+                    borderBottomWidth: index === arr.length - 1 ? 0 : 1,
+                    borderBottomColor: theme.border,
+                    gap: Spacing.md
                   }}
                 >
-                  {item.iconLeft}
-                </View>
-                <View flex>
-                  <Text variant="body" weight="semibold" color="text">
-                    {item.label}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            ))}
+                  <View 
+                    centered 
+                    style={{ 
+                      width: 36, 
+                      height: 36, 
+                      borderRadius: Radius.md, 
+                      backgroundColor: theme.panel,
+                    }}
+                  >
+                    {item.iconLeft}
+                  </View>
+                  <View flex>
+                    <Text variant="body" weight="semibold" color="text">
+                      {item.label}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
           </Card>
         </View>
 
@@ -336,96 +337,7 @@ export default function SettingsScreen() {
         </View>
       </ScrollView>
 
-      {/* ORDER CHANNELS BOTTOM SHEET */}
 
-      {/* ORDER CHANNELS BOTTOM SHEET */}
-      <BottomSheet
-        isOpen={channelsSheetOpen}
-        onClose={() => setChannelsSheetOpen(false)}
-        snapPoints={["45%", "75%"]}
-      >
-        <View flex style={{ paddingBottom: Spacing.md }}>
-          <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md, borderBottomColor: theme.border, borderBottomWidth: 1, paddingBottom: Spacing.sm }}>
-            <View>
-              <Text variant="body" weight="bold">Manage Order Channels</Text>
-              <Text variant="caption" color="textSecondary">Customize retail order sources</Text>
-            </View>
-            <TouchableOpacity 
-              activeOpacity={0.7}
-              onPress={() => setChannelsSheetOpen(false)}
-              style={{ backgroundColor: theme.panel, width: 32, height: 32, borderRadius: Radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border }}
-            >
-              <X size={16} color={theme.text} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Current channels */}
-          <View gap="sm">
-            <Text variant="caption" weight="bold" color="textMuted">ACTIVE CHANNELS</Text>
-            {(activeOrg?.orderChannels || ["whatsapp", "ecommerce", "marketplace"]).map((ch: string, idx: number) => (
-              <View key={`${ch}-${idx}`} row align="center" justify="space-between" style={{ paddingVertical: Spacing.sm, paddingHorizontal: Spacing.md, borderRadius: Radius.xl, backgroundColor: theme.panel, borderWidth: 1, borderColor: theme.border }}>
-                <View row align="center" gap="sm">
-                  <ShoppingBag size={16} color={theme.primary} />
-                  <Text variant="bodySm" weight="semibold">{ch}</Text>
-                </View>
-                <TouchableOpacity
-                  activeOpacity={0.6}
-                  onPress={async () => {
-                    const current = activeOrg?.orderChannels || ["whatsapp", "ecommerce", "marketplace"];
-                    const updated = current.filter((c: string) => c !== ch);
-                    try {
-                      await updateOrderChannels({ organisationId: activeOrg?.organisationId as any, channels: updated });
-                      showToast(`Channel "${ch}" removed`, "success");
-                    } catch (e: any) {
-                      showToast(e.message || "Failed to remove channel", "error");
-                    }
-                  }}
-                >
-                  <X size={14} color={theme.error} />
-                </TouchableOpacity>
-              </View>
-            ))}
-          </View>
-
-          {/* Add new channel */}
-          <View style={{ marginTop: Spacing.lg, gap: Spacing.sm }}>
-            <Text variant="caption" weight="bold" color="textMuted">ADD NEW CHANNEL</Text>
-            <View row gap="sm">
-              <Input
-                placeholder="e.g. tiktok"
-                value={newChannelName}
-                onChangeText={setNewChannelName}
-                containerStyle={{ flex: 1 }}
-              />
-              <Button
-                variant="solid"
-                color="primary"
-                size="md"
-                iconLeft={<Plus size={16} color="white" />}
-                label="Add"
-                disabled={!newChannelName.trim()}
-                onPress={async () => {
-                  const name = newChannelName.trim().toLowerCase();
-                  if (!name) return;
-                  const current = activeOrg?.orderChannels || ["whatsapp", "ecommerce", "marketplace"];
-                  if (current.includes(name)) {
-                    showToast("Channel already exists", "warning");
-                    return;
-                  }
-                  try {
-                    await updateOrderChannels({ organisationId: activeOrg?.organisationId as any, channels: [...current, name] });
-                    showToast(`Channel "${name}" added!`, "success");
-                    setNewChannelName("");
-                  } catch (e: any) {
-                    showToast(e.message || "Failed to add channel", "error");
-                  }
-                }}
-                style={{ borderRadius: Radius.xl, height: 44 }}
-              />
-            </View>
-          </View>
-        </View>
-      </BottomSheet>
 
       {/* BUSINESS SWITCHER BOTTOM SHEET */}
       <BottomSheet

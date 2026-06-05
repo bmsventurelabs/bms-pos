@@ -39,7 +39,8 @@ export const listExpenses = query({
     let expenses = await ctx.db
       .query("expenses")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
-      .collect();
+      .order("desc")
+      .take(200);
 
     // Filter by category or date range if provided
     if (args.categoryId) {
@@ -91,7 +92,7 @@ export const listCategories = query({
     const categories = await ctx.db
       .query("expenseCategories")
       .withIndex("by_organisation_id_and_archived", (q) => q.eq("organisationId", args.organisationId).eq("archived", false))
-      .collect();
+      .take(200);
 
     return categories;
   },
@@ -116,7 +117,7 @@ export const createCategory = mutation({
     const existing = await ctx.db
       .query("expenseCategories")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
-      .collect();
+      .take(200);
 
     const activeDuplicate = existing.find(
       (c) => c.name.toLowerCase() === args.name.toLowerCase() && !c.archived
@@ -178,7 +179,49 @@ export const archiveCategory = mutation({
 });
 
 /**
- * Creates a recorded expense outlay.
+ * Updates (renames) an expense category.
+ */
+export const updateCategory = mutation({
+  args: {
+    organisationId: v.id("organisations"),
+    categoryId: v.id("expenseCategories"),
+    name: v.string(),
+  },
+  handler: async (ctx, args) => {
+    const userId = await getAuthUserId(ctx);
+    if (!userId) {
+      throw new Error("Unauthenticated");
+    }
+    await checkMembership(ctx, userId, args.organisationId);
+
+    const category = await ctx.db.get(args.categoryId);
+    if (!category || category.organisationId !== args.organisationId) {
+      throw new Error("Category not found in this organisation");
+    }
+
+    // Check for duplicate name
+    const existing = await ctx.db
+      .query("expenseCategories")
+      .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
+      .take(200);
+
+    const duplicate = existing.find(
+      (c) => c._id !== args.categoryId && c.name.toLowerCase() === args.name.toLowerCase() && !c.archived
+    );
+    if (duplicate) {
+      throw new Error("A category with this name already exists");
+    }
+
+    await ctx.db.patch(args.categoryId, {
+      name: args.name.trim(),
+    });
+
+    return args.categoryId;
+  },
+});
+
+/**
+ * Creates a recorded expense.
  */
 export const createExpense = mutation({
   args: {

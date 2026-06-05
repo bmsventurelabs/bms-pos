@@ -51,7 +51,7 @@ export const list = query({
     const customers = await ctx.db
       .query("customers")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
-      .collect();
+      .take(200);
 
     const resolved = [];
     for (const c of customers) {
@@ -399,6 +399,6 @@ export const listCreditTransactions = query({
       .query("customerCreditTransactions")
       .withIndex("by_customer_id", (q) => q.eq("customerId", args.customerId))
       .order("desc")
-      .collect();
+      .take(200);
   },
 });

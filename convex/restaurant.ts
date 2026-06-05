@@ -37,7 +37,7 @@ export const listTables = query({
     const tables = await ctx.db
       .query("restaurantTables")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
-      .collect();
+      .take(200);
 
     const results = [];
     for (const table of tables) {
@@ -84,7 +84,7 @@ export const seedTables = mutation({
     const existing = await ctx.db
       .query("restaurantTables")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
-      .collect();
+      .take(200);
 
     if (existing.length === 0) {
       const defaultTables = [
@@ -222,11 +222,39 @@ export const addItemsToTab = mutation({
       throw new Error("Linked dining tab is either invalid or already finalized");
     }
 
+    // Resolve true unit cost (summing base product cost + selected addons' costs)
+    const processedNewItems = [];
+    for (const item of args.items) {
+      let itemCost = item.cost;
+      if (item.productId) {
+        const prod = await ctx.db.get(item.productId);
+        if (prod) {
+          let addonsCost = 0;
+          if (item.selectedAddons && item.selectedAddons.length > 0 && prod.addons) {
+            for (const addonName of item.selectedAddons) {
+              const matchedAddon = prod.addons.find((a: any) => {
+                if (typeof a === "string") return false;
+                return a.name === addonName;
+              });
+              if (matchedAddon && typeof matchedAddon === "object" && matchedAddon.cost !== undefined) {
+                addonsCost += matchedAddon.cost;
+              }
+            }
+          }
+          itemCost = (prod.cost !== undefined ? prod.cost : 0) + addonsCost;
+        }
+      }
+      processedNewItems.push({
+        ...item,
+        cost: itemCost,
+      });
+    }
+
     // Merge new items into the existing items array
     // Match items with same productId and same selectedAddons to increment qty
     const mergedItems = [...order.items];
     
-    for (const newItem of args.items) {
+    for (const newItem of processedNewItems) {
       const matchIndex = mergedItems.findIndex(existing => 
         existing.productId === newItem.productId && 
         JSON.stringify(existing.selectedAddons || []) === JSON.stringify(newItem.selectedAddons || [])
@@ -324,6 +352,17 @@ export const checkoutTable = mutation({
     amountPaid: v.number(),
     changeGiven: v.number(),
     customerId: v.optional(v.id("customers")),
+    payments: v.optional(
+      v.array(
+        v.object({
+          method: v.union(v.literal("cash"), v.literal("card"), v.literal("eft"), v.literal("credit_wallet")),
+          amount: v.number(),
+        })
+      )
+    ),
+    loyaltyDiscount: v.optional(v.number()),
+    loyaltyPointsRedeemed: v.optional(v.number()),
+    cashbackRedeemed: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
@@ -356,6 +395,27 @@ export const checkoutTable = mutation({
     for (const item of order.items) {
       let commissionEarned = 0;
 
+      // Resolve true unit cost (summing base product cost + selected addons' costs)
+      let itemCost = item.cost;
+      if (item.productId) {
+        const prod = await ctx.db.get(item.productId);
+        if (prod) {
+          let addonsCost = 0;
+          if (item.selectedAddons && item.selectedAddons.length > 0 && prod.addons) {
+            for (const addonName of item.selectedAddons) {
+              const matchedAddon = prod.addons.find((a: any) => {
+                if (typeof a === "string") return false;
+                return a.name === addonName;
+              });
+              if (matchedAddon && typeof matchedAddon === "object" && matchedAddon.cost !== undefined) {
+                addonsCost += matchedAddon.cost;
+              }
+            }
+          }
+          itemCost = (prod.cost !== undefined ? prod.cost : 0) + addonsCost;
+        }
+      }
+
       if (globalCommissionEnabled) {
         if (item.staffId) {
           // Check if employee commission override exists
@@ -380,8 +440,67 @@ export const checkoutTable = mutation({
 
       processedItems.push({
         ...item,
+        cost: itemCost,
         commissionEarned: commissionEarned > 0 ? parseFloat(commissionEarned.toFixed(2)) : undefined,
       });
+    }
+
+    // Process payments and loyalty updates if customer is linked
+    if (finalCustomerId) {
+      const customer = await ctx.db.get(finalCustomerId);
+      if (!customer || customer.organisationId !== args.organisationId) {
+        throw new Error("Customer not found in this organisation");
+      }
+
+      // 1. Process credit wallet payment (increase outstanding credit balance/debt)
+      if (args.payments) {
+        const creditWalletPayment = args.payments.find((p) => p.method === "credit_wallet");
+        if (creditWalletPayment && creditWalletPayment.amount > 0) {
+          const currentDebt = customer.creditBalance || 0;
+          const newDebt = currentDebt + creditWalletPayment.amount;
+          const limit = customer.creditLimit || 0;
+
+          if (newDebt > limit) {
+            throw new Error(`Transaction exceeds credit limit of R${limit.toFixed(2)}`);
+          }
+
+          await ctx.db.patch(finalCustomerId, {
+            creditBalance: newDebt,
+            lastModified: Date.now(),
+          });
+
+          // Insert credit audit transaction log
+          const cashierUser = await ctx.db.get(userId);
+          const cashierName = cashierUser ? (cashierUser.name || `${cashierUser.firstName || ""} ${cashierUser.lastName || ""}`.trim() || "Cashier") : "System";
+
+          await ctx.db.insert("customerCreditTransactions", {
+            organisationId: args.organisationId,
+            customerId: finalCustomerId,
+            type: "charge",
+            amount: creditWalletPayment.amount,
+            previousBalance: currentDebt,
+            newBalance: newDebt,
+            cashierId: userId,
+            cashierName,
+            timestamp: Date.now(),
+          });
+        }
+      }
+
+      // 2. Deduct loyalty points/cashback redeemed
+      if (args.loyaltyPointsRedeemed && args.loyaltyPointsRedeemed > 0) {
+        const currentPoints = customer.loyaltyPoints || 0;
+        await ctx.db.patch(finalCustomerId, {
+          loyaltyPoints: Math.max(0, currentPoints - args.loyaltyPointsRedeemed),
+        });
+      }
+
+      if (args.cashbackRedeemed && args.cashbackRedeemed > 0) {
+        const currentCashback = customer.cashbackBalance || 0;
+        await ctx.db.patch(finalCustomerId, {
+          cashbackBalance: Math.max(0, currentCashback - args.cashbackRedeemed),
+        });
+      }
     }
 
     // Patch order details to paid status
@@ -392,26 +511,56 @@ export const checkoutTable = mutation({
       paymentMethod: args.paymentMethod,
       amountPaid: args.amountPaid,
       changeGiven: args.changeGiven,
+      payments: args.payments,
+      loyaltyDiscount: args.loyaltyDiscount,
+      loyaltyPointsRedeemed: args.loyaltyPointsRedeemed,
+      cashbackRedeemed: args.cashbackRedeemed,
       localCreatedAt: Date.now(), // timestamp finalized
     });
 
     // Handle CRM loyalty rewards
-    if (finalCustomerId && args.paymentMethod !== "loyalty") {
+    if (finalCustomerId) {
       const customer = await ctx.db.get(finalCustomerId);
       const org = await ctx.db.get(args.organisationId);
 
-      if (customer && org && org.loyaltyType === "points") {
-        const ratio = org.loyaltyPointsRatio || 1;
-        const earnedPoints = Math.floor(order.total * ratio);
-        if (earnedPoints > 0) {
-          await ctx.db.patch(finalCustomerId, {
-            loyaltyPoints: (customer.loyaltyPoints || 0) + earnedPoints,
-          });
+      if (customer && org) {
+        // Calculate eligible spending amount (cash/card/eft portion only)
+        let eligibleSpend = order.total;
+        if (args.payments) {
+          eligibleSpend = args.payments
+            .filter((p) => p.method === "cash" || p.method === "card" || p.method === "eft")
+            .reduce((sum, p) => sum + p.amount, 0);
+        } else if (args.paymentMethod === "loyalty") {
+          eligibleSpend = 0; // single loyalty payment does not earn loyalty points
         }
-      } else if (customer && org && org.loyaltyType === "stamps") {
-        await ctx.db.patch(finalCustomerId, {
-          loyaltyStamps: (customer.loyaltyStamps || 0) + 1,
-        });
+
+        if (eligibleSpend > 0) {
+          if (org.loyaltyType === "points") {
+            const ratio = org.loyaltyPointsRatio || 1;
+            const earnedPoints = Math.floor(eligibleSpend * ratio);
+
+            if (earnedPoints > 0) {
+              const currentPoints = customer.loyaltyPoints || 0;
+              await ctx.db.patch(finalCustomerId, {
+                loyaltyPoints: currentPoints + earnedPoints,
+              });
+            }
+          } else if (org.loyaltyType === "stamps") {
+            const currentStamps = customer.loyaltyStamps || 0;
+            await ctx.db.patch(finalCustomerId, {
+              loyaltyStamps: currentStamps + 1,
+            });
+          } else if (org.loyaltyType === "cashback") {
+            const rate = org.loyaltyCashbackRate || 0;
+            const earnedCashback = eligibleSpend * (rate / 100);
+            if (earnedCashback > 0) {
+              const currentCashback = customer.cashbackBalance || 0;
+              await ctx.db.patch(finalCustomerId, {
+                cashbackBalance: currentCashback + earnedCashback,
+              });
+            }
+          }
+        }
       }
     }
 

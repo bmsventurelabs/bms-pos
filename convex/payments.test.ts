@@ -228,3 +228,143 @@ test("POS Payments: Positive Credit Wallet via Excess Repayments", async () => {
   expect(customer?.creditBalance).toBe(-20);
 });
 
+test("POS Payments: Restaurant Table Checkout with Credit Wallet, Loyalty, and Cost Calculation", async () => {
+  let t = convexTest(schema, modules);
+
+  const cashier = await t.run(async (ctx) => {
+    return await ctx.db.insert("users", { name: "Cashier" });
+  });
+  t = t.withIdentity({ subject: cashier }) as any;
+
+  const orgId = await t.mutation(api.organisations.create, {
+    name: "La Pizza Restaurant",
+    businessType: "restaurant",
+  });
+
+  // Update org settings to set loyaltyType cashback (10% cashback rate)
+  await t.run(async (ctx) => {
+    await ctx.db.patch(orgId, {
+      loyaltyType: "cashback",
+      loyaltyCashbackRate: 10,
+    });
+  });
+
+  const custId = await t.mutation(api.customers.create, {
+    organisationId: orgId,
+    name: "John Doe",
+    phone: "0829999999",
+  });
+
+  // Set John's credit limit to R1000
+  await t.mutation(api.customers.updateCreditLimit, {
+    organisationId: orgId,
+    customerId: custId,
+    creditLimit: 1000,
+  });
+
+  // Create products with addons and cost
+  const pizzaProdId = await t.run(async (ctx) => {
+    return await ctx.db.insert("products", {
+      organisationId: orgId,
+      name: "Margherita Pizza",
+      price: 100,
+      cost: 40,
+      type: "product",
+      addons: [
+        { name: "Extra Cheese", price: 20, cost: 5 },
+        { name: "Mushrooms", price: 15, cost: 3 },
+      ],
+    });
+  });
+
+  // Add a restaurant table
+  const tableId = await t.run(async (ctx) => {
+    return await ctx.db.insert("restaurantTables", {
+      organisationId: orgId,
+      name: "Table 10",
+      status: "free",
+    });
+  });
+
+  // 1. Start dining tab
+  const orderId = await t.mutation(api.restaurant.startTab, {
+    organisationId: orgId,
+    tableId: tableId,
+    customerId: custId,
+  });
+
+  // 2. Add item to tab with selected addons
+  await t.mutation(api.restaurant.addItemsToTab, {
+    organisationId: orgId,
+    tableId: tableId,
+    customerId: custId,
+    items: [
+      {
+        productId: pizzaProdId,
+        name: "Margherita Pizza",
+        qty: 1,
+        price: 120, // base + addons custom price on client
+        selectedAddons: ["Extra Cheese"],
+      }
+    ],
+  });
+
+  // Verify that active order details show the correct subtotal & total
+  let tableDoc = await t.run(async (ctx) => {
+    const table = await ctx.db.get(tableId);
+    const activeOrder = await ctx.db.get(table?.activeOrderId!);
+    return { table, activeOrder };
+  });
+  expect(tableDoc.activeOrder?.total).toBe(120);
+
+  // 3. Checkout table: Split payment (R70 cash, R50 credit_wallet)
+  await t.mutation(api.restaurant.checkoutTable, {
+    organisationId: orgId,
+    tableId: tableId,
+    customerId: custId,
+    paymentMethod: "cash",
+    amountPaid: 120,
+    changeGiven: 0,
+    payments: [
+      { method: "cash", amount: 70 },
+      { method: "credit_wallet", amount: 50 },
+    ],
+  });
+
+  // Check that the table is now free
+  const tableDocAfter = await t.run(async (ctx) => {
+    return await ctx.db.get(tableId);
+  });
+  expect(tableDocAfter?.status).toBe("free");
+  expect(tableDocAfter?.activeOrderId).toBeUndefined();
+
+  // Check the order record cost: base pizza cost (40) + Extra Cheese addon cost (5) = 45
+  const finalOrder = await t.run(async (ctx) => {
+    return await ctx.db.get(orderId);
+  });
+  expect(finalOrder?.status).toBe("paid");
+  expect(finalOrder?.items[0].cost).toBe(45);
+
+  // Check that John's credit balance increased by R50
+  let customer = await t.run(async (ctx) => {
+    return await ctx.db.get(custId);
+  });
+  expect(customer?.creditBalance).toBe(50);
+
+  // Check that John earned cashback ONLY on the R70 cash portion (10% of 70 = R7)
+  expect(customer?.cashbackBalance).toBe(7);
+
+  // Check audit transactions log exists for this credit charge
+  const txs = await t.run(async (ctx) => {
+    return await ctx.db
+      .query("customerCreditTransactions")
+      .withIndex("by_customer_id", (q) => q.eq("customerId", custId))
+      .collect();
+  });
+  expect(txs.length).toBe(2);
+  expect(txs[0].type).toBe("limit_change");
+  expect(txs[1].type).toBe("charge");
+  expect(txs[1].amount).toBe(50);
+});
+
+

@@ -19,11 +19,12 @@ import { ProductCatalogSelector } from "@/components/ProductCatalogSelector";
 import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { useConnection } from "@/context/ConnectionContext";
 import Animated, { FadeInDown, FadeOutDown } from "react-native-reanimated";
+import { getCachedData, setCachedData } from "@/lib/storage";
 
 interface Product {
   _id: string;
-  _creationTime: number;
-  organisationId: string;
+  _creationTime?: number;
+  organisationId?: string;
   name: string;
   description?: string;
   imageUrl?: string;
@@ -60,10 +61,56 @@ export default function PosHome() {
   const [conversionContext, setConversionContext] = useState<{ opsId: string; businessType: string } | null>(null);
 
   // Mutations for completing converted flows
-  const { mutate: updateCarWashStatus } = useOfflineMutation(api.carWash.updateStatus);
-  const { mutate: updateSalonBookingStatus } = useOfflineMutation(api.salon.updateBookingStatus);
-  const { mutate: updateRestaurantTableStatus } = useOfflineMutation(api.restaurant.updateTableStatus);
-  const { mutate: updateRetailFulfillmentStatus } = useOfflineMutation(api.orders.updateFulfillmentStatus);
+  const { mutate: updateCarWashStatus } = useOfflineMutation(api.carWash.updateStatus, {
+    offlineOp: { type: "car_wash_status", mutationName: "api.carWash.updateStatus" },
+    onOfflineQueue: async (args) => {
+      const currentQueue = await getCachedData<any[]>(`cache:carwash_queue:${activeOrgId}`) || [];
+      const updatedQueue = currentQueue.map((item: any) =>
+        item._id === args.queueItemId ? { ...item, status: args.status } : item
+      );
+      await setCachedData(`cache:carwash_queue:${activeOrgId}`, updatedQueue);
+    }
+  });
+  const { mutate: updateSalonBookingStatus } = useOfflineMutation(api.salon.updateBookingStatus, {
+    offlineOp: { type: "salon_status", mutationName: "api.salon.updateBookingStatus" },
+    onOfflineQueue: async (args) => {
+      const currentBookings = await getCachedData<any[]>(`cache:salon_bookings:${activeOrgId}`) || [];
+      const updated = currentBookings.map((b: any) =>
+        b._id === args.bookingId ? { ...b, status: args.status } : b
+      );
+      await setCachedData(`cache:salon_bookings:${activeOrgId}`, updated);
+    }
+  });
+  const { mutate: updateRestaurantTableStatus } = useOfflineMutation(api.restaurant.updateTableStatus, {
+    offlineOp: { type: "restaurant_table_status", mutationName: "api.restaurant.updateTableStatus" },
+    onOfflineQueue: async (args) => {
+      const currentTables = await getCachedData<any[]>(`cache:restaurant_tables:${activeOrgId}`) || [];
+      const updated = currentTables.map((t: any) =>
+        t._id === args.tableId ? { ...t, status: args.status } : t
+      );
+      await setCachedData(`cache:restaurant_tables:${activeOrgId}`, updated);
+    }
+  });
+  const { mutate: updateRetailFulfillmentStatus } = useOfflineMutation(api.orders.updateFulfillmentStatus, {
+    offlineOp: { type: "order_fulfillment_update", mutationName: "api.orders.updateFulfillmentStatus" },
+    onOfflineQueue: async (args) => {
+      const currentOrders = await getCachedData<any[]>(`cache:orders:${activeOrgId}`) || [];
+      const updated = currentOrders.map((o: any) => {
+        if (o._id === args.orderId) {
+          const isCompleted = args.fulfillmentStatus === "completed" && args.markAsPaid !== false;
+          return {
+            ...o,
+            fulfillmentStatus: args.fulfillmentStatus,
+            status: isCompleted ? "paid" : o.status,
+            amountPaid: isCompleted ? o.total : o.amountPaid,
+            changeGiven: isCompleted ? 0 : o.changeGiven
+          };
+        }
+        return o;
+      });
+      await setCachedData(`cache:orders:${activeOrgId}`, updated);
+    }
+  });
 
   const [checkoutWizardOpen, setCheckoutWizardOpen] = useState(false);
 
@@ -205,7 +252,7 @@ export default function PosHome() {
           await updateRetailFulfillmentStatus({
             organisationId: activeOrgId as any,
             orderId: opsId as any,
-            status: "completed"
+            fulfillmentStatus: "completed"
           });
           showToast("Retail order marked as Delivered & Completed!", "success");
         }

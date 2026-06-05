@@ -35,7 +35,7 @@ interface Product {
   cost?: number;
   qtyAvailable?: number;
   type?: "product" | "service";
-  addons?: { name: string; price: number }[];
+  addons?: { name: string; price: number; cost?: number }[];
   archived?: boolean;
   stockHistory?: Array<{
     type: "addition" | "subtraction" | "correction";
@@ -150,7 +150,7 @@ export default function CatalogScreen() {
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Modifiers Added One-by-One State
-  const [addons, setAddons] = useState<{ name: string; price: number }[]>([]);
+  const [addons, setAddons] = useState<{ name: string; price: number; cost?: number }[]>([]);
   const [newAddonName, setNewAddonName] = useState("");
   const [newAddonCost, setNewAddonCost] = useState("");
   const [newAddonPrice, setNewAddonPrice] = useState("");
@@ -209,9 +209,9 @@ export default function CatalogScreen() {
     setAddons((item.addons || []).map((a: any) => {
       if (typeof a === "string") {
         const m = a.match(/\(\+?R?(\d+(\.\d{1,2})?)/);
-        return { name: a.slice(0, m?.index).trim(), price: m ? parseFloat(m[1]) : 0 };
+        return { name: a.slice(0, m?.index).trim(), price: m ? parseFloat(m[1]) : 0, cost: 0 };
       }
-      return { name: a.name, price: a.price };
+      return { name: a.name, price: a.price, cost: a.cost || 0 };
     }));
     setNewAddonName("");
     setNewAddonCost("");
@@ -623,108 +623,65 @@ export default function CatalogScreen() {
             </Text>
           </View>
         ) : (
-          <View style={{ width: "100%", marginTop: Spacing.md }}>
-            {filteredItems?.map((item, index) => {
-              const isLast = index === filteredItems.length - 1;
-              const cost = item.cost || 0;
-              const price = item.price || 0;
-              const isLowStock = activeTab === "products" && (item.qtyAvailable || 0) < 5;
+          <View style={{ width: "100%", marginTop: Spacing.md, paddingHorizontal: Spacing.lg }}>
+            <Card border style={{ padding: 0, overflow: "hidden", backgroundColor: theme.surface }}>
+              {filteredItems?.map((item, index) => {
+                const isLast = index === filteredItems.length - 1;
+                const price = item.price || 0;
 
-              return (
-                <TouchableOpacity
-                  key={item._id}
-                  activeOpacity={0.7}
-                  onPress={() => handleOpenEdit(item)}
-                  style={{
-                    paddingHorizontal: Spacing.lg,
-                    paddingVertical: Spacing.md,
-                    borderBottomWidth: isLast ? 0 : 1,
-                    borderBottomColor: theme.border,
-                    opacity: item.archived ? 0.6 : 1,
-                  }}
-                >
-                  <View row justify="space-between" align="center">
-                    <View row align="center" gap="sm" style={{ flex: 1 }}>
-                      <View centered rounded="lg" style={{ 
-                        width: 36, 
-                        height: 36, 
-                        backgroundColor: item.archived 
-                          ? (isDark ? "#384252" : "#F3F4F6")
-                          : item.type === "service" 
-                            ? (isDark ? "#312E81" : "#EEF2FF") 
-                            : (isDark ? "#064E3B" : "#D1FAE5")
-                      }}>
-                        {item.type === "service" ? (
-                          <Sparkles size={16} color={item.archived ? theme.textMuted : "#6366F1"} />
-                        ) : (
-                          <Package size={16} color={item.archived ? theme.textMuted : "#10B981"} />
-                        )}
-                      </View>
-                      <View style={{ flex: 1, marginRight: Spacing.sm }}>
-                        <View row align="center" gap="xs">
-                          <Text variant="bodySm" weight="bold">{item.name}</Text>
-                        </View>
-                        {item.description ? (
-                          <Text variant="caption" color="textSecondary" numberOfLines={1}>
-                            {item.description}
-                          </Text>
-                        ) : null}
-                      </View>
-                    </View>
-
-                    <View row align="center" gap="xs">
-                      <View style={{ alignItems: "flex-end", marginRight: Spacing.xs }}>
-                        <Text variant="body" weight="bold" color="primaryText">
-                          {formatCurrency(price)}
-                        </Text>
-                        
-                        <View row gap="xs" align="center" style={{ marginTop: 2 }}>
-                          {item.archived ? (
-                            <View bg="panel" rounded="full" paddingX="xs" style={{ backgroundColor: theme.errorLight }}>
-                              <Text variant="caption" color="error" weight="bold" style={{ fontSize: 7 }}>
-                                ARCHIVED
-                              </Text>
-                            </View>
-                          ) : item.type === "product" ? (
-                            <View 
-                              paddingX="xs" 
-                              rounded="full" 
-                              style={{ backgroundColor: isLowStock ? theme.errorLight : theme.successLight }}
-                            >
-                              <Text 
-                                variant="caption" 
-                                weight="bold" 
-                                style={{ 
-                                  color: isLowStock ? theme.error : theme.successText, 
-                                  fontSize: 7, 
-                                }}
-                              >
-                                {isLowStock ? "Few left" : "In Stock"}: {item.qtyAvailable || 0}
-                              </Text>
-                            </View>
+                return (
+                  <TouchableOpacity
+                    key={item._id}
+                    activeOpacity={0.7}
+                    onPress={() => handleOpenEdit(item)}
+                    style={{
+                      paddingHorizontal: Spacing.md,
+                      paddingVertical: Spacing.md,
+                      borderBottomWidth: isLast ? 0 : 1,
+                      borderBottomColor: theme.border,
+                      opacity: item.archived ? 0.6 : 1,
+                    }}
+                  >
+                    <View row justify="space-between" align="center">
+                      <View row align="center" gap="sm" style={{ flex: 1 }}>
+                        <View centered rounded="lg" style={{ 
+                          width: 36, 
+                          height: 36, 
+                          backgroundColor: item.archived 
+                            ? (isDark ? "#384252" : "#F3F4F6")
+                            : item.type === "service" 
+                              ? (isDark ? "#312E81" : "#EEF2FF") 
+                              : (isDark ? "#064E3B" : "#D1FAE5")
+                        }}>
+                          {item.type === "service" ? (
+                            <Sparkles size={16} color={item.archived ? theme.textMuted : "#6366F1"} />
                           ) : (
-                            <View bg="panel" rounded="full" paddingX="xs">
-                              <Text variant="caption" color="textSecondary" weight="bold" style={{ fontSize: 7 }}>
-                                SERVICE
-                              </Text>
-                            </View>
-                          )}
-
-                          {item.addons && item.addons.length > 0 && (
-                            <View bg="panel" rounded="full" paddingX="xs">
-                              <Text variant="caption" color="textMuted" style={{ fontSize: 7 }}>
-                                {item.addons.length} extras
-                              </Text>
-                            </View>
+                            <Package size={16} color={item.archived ? theme.textMuted : "#10B981"} />
                           )}
                         </View>
+                        <View style={{ flex: 1, marginRight: Spacing.sm }}>
+                          <Text variant="bodySm" weight="bold">
+                            {item.name}{item.archived ? " (Archived)" : ""}
+                          </Text>
+                          <Text variant="caption" color="textSecondary">
+                            {item.type === "product" ? `Stock: ${item.qtyAvailable || 0}` : "Service"}
+                          </Text>
+                        </View>
                       </View>
-                      <ChevronRight size={16} color={theme.textMuted} />
+
+                      <View row align="center" gap="xs">
+                        <View style={{ alignItems: "flex-end", marginRight: Spacing.xs }}>
+                          <Text variant="body" weight="bold" color="primaryText">
+                            {formatCurrency(price)}
+                          </Text>
+                        </View>
+                        <ChevronRight size={16} color={theme.textMuted} />
+                      </View>
                     </View>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
+                  </TouchableOpacity>
+                );
+              })}
+            </Card>
           </View>
         )}
       </ScrollView>
@@ -832,7 +789,9 @@ export default function CatalogScreen() {
                               gap: 6
                             }}
                           >
-                            <Text variant="caption" color="text" style={{ fontSize: 11 }}>{addon.name} (+{formatCurrency(addon.price, { compact: true })})</Text>
+                            <Text variant="caption" color="text" style={{ fontSize: 11 }}>
+                              {addon.name} (+{formatCurrency(addon.price, { compact: true })} | Cost: R{addon.cost || 0} | Profit: R{(addon.price - (addon.cost || 0)).toFixed(2)})
+                            </Text>
                             <TouchableOpacity onPress={() => setAddons(addons.filter((_, idx) => idx !== index))}>
                               <X size={12} color={theme.error} />
                             </TouchableOpacity>
@@ -1066,11 +1025,12 @@ export default function CatalogScreen() {
         >
           <View 
             flex 
-            centered 
             style={{ 
               backgroundColor: "rgba(0,0,0,0.5)", 
               padding: Spacing.lg,
-              paddingBottom: 120
+              justifyContent: "flex-start",
+              alignItems: "center",
+              paddingTop: Platform.OS === "ios" ? 120 : 80
             }}
           >
             <Card 
@@ -1225,11 +1185,12 @@ export default function CatalogScreen() {
         >
           <View 
             flex 
-            centered 
             style={{ 
               backgroundColor: "rgba(0,0,0,0.5)", 
               padding: Spacing.lg,
-              paddingBottom: 120
+              justifyContent: "flex-start",
+              alignItems: "center",
+              paddingTop: Platform.OS === "ios" ? 120 : 80
             }}
           >
             <Card 
@@ -1323,7 +1284,8 @@ export default function CatalogScreen() {
                               return;
                             }
                             const prc = parseFloat(newAddonPrice) || 0;
-                            setAddons([...addons, { name: newAddonName.trim(), price: prc }]);
+                            const cst = parseFloat(newAddonCost) || 0;
+                            setAddons([...addons, { name: newAddonName.trim(), price: prc, cost: cst }]);
                             setNewAddonName("");
                             setNewAddonCost("");
                             setNewAddonPrice("");

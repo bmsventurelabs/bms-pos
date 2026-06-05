@@ -263,7 +263,7 @@ export const CustomerSelector: React.FC<CustomerSelectorProps> = ({
                         ]}
                       >
                         <View row align="center" gap="sm">
-                          <Avatar name={customer.name} size="xs" />
+                          <Avatar name={customer.name} size="sm" />
                           <View>
                             <Text variant="bodySm" weight="bold">
                               {customer.name}

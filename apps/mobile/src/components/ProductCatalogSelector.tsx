@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from "react";
-import { StyleSheet, ScrollView, TouchableOpacity, Grid, Dimensions, ActivityIndicator, Image } from "react-native";
+import { StyleSheet, ScrollView, TouchableOpacity, Dimensions, ActivityIndicator, Image } from "react-native";
 import { Search, Plus, Minus, Check, Tag, ChevronRight, Sparkles, Layers, Package } from "lucide-react-native";
 import Animated, { useSharedValue, useAnimatedStyle, withSpring } from "react-native-reanimated";
 import { View } from "./ui/View";
@@ -21,16 +21,17 @@ const normalizeAddon = (a: any): Addon => {
     const priceRegex = /\(\+?R?(\d+(\.\d{1,2})?)/;
     const match = a.match(priceRegex);
     if (match) {
-      return { name: a.slice(0, match.index).trim(), price: parseFloat(match[1]) };
+      return { name: a.slice(0, match.index).trim(), price: parseFloat(match[1]), cost: 0 };
     }
-    return { name: a, price: 0 };
+    return { name: a, price: 0, cost: 0 };
   }
-  return { name: a.name, price: a.price };
+  return { name: a.name, price: a.price, cost: a.cost || 0 };
 };
 
 export interface Addon {
   name: string;
   price: number;
+  cost?: number;
 }
 
 export interface Product {
@@ -336,6 +337,11 @@ export const ProductCatalogSelector: React.FC<ProductCatalogSelectorProps> = ({
                     </View>
                     <Text variant="caption" color="textSecondary" weight="medium">
                       {formatCurrency(product.price)}
+                      {product.cost !== undefined && product.cost > 0 && (
+                        <Text variant="caption" color="textMuted" style={{ fontSize: 10 }}>
+                          {" • "}Cost: {formatCurrency(product.cost)} (Margin: {product.price > 0 ? Math.round(((product.price - product.cost) / product.price) * 100) : 0}%)
+                        </Text>
+                      )}
                     </Text>
                   </View>
 
@@ -499,9 +505,16 @@ export const ProductCatalogSelector: React.FC<ProductCatalogSelectorProps> = ({
                         >
                           {isSelected && <Check size={10} color="white" />}
                         </View>
-                        <Text variant="bodySm" weight="medium">
-                          {addon.name}
-                        </Text>
+                        <View>
+                          <Text variant="bodySm" weight="medium">
+                            {addon.name}
+                          </Text>
+                          {addon.cost !== undefined && addon.cost > 0 && (
+                            <Text variant="caption" color="textMuted" style={{ fontSize: 10, marginTop: 2 }}>
+                              Cost: {formatCurrency(addon.cost)} • Margin: {addon.price > 0 ? Math.round(((addon.price - addon.cost) / addon.price) * 100) : 0}%
+                            </Text>
+                          )}
+                        </View>
                       </View>
                       {addon.price > 0 && (
                         <Text variant="caption" color="textSecondary" weight="medium">

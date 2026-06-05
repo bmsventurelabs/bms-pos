@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
 import * as SecureStore from "expo-secure-store";
-import { useQuery, useConvexAuth } from "convex/react";
+import { useQuery, useConvexAuth, useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
+import { getCachedData, setCachedData, removeCachedData } from "../lib/storage";
 
 const SECURE_STORE_KEY = "bms_active_organisation_id";
 
@@ -11,6 +12,7 @@ export interface Membership {
   logoUrl?: string;
   role: string;
   businessType?: string;
+  orderChannels?: any[];
 }
 
 interface OrganizationContextType {
@@ -27,17 +29,67 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
   const { isAuthenticated, isLoading: isAuthLoading } = useConvexAuth();
   
   // Fetch user memberships from Convex
-  const memberships = useQuery(api.organisations.myMemberships);
+  const membershipsQuery = useQuery(api.organisations.myMemberships);
+  
+  // Fetch user profile from Convex
+  const currentUser = useQuery(api.users.viewer);
+
+  // Mutation to update user's last active organisation
+  const updateLastActiveOrg = useMutation(api.users.updateLastActiveOrg);
+  
+  // Local state for cached memberships
+  const [cachedMemberships, setCachedMemberships] = useState<Membership[] | null>(null);
+  const [isCacheLoading, setIsCacheLoading] = useState(true);
   
   const [activeOrgId, setActiveOrgIdState] = useState<string | null>(null);
   const [isStoreLoading, setIsStoreLoading] = useState(true);
 
-  // Load selected organisation ID from SecureStore on launch
+  // Load cached memberships on mount/auth changes
+  useEffect(() => {
+    async function loadCachedMemberships() {
+      try {
+        const cached = await getCachedData<Membership[]>("cache:my_memberships");
+        if (cached) {
+          setCachedMemberships(cached);
+        }
+      } catch (error) {
+        console.warn("Failed to load cached memberships:", error);
+      } finally {
+        setIsCacheLoading(false);
+      }
+    }
+    
+    if (isAuthenticated) {
+      loadCachedMemberships();
+    } else {
+      setIsCacheLoading(false);
+    }
+  }, [isAuthenticated]);
+
+  // Update cached memberships in AsyncStorage when query returns successfully
+  useEffect(() => {
+    if (membershipsQuery !== undefined) {
+      setCachedMemberships(membershipsQuery);
+      setCachedData("cache:my_memberships", membershipsQuery).catch((error) => {
+        console.warn("Failed to cache memberships:", error);
+      });
+    }
+  }, [membershipsQuery]);
+
+  // Load active organisation from user profile on login/refresh
+  useEffect(() => {
+    if (isAuthenticated && currentUser?.lastActiveOrganisationId) {
+      setActiveOrgIdState(currentUser.lastActiveOrganisationId);
+      SecureStore.setItemAsync(SECURE_STORE_KEY, currentUser.lastActiveOrganisationId).catch(() => {});
+    }
+  }, [currentUser, isAuthenticated]);
+
+  // Load selected organisation ID from SecureStore on launch (if not set by currentUser yet)
   useEffect(() => {
     async function loadActiveOrg() {
       try {
         const storedId = await SecureStore.getItemAsync(SECURE_STORE_KEY);
-        if (storedId) {
+        if (storedId && !activeOrgId) {
           setActiveOrgIdState(storedId);
         }
       } catch (error) {
@@ -54,15 +106,21 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
     }
   }, [isAuthenticated]);
 
-  // Update SecureStore and state when active ID changes
+  // Update SecureStore, database and state when active ID changes
   const setActiveOrgId = async (id: string) => {
     try {
       await SecureStore.setItemAsync(SECURE_STORE_KEY, id);
       setActiveOrgIdState(id);
+      if (isAuthenticated) {
+        await updateLastActiveOrg({ organisationId: id });
+      }
     } catch (error) {
-      console.warn("Failed to save active organisation to SecureStore:", error);
+      console.warn("Failed to save active organisation:", error);
     }
   };
+
+  // Derive resolved memberships
+  const memberships = membershipsQuery !== undefined ? membershipsQuery : (cachedMemberships || []);
 
   // Determine active organisation.
   // Falls back to the first available membership if the stored ID is not found or invalid
@@ -79,19 +137,25 @@ export function OrganizationProvider({ children }: { children: React.ReactNode }
     }
   }
 
-  // Clear context state if user logs out
+  // Clear context state and cache if user logs out
   useEffect(() => {
     if (!isAuthLoading && !isAuthenticated) {
       setActiveOrgIdState(null);
+      setCachedMemberships(null);
+      removeCachedData("cache:my_memberships").catch(() => {});
     }
   }, [isAuthenticated, isAuthLoading]);
 
-  const isLoading = isAuthLoading || isStoreLoading || (isAuthenticated && memberships === undefined);
+  const isLoading = 
+    isAuthLoading || 
+    isStoreLoading || 
+    isCacheLoading || 
+    (isAuthenticated && membershipsQuery === undefined && !cachedMemberships);
 
   return (
     <OrganizationContext.Provider
       value={{
-        memberships: memberships || [],
+        memberships,
         activeOrg,
         activeOrgId: activeOrg?.organisationId || null,
         setActiveOrgId,

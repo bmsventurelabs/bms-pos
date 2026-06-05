@@ -35,7 +35,7 @@ export const listQueue = query({
     const queueItems = await ctx.db
       .query("carWashQueue")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
-      .collect();
+      .take(200);
 
     const results = [];
     for (const item of queueItems) {
@@ -74,7 +74,7 @@ export const listBays = query({
     return await ctx.db
       .query("carWashBays")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
-      .collect();
+      .take(200);
   },
 });
 
@@ -277,7 +277,7 @@ export const seedBays = mutation({
     const existing = await ctx.db
       .query("carWashBays")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
-      .collect();
+      .take(200);
 
     if (existing.length === 0) {
       await ctx.db.insert("carWashBays", {

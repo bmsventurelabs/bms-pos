@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import { Avatar } from "@/components/ui/Avatar";
+import { StepProgress } from "@/components/ui/StepProgress";
 import { formatPhoneNumber, formatCurrency } from "@/lib/formatters";
 import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
@@ -58,24 +59,30 @@ export interface CheckoutConfig {
 }
 
 const renderKanbanColumn = (title: string, items: any[], status: string, theme: any, isDark: boolean, onCardPress: (item: any) => void) => {
-  let statusLabel = "QUEUE";
-  let badgeBg = "#000000";
-  let badgeText = "white";
   let columnBg = isDark ? "#334155" : "#E5E7EB";
-  let headerTextColor = theme.text;
-  let emptyTextColor = theme.textMuted;
-  if (status === "queue") { statusLabel = "QUEUE"; }
-  else if (status === "progress") { statusLabel = "WASHING"; columnBg = isDark ? "#7C2D12" : "#EA580C"; headerTextColor = "white"; emptyTextColor = "white"; }
-  else if (status === "completed") { statusLabel = "DONE"; columnBg = isDark ? "#14532D" : "#16A34A"; headerTextColor = "white"; emptyTextColor = "white"; }
-  else if (status === "collected") { statusLabel = "COLLECTED"; columnBg = isDark ? "#3B0764" : "#9333EA"; headerTextColor = "white"; emptyTextColor = "white"; }
+  const headerTextColor = "white";
+  const emptyTextColor = "white";
+
+  if (status === "queue") { 
+    columnBg = isDark ? "#1E293B" : "#64748B"; 
+  }
+  else if (status === "progress") { 
+    columnBg = isDark ? "#1E1B4B" : "#6366F1"; 
+  }
+  else if (status === "completed") { 
+    columnBg = isDark ? "#451A03" : "#D97706"; 
+  }
+  else if (status === "collected") { 
+    columnBg = isDark ? "#064E3B" : "#059669"; 
+  }
 
   return (
     <View bg="panel" rounded="2xl" padding="md" style={[styles.kanbanColumn, { backgroundColor: columnBg }]}>
-      <View row align="center" justify="space-between" style={{ marginBottom: Spacing.md }}>
-        <Text variant="bodySm" weight="bold" style={{ color: headerTextColor, paddingLeft: Spacing.xs }}>{title} ({items.length})</Text>
-        <View rounded="full" paddingX="sm" paddingY="xs" style={{ backgroundColor: badgeBg }}>
-          <Text variant="caption" weight="bold" style={{ fontSize: 9, color: badgeText, textTransform: "uppercase" }}>{statusLabel}</Text>
-        </View>
+      <View style={{ marginBottom: Spacing.md, paddingLeft: Spacing.xs }}>
+        <Text variant="bodySm" weight="bold" style={{ color: headerTextColor }}>{title}</Text>
+        <Text variant="caption" style={{ color: emptyTextColor, opacity: 0.8, marginTop: 2 }}>
+          {items.length} {items.length === 1 ? "item" : "items"}
+        </Text>
       </View>
       <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md, paddingBottom: Spacing.xl }} style={{ flex: 1 }}>
         {items.length === 0 ? (
@@ -439,19 +446,11 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
             <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
               <View flex style={{ minHeight: 400 }}>
                 {/* Progress Bar at the top alone inside a grey div with top roundness */}
-                <View style={{ backgroundColor: theme.panel, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: Spacing.md, paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: theme.border }}>
-                  <View row align="center" gap="sm" style={{ paddingHorizontal: Spacing.xs }}>
-                    {([1, 2, 3] as const).map((s) => {
-                      const isActive = addStep >= s;
-                      const label = s === 1 ? "Customer" : s === 2 ? "Vehicle" : "Service";
-                      return (
-                        <View key={s} flex style={{ gap: 4 }}>
-                          <View style={{ height: 3, borderRadius: Radius.full, backgroundColor: isActive ? theme.primary : theme.border }} />
-                          <Text variant="caption" weight="bold" color={isActive ? "primaryText" : "textMuted"} style={{ fontSize: 9, textAlign: "center" }}>{label}</Text>
-                        </View>
-                      );
-                    })}
-                  </View>
+                <View style={{ backgroundColor: theme.panel, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md, borderBottomWidth: 1, borderBottomColor: theme.border }}>
+                  <StepProgress
+                    steps={["Customer", "Vehicle", "Service"]}
+                    currentStep={addStep - 1}
+                  />
                 </View>
 
                 {/* Modal content body padded */}
@@ -568,51 +567,52 @@ const CarWashOps = forwardRef<{ openAddVehicle: () => void }, { onCheckout: (con
                   } catch (err: any) { showToast(err.message || "Failed to register customer", "error"); }
                   finally { setIsSavingCustomer(false); }
                 }} isSubmitting={isSavingCustomer} />
-              </View>
-            </KeyboardAvoidingView>
-          </View>
-        </Modal>
 
-        {/* Register Vehicle Modal */}
-        <Modal
-          visible={isRegisteringVehicle}
-          animationType="slide"
-          transparent={false}
-          presentationStyle="pageSheet"
-          onRequestClose={() => setIsRegisteringVehicle(false)}
-        >
-          <View flex style={{ backgroundColor: theme.background, padding: Spacing.lg }}>
-            <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ width: "100%", flex: 1 }}>
-              <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
-                <Text variant="body" weight="bold">Register Vehicle</Text>
-                <TouchableOpacity activeOpacity={0.7} onPress={() => setIsRegisteringVehicle(false)} style={{ backgroundColor: theme.panel, width: 28, height: 28, borderRadius: Radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border }}>
-                  <X size={14} color={theme.text} />
-                </TouchableOpacity>
-              </View>
-              <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md, paddingTop: Spacing.md }}>
-                <Input label="License Plate" placeholder="e.g. GP 452 GP" value={vehiclePlateInput} onChangeText={(val) => setVehiclePlateInput(formatLicensePlate(val))} autoCapitalize="characters" />
-                <Input label="Vehicle Model" placeholder="e.g. Toyota Hilux" value={vehicleModelInput} onChangeText={(val) => setVehicleModelInput(capitalizeWords(val))} />
-              </ScrollView>
-              <View row gap="sm" style={{ marginTop: Spacing.sm }}>
-                <Button variant="soft" color="neutral" label="Cancel" style={{ flex: 1, borderRadius: Radius.xl }} onPress={() => setIsRegisteringVehicle(false)} />
-                <Button variant="solid" color="primary" loading={isSubmitting} label="Confirm" style={{ flex: 2, borderRadius: Radius.xl }} onPress={async () => {
-                  const plate = formatLicensePlate(vehiclePlateInput);
-                  if (!plate) { showToast("Please enter a valid license plate", "error"); return; }
-                  const model = capitalizeWords(vehicleModelInput.trim());
-                  if (!model) { showToast("Please enter a vehicle model", "error"); return; }
-                  setVehiclePlate(plate); setVehicleModel(model); setVehiclePlateInput(""); setVehicleModelInput(""); setIsRegisteringVehicle(false);
-                  if (selectedCustomerId && selectedCustomerId !== "anonymous") {
-                    try {
-                      const customerObj = customers?.find(c => c._id === selectedCustomerId);
-                      const currentVehicles = customerObj?.vehicles || [];
-                      if (!currentVehicles.some((v: any) => formatLicensePlate(v.plate) === plate)) {
-                        const updatedVehicles = [...currentVehicles, { plate, model }];
-                        await updateCustomer({ organisationId: activeOrgId as any, customerId: selectedCustomerId as any, name: customerObj.name, phone: customerObj.phone, email: customerObj.email, vehicles: updatedVehicles });
-                        showToast(`Vehicle ${plate} registered & linked to ${customerObj.name}!`, "success");
-                      }
-                    } catch (err: any) { console.warn("Failed to automatically link vehicle:", err); }
-                  } else showToast(`Vehicle ${plate} set for anonymous checkout!`, "success");
-                }} />
+                {/* Register Vehicle Modal (nested popup dialog to ensure visibility on top of parent modal) */}
+                <Modal
+                  visible={isRegisteringVehicle}
+                  animationType="fade"
+                  transparent={true}
+                  onRequestClose={() => setIsRegisteringVehicle(false)}
+                >
+                  <View flex style={{ flex: 1, backgroundColor: "rgba(0, 0, 0, 0.6)", justifyContent: "flex-start", alignItems: "center", padding: Spacing.lg, paddingTop: Platform.OS === "ios" ? 120 : 80 }}>
+                    <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ width: "100%", maxWidth: 450 }}>
+                      <View style={{ backgroundColor: theme.surface, borderRadius: Radius.xl, padding: Spacing.lg, borderWidth: 1, borderColor: theme.border, gap: Spacing.md, shadowColor: "#000000", shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.15, shadowRadius: 12, elevation: 5 }}>
+                        <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
+                          <Text variant="body" weight="bold">Register Vehicle</Text>
+                          <TouchableOpacity activeOpacity={0.7} onPress={() => setIsRegisteringVehicle(false)} style={{ backgroundColor: theme.panel, width: 28, height: 28, borderRadius: Radius.full, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: theme.border }}>
+                            <X size={14} color={theme.text} />
+                          </TouchableOpacity>
+                        </View>
+                        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: Spacing.md }} style={{ maxHeight: 300 }}>
+                          <Input label="License Plate" placeholder="e.g. GP 452 GP" value={vehiclePlateInput} onChangeText={(val) => setVehiclePlateInput(formatLicensePlate(val))} autoCapitalize="characters" />
+                          <Input label="Vehicle Model" placeholder="e.g. Toyota Hilux" value={vehicleModelInput} onChangeText={(val) => setVehicleModelInput(capitalizeWords(val))} />
+                        </ScrollView>
+                        <View row gap="sm" style={{ marginTop: Spacing.sm }}>
+                          <Button variant="soft" color="neutral" label="Cancel" style={{ flex: 1, borderRadius: Radius.xl }} onPress={() => setIsRegisteringVehicle(false)} />
+                          <Button variant="solid" color="primary" loading={isSubmitting} label="Confirm" style={{ flex: 2, borderRadius: Radius.xl }} onPress={async () => {
+                            const plate = formatLicensePlate(vehiclePlateInput);
+                            if (!plate) { showToast("Please enter a valid license plate", "error"); return; }
+                            const model = capitalizeWords(vehicleModelInput.trim());
+                            if (!model) { showToast("Please enter a vehicle model", "error"); return; }
+                            setVehiclePlate(plate); setVehicleModel(model); setVehiclePlateInput(""); setVehicleModelInput(""); setIsRegisteringVehicle(false);
+                            if (selectedCustomerId && selectedCustomerId !== "anonymous") {
+                              try {
+                                const customerObj = customers?.find(c => c._id === selectedCustomerId);
+                                const currentVehicles = customerObj?.vehicles || [];
+                                if (!currentVehicles.some((v: any) => formatLicensePlate(v.plate) === plate)) {
+                                  const updatedVehicles = [...currentVehicles, { plate, model }];
+                                  await updateCustomer({ organisationId: activeOrgId as any, customerId: selectedCustomerId as any, name: customerObj.name, phone: customerObj.phone, email: customerObj.email, vehicles: updatedVehicles });
+                                  showToast(`Vehicle ${plate} registered & linked to ${customerObj.name}!`, "success");
+                                }
+                              } catch (err: any) { console.warn("Failed to automatically link vehicle:", err); }
+                            } else showToast(`Vehicle ${plate} set for anonymous checkout!`, "success");
+                          }} />
+                        </View>
+                      </View>
+                    </KeyboardAvoidingView>
+                  </View>
+                </Modal>
               </View>
             </KeyboardAvoidingView>
           </View>

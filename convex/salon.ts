@@ -39,7 +39,7 @@ export const listBookings = query({
     const bookings = await ctx.db
       .query("salonBookings")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
-      .collect();
+      .take(200);
 
     const results = [];
     for (const booking of bookings) {

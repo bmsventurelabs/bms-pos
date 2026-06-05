@@ -1,13 +1,14 @@
 import React, { useState, useMemo } from "react";
 import { formatCurrency } from "@/lib/formatters";
-import { StyleSheet, ScrollView, TouchableOpacity, Share, Linking, ActivityIndicator, Modal } from "react-native";
+import { StyleSheet, ScrollView, TouchableOpacity, Share, Linking, ActivityIndicator, Modal, Platform } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useQuery, useMutation } from "convex/react";
+// No longer importing useQuery/useMutation from convex/react as they are not used.
 import { useRouter } from "expo-router";
 import { 
   Receipt as ReceiptIcon, Calendar, UserCheck, ChevronDown, ChevronUp, ChevronRight, 
   Share2, Mail, Send, Check, Users, RefreshCw, MessageSquare, ShoppingCart, Package, Store, Clock, X, Settings
 } from "lucide-react-native";
+import { getChannelConfig } from "../../components/ops/opsHelpers";
 
 // UI System Components & Theme
 import { View } from "@/components/ui/View";
@@ -20,6 +21,7 @@ import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
 import { useOrganization } from "@/context/OrganizationContext";
 import { api } from "../../../../../convex/_generated/api";
+import { useOfflineQuery } from "@/hooks/useOfflineQuery";
 import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { useConnection } from "@/context/ConnectionContext";
 import { useSync } from "@/context/SyncContext";
@@ -55,24 +57,28 @@ export default function HistoryScreen() {
   const [emailModalOpen, setEmailModalOpen] = useState(false);
 
   // --- Convex Hooks ---
-  const ordersList = useQuery(
+  const { data: ordersList } = useOfflineQuery<any[]>(
     api.orders.list,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:orders:${activeOrgId}`
   );
 
-  const members = useQuery(
+  const { data: members } = useOfflineQuery<any[]>(
     api.organisations.listMembers,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:members:${activeOrgId}`
   );
 
-  const orgDetails = useQuery(
+  const { data: orgDetails } = useOfflineQuery<any>(
     api.organisations.get,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:org_details:${activeOrgId}`
   );
 
-  const customers = useQuery(
+  const { data: customers } = useOfflineQuery<any[]>(
     api.customers.list,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:customers:${activeOrgId}`
   );
 
   // Memoized offline orders with client-resolved customer names
@@ -179,29 +185,19 @@ export default function HistoryScreen() {
   };
 
   const getOrderSourceIcon = (source?: string, method?: string) => {
-    switch (source) {
-      case "whatsapp":
-        return <MessageSquare size={16} color="#10B981" />;
-      case "ecommerce":
-        return <ShoppingCart size={16} color="#6366F1" />;
-      case "marketplace":
-        return <Package size={16} color="#F59E0B" />;
-      default:
-        return <Store size={16} color={method === "cash" ? theme.success : theme.primary} />;
+    if (!source || source === "pos") {
+      return <Store size={16} color={method === "cash" ? theme.success : theme.primary} />;
     }
+    const config = getChannelConfig(source, isDark, (activeOrg as any)?.orderChannels, 16);
+    return config.icon;
   };
 
   const getOrderSourceBg = (source?: string, method?: string) => {
-    switch (source) {
-      case "whatsapp":
-        return isDark ? "#064E3B" : "#D1FAE5";
-      case "ecommerce":
-        return isDark ? "#312E81" : "#E0E7FF";
-      case "marketplace":
-        return isDark ? "#78350F" : "#FEF3C7";
-      default:
-        return method === "cash" ? "successLight" : "primaryLight";
+    if (!source || source === "pos") {
+      return method === "cash" ? theme.successLight : theme.primaryLight;
     }
+    const config = getChannelConfig(source, isDark, (activeOrg as any)?.orderChannels, 16);
+    return config.bgColor;
   };
 
   // --- Date filtering calculations ---
@@ -332,110 +328,112 @@ export default function HistoryScreen() {
               </Card>
             </View>
           ) : (
-            <View>
-              {displayOrders.map((order, index) => {
-                const dateStr = new Date(order.localCreatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-                const dateDay = new Date(order.localCreatedAt).toLocaleDateString([], { month: 'short', day: 'numeric' });
-                const isPaid = order.status === "paid";
-                const isRefunded = order.status === "refunded";
-                const isLast = index === displayOrders.length - 1;
+            <View style={{ paddingHorizontal: Spacing.lg }}>
+              <Card border style={{ padding: 0, overflow: "hidden", backgroundColor: theme.surface }}>
+                {displayOrders.map((order, index) => {
+                  const dateStr = new Date(order.localCreatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                  const dateDay = new Date(order.localCreatedAt).toLocaleDateString([], { month: 'short', day: 'numeric' });
+                  const isPaid = order.status === "paid";
+                  const isRefunded = order.status === "refunded";
+                  const isLast = index === displayOrders.length - 1;
 
-                return (
-                  <TouchableOpacity 
-                    key={order._id} 
-                    activeOpacity={0.7} 
-                    onPress={() => {
-                      setSelectedOrderForSheet(order);
-                      setEmailSent(false);
-                      setEmailInput(order.customerEmail || "");
-                    }}
-                    style={{ 
-                      paddingHorizontal: Spacing.lg, 
-                      paddingVertical: Spacing.md,
-                      borderBottomWidth: isLast ? 0 : 1, 
-                      borderBottomColor: theme.border,
-                    }}
-                  >
-                    <View row justify="space-between" align="center">
-                      <View row align="center" gap="sm">
-                        <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: getOrderSourceBg(order.orderSource, order.paymentMethod) }}>
-                          {getOrderSourceIcon(order.orderSource, order.paymentMethod)}
-                        </View>
-                        <View>
-                          <View row align="center" gap="xs">
-                            <Text variant="bodySm" weight="bold">Order #{order._id.substring(order._id.length - 4).toUpperCase()}</Text>
-                            {order.orderSource && order.orderSource !== "pos" && (
-                              <Text variant="caption" weight="bold" color="textSecondary" style={{ fontSize: 9 }}>
-                                ({order.orderSource === "whatsapp" ? "WhatsApp" : order.orderSource === "ecommerce" ? "WooCommerce" : "Takealot"})
-                              </Text>
-                            )}
+                  return (
+                    <TouchableOpacity 
+                      key={order._id} 
+                      activeOpacity={0.7} 
+                      onPress={() => {
+                        setSelectedOrderForSheet(order);
+                        setEmailSent(false);
+                        setEmailInput(order.customerEmail || "");
+                      }}
+                      style={{ 
+                        paddingHorizontal: Spacing.md, 
+                        paddingVertical: Spacing.md,
+                        borderBottomWidth: isLast ? 0 : 1, 
+                        borderBottomColor: theme.border,
+                      }}
+                    >
+                      <View row justify="space-between" align="center">
+                        <View row align="center" gap="sm">
+                          <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: getOrderSourceBg(order.orderSource, order.paymentMethod) }}>
+                            {getOrderSourceIcon(order.orderSource, order.paymentMethod)}
                           </View>
-                          <Text variant="caption" color="textSecondary">
-                            {dateDay}, {dateStr} • {order.paymentMethod.toUpperCase()}
-                          </Text>
-                        </View>
-                      </View>
-                      <View row align="center" gap="xs">
-                        <View style={{ alignItems: "flex-end", marginRight: Spacing.xs }}>
-                          <Text variant="body" weight="bold" color={isPaid ? "successText" : isRefunded ? "error" : "warningText"}>
-                            {formatCurrency(order.total)}
-                          </Text>
-                          {order.status === "pending_sync" ? (
-                            <View style={{ marginTop: 2, flexDirection: "row", alignItems: "center", gap: 2 }}>
-                              <RefreshCw size={12} color={theme.warning} />
-                            </View>
-                          ) : (
-                            <View style={{ flexDirection: "row", gap: 4, marginTop: 2 }}>
-                              {order.status === "open" && (
-                                <View 
-                                  rounded="full" 
-                                  paddingX="xs" 
-                                  style={{ backgroundColor: theme.warningLight }}
-                                >
-                                  <Text 
-                                    variant="caption" 
-                                    weight="bold" 
-                                    style={{ fontSize: 7, color: theme.warning }}
-                                  >
-                                    UNPAID
-                                  </Text>
-                                </View>
+                          <View>
+                            <View row align="center" gap="xs">
+                              <Text variant="bodySm" weight="bold">Order #{order._id.substring(order._id.length - 4).toUpperCase()}</Text>
+                              {order.orderSource && order.orderSource !== "pos" && (
+                                <Text variant="caption" weight="bold" color="textSecondary" style={{ fontSize: 9 }}>
+                                  ({getChannelConfig(order.orderSource, isDark, (activeOrg as any)?.orderChannels).label})
+                                </Text>
                               )}
-                              {order.fulfillmentStatus && (
-                                <View 
-                                  rounded="full" 
-                                  paddingX="xs" 
-                                  style={{ 
-                                    backgroundColor: order.fulfillmentStatus === "completed" ? theme.successLight 
-                                      : order.fulfillmentStatus === "pending" ? (isDark ? "#384252" : "#E2E8F0")
-                                      : order.fulfillmentStatus === "preparing" ? (isDark ? "#312E81" : "#EEF2FF")
-                                      : (isDark ? "#78350F" : "#FEF3C7"),
-                                  }}
-                                >
-                                  <Text 
-                                    variant="caption" 
-                                    weight="bold" 
+                            </View>
+                            <Text variant="caption" color="textSecondary">
+                              {dateDay}, {dateStr} • {order.paymentMethod.toUpperCase()}
+                            </Text>
+                          </View>
+                        </View>
+                        <View row align="center" gap="xs">
+                          <View style={{ alignItems: "flex-end", marginRight: Spacing.xs }}>
+                            <Text variant="body" weight="bold" color={isPaid ? "successText" : isRefunded ? "error" : "warningText"}>
+                              {formatCurrency(order.total)}
+                            </Text>
+                            {order.status === "pending_sync" ? (
+                              <View style={{ marginTop: 2, flexDirection: "row", alignItems: "center", gap: 2 }}>
+                                <RefreshCw size={12} color={theme.warning} />
+                              </View>
+                            ) : (
+                              <View style={{ flexDirection: "row", gap: 4, marginTop: 2 }}>
+                                {order.status === "open" && (
+                                  <View 
+                                    rounded="full" 
+                                    paddingX="xs" 
+                                    style={{ backgroundColor: theme.warningLight }}
+                                  >
+                                    <Text 
+                                      variant="caption" 
+                                      weight="bold" 
+                                      style={{ fontSize: 7, color: theme.warning }}
+                                    >
+                                      UNPAID
+                                    </Text>
+                                  </View>
+                                )}
+                                {order.fulfillmentStatus && (
+                                  <View 
+                                    rounded="full" 
+                                    paddingX="xs" 
                                     style={{ 
-                                      fontSize: 7, 
-                                      color: order.fulfillmentStatus === "completed" ? theme.successText
-                                        : order.fulfillmentStatus === "pending" ? theme.textSecondary
-                                        : order.fulfillmentStatus === "preparing" ? "#6366F1"
-                                        : "#F59E0B"
+                                      backgroundColor: order.fulfillmentStatus === "completed" ? theme.successLight 
+                                        : order.fulfillmentStatus === "pending" ? (isDark ? "#384252" : "#E2E8F0")
+                                        : order.fulfillmentStatus === "preparing" ? (isDark ? "#312E81" : "#EEF2FF")
+                                        : (isDark ? "#78350F" : "#FEF3C7"),
                                     }}
                                   >
-                                    {order.fulfillmentStatus.toUpperCase()}
-                                  </Text>
-                                </View>
-                              )}
-                            </View>
-                          )}
+                                    <Text 
+                                      variant="caption" 
+                                      weight="bold" 
+                                      style={{ 
+                                        fontSize: 7, 
+                                        color: order.fulfillmentStatus === "completed" ? theme.successText
+                                          : order.fulfillmentStatus === "pending" ? theme.textSecondary
+                                          : order.fulfillmentStatus === "preparing" ? "#6366F1"
+                                          : "#F59E0B"
+                                      }}
+                                    >
+                                      {order.fulfillmentStatus.toUpperCase()}
+                                    </Text>
+                                  </View>
+                                )}
+                              </View>
+                            )}
+                          </View>
+                          <ChevronRight size={16} color={theme.textMuted} />
                         </View>
-                        <ChevronRight size={16} color={theme.textMuted} />
                       </View>
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
+                    </TouchableOpacity>
+                  );
+                })}
+              </Card>
             </View>
           )}
         </View>
@@ -708,7 +706,14 @@ export default function HistoryScreen() {
                   {getOrderSourceIcon(selectedOrderForSheet.orderSource, selectedOrderForSheet.paymentMethod)}
                 </View>
                 <View style={{ gap: 1 }}>
-                  <Text variant="bodySm" weight="bold">Order #{selectedOrderForSheet._id.substring(selectedOrderForSheet._id.length - 6).toUpperCase()}</Text>
+                  <View row align="center" gap="xs">
+                    <Text variant="bodySm" weight="bold">Order #{selectedOrderForSheet._id.substring(selectedOrderForSheet._id.length - 6).toUpperCase()}</Text>
+                    {selectedOrderForSheet.orderSource && selectedOrderForSheet.orderSource !== "pos" && (
+                      <Text variant="caption" weight="bold" color="textSecondary" style={{ fontSize: 9 }}>
+                        ({getChannelConfig(selectedOrderForSheet.orderSource, isDark, (activeOrg as any)?.orderChannels).label})
+                      </Text>
+                    )}
+                  </View>
                   <Text variant="caption" color="textSecondary">
                     {new Date(selectedOrderForSheet.localCreatedAt || selectedOrderForSheet._creationTime).toLocaleDateString([], { month: 'short', day: 'numeric' })}, {new Date(selectedOrderForSheet.localCreatedAt || selectedOrderForSheet._creationTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • {selectedOrderForSheet.paymentMethod.toUpperCase()}
                   </Text>
@@ -905,12 +910,13 @@ export default function HistoryScreen() {
         onRequestClose={() => setEmailModalOpen(false)}
       >
         <View 
-          centered 
           style={{ 
             flex: 1, 
             backgroundColor: "rgba(0, 0, 0, 0.5)",
+            justifyContent: "flex-start",
+            alignItems: "center",
             padding: Spacing.lg,
-            paddingBottom: 120
+            paddingTop: Platform.OS === "ios" ? 120 : 80
           }}
         >
           <Card 

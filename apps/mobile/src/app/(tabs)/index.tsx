@@ -3,12 +3,12 @@ import { formatPhoneNumber, formatCurrency } from "@/lib/formatters";
 import { StyleSheet, ScrollView, TouchableOpacity, Platform, ActivityIndicator, KeyboardAvoidingView, Modal, Image as RNImage } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
-import { useQuery, useMutation } from "convex/react";
+import { useMutation } from "convex/react";
 import { useOfflineQuery } from "@/hooks/useOfflineQuery";
 import { useOfflineMutation } from "@/hooks/useOfflineMutation";
 import { useConnection } from "@/context/ConnectionContext";
 import { useSync } from "@/context/SyncContext";
-import { setCachedData } from "@/lib/storage";
+import { setCachedData, getCachedData } from "@/lib/storage";
 import { X, UserPlus, User, Search, Phone, Mail, Coins, Ticket, Sparkles, CreditCard, Save, Plus, ArrowUpRight, Camera, Edit2, Trash2, Clock, History, ChevronRight, Settings, Check, Gift } from "lucide-react-native";
 import * as ImagePicker from "expo-image-picker";
 
@@ -62,14 +62,16 @@ export default function CustomersScreen() {
     `cache:customers:${activeOrgId}`
   );
 
-  const orgDetails = useQuery(
+  const { data: orgDetails } = useOfflineQuery<any>(
     api.organisations.get,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:org_details:${activeOrgId}`
   );
 
-  const ordersList = useQuery(
+  const { data: ordersList } = useOfflineQuery<any[]>(
     api.orders.list,
-    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any
+    activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any,
+    `cache:orders:${activeOrgId}`
   );
 
   const generateUploadUrl = useMutation(api.organisations.generateUploadUrl);
@@ -120,6 +122,24 @@ export default function CustomersScreen() {
       }) as unknown as Customer[];
       await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
       setSelectedCustomer(prev => prev ? { ...prev, creditLimit: args.creditLimit } : null);
+
+      const targetCustomer = currentCustomers.find(c => c._id === args.customerId);
+      const prevLimit = targetCustomer?.creditLimit || 0;
+      const cacheKey = `cache:credit_tx:${activeOrgId}:${args.customerId}`;
+      const currentTxs = await getCachedData<any[]>(cacheKey) || [];
+      const newTx = {
+        _id: `temp_tx_${Date.now()}`,
+        organisationId: activeOrgId,
+        customerId: args.customerId,
+        type: "limit_change",
+        amount: args.creditLimit,
+        previousBalance: prevLimit,
+        newBalance: args.creditLimit,
+        cashierId: "offline",
+        cashierName: "Offline Cashier",
+        timestamp: Date.now(),
+      };
+      await setCachedData(cacheKey, [newTx, ...currentTxs]);
     }
   });
 
@@ -137,6 +157,22 @@ export default function CustomersScreen() {
         }) as unknown as Customer[];
         await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
         setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+
+        const cacheKey = `cache:credit_tx:${activeOrgId}:${args.customerId}`;
+        const currentTxs = await getCachedData<any[]>(cacheKey) || [];
+        const newTx = {
+          _id: `temp_tx_${Date.now()}`,
+          organisationId: activeOrgId,
+          customerId: args.customerId,
+          type: "repayment",
+          amount: args.amount,
+          previousBalance: currentDebt,
+          newBalance: newDebt,
+          cashierId: "offline",
+          cashierName: "Offline Cashier",
+          timestamp: Date.now(),
+        };
+        await setCachedData(cacheKey, [newTx, ...currentTxs]);
       }
     }
   });
@@ -155,6 +191,22 @@ export default function CustomersScreen() {
         }) as unknown as Customer[];
         await setCachedData(`cache:customers:${activeOrgId}`, updatedCustomers);
         setSelectedCustomer(prev => prev ? { ...prev, creditBalance: newDebt } : null);
+
+        const cacheKey = `cache:credit_tx:${activeOrgId}:${args.customerId}`;
+        const currentTxs = await getCachedData<any[]>(cacheKey) || [];
+        const newTx = {
+          _id: `temp_tx_${Date.now()}`,
+          organisationId: activeOrgId,
+          customerId: args.customerId,
+          type: args.amount > 0 ? "charge" : "repayment",
+          amount: Math.abs(args.amount),
+          previousBalance: currentDebt,
+          newBalance: newDebt,
+          cashierId: "offline",
+          cashierName: "Offline Cashier",
+          timestamp: Date.now(),
+        };
+        await setCachedData(cacheKey, [newTx, ...currentTxs]);
       }
     }
   });
@@ -185,9 +237,10 @@ export default function CustomersScreen() {
   const [creditPopupAmount, setCreditPopupAmount] = useState("");
   const [isCreditPopupSubmitting, setIsCreditPopupSubmitting] = useState(false);
 
-  const creditTransactions = useQuery(
+  const { data: creditTransactions } = useOfflineQuery<any[]>(
     api.customers.listCreditTransactions,
-    activeOrgId && selectedCustomer ? { organisationId: activeOrgId as any, customerId: selectedCustomer._id as any } : "skip" as any
+    activeOrgId && selectedCustomer ? { organisationId: activeOrgId as any, customerId: selectedCustomer._id as any } : "skip" as any,
+    `cache:credit_tx:${activeOrgId}:${selectedCustomer?._id}`
   );
 
   const customerOrders = useMemo(() => {
@@ -585,77 +638,67 @@ export default function CustomersScreen() {
             </Text>
           </View>
         ) : (
-          <View style={{ width: "100%", marginTop: Spacing.md }}>
-            {filteredCustomers?.map((customer, index) => {
-              const isLast = index === filteredCustomers.length - 1;
-              const hasDebt = (customer.creditBalance || 0) > 0;
-              const outstandingDebt = customer.creditBalance || 0;
+          <View style={{ width: "100%", marginTop: Spacing.md, paddingHorizontal: Spacing.lg }}>
+            <Card border style={{ padding: 0, overflow: "hidden", backgroundColor: theme.surface }}>
+              {filteredCustomers?.map((customer, index) => {
+                const isLast = index === filteredCustomers.length - 1;
+                const loyaltyBalance = orgDetails?.loyaltyType === "cashback"
+                  ? (customer.cashbackBalance || 0)
+                  : orgDetails?.loyaltyType === "stamps"
+                    ? (customer.loyaltyStamps || 0)
+                    : (customer.loyaltyPoints || 0);
 
-              return (
-                <TouchableOpacity
-                  key={customer._id}
-                  activeOpacity={0.7}
-                  onPress={() => handleOpenDetails(customer)}
-                  style={{
-                    paddingHorizontal: Spacing.lg,
-                    paddingVertical: Spacing.md,
-                    borderBottomWidth: isLast ? 0 : 1,
-                    borderBottomColor: theme.border,
-                  }}
-                >
-                  <View row justify="space-between" align="center">
-                    <View row align="center" gap="sm" style={{ flex: 1 }}>
-                      {customer.imageSignedUrl ? (
-                        <RNImage
-                          source={{ uri: customer.imageSignedUrl }}
-                          style={{ width: 36, height: 36, borderRadius: 18 }}
-                        />
-                      ) : (
-                        <Avatar name={customer.name} size="sm" />
-                      )}
-                      
-                      <View style={{ flex: 1, marginRight: Spacing.sm }}>
-                        <View row align="center" gap="xs">
-                          <Text variant="bodySm" weight="bold">{customer.name}</Text>
-                          {orgDetails?.loyaltyType === "stamps" && customer.loyaltyStamps !== undefined && customer.loyaltyStamps > 0 && (
-                            <View row align="center" gap="xs" bg="primaryLight" rounded="full" paddingX="sm" paddingY="xs">
-                              <Ticket size={8} color={theme.primary} />
-                              <Text variant="caption" weight="bold" color="primaryText" style={{ fontSize: 9 }}>{customer.loyaltyStamps}</Text>
-                            </View>
-                          )}
-                          {orgDetails?.loyaltyType === "points" && customer.loyaltyPoints !== undefined && customer.loyaltyPoints > 0 && (
-                            <View row align="center" gap="xs" bg="primaryLight" rounded="full" paddingX="sm" paddingY="xs">
-                              <Coins size={8} color={theme.primary} />
-                              <Text variant="caption" weight="bold" color="primaryText" style={{ fontSize: 9 }}>{customer.loyaltyPoints}</Text>
-                            </View>
-                          )}
-                          {orgDetails?.loyaltyType === "cashback" && customer.cashbackBalance !== undefined && customer.cashbackBalance > 0 && (
-                            <View row align="center" gap="xs" bg="successLight" rounded="full" paddingX="sm" paddingY="xs">
-                              <Sparkles size={8} color={theme.success} />
-                              <Text variant="caption" weight="bold" color="successText" style={{ fontSize: 9 }}>{formatCurrency(customer.cashbackBalance)}</Text>
-                            </View>
+                return (
+                  <TouchableOpacity
+                    key={customer._id}
+                    activeOpacity={0.7}
+                    onPress={() => handleOpenDetails(customer)}
+                    style={{
+                      paddingHorizontal: Spacing.md,
+                      paddingVertical: Spacing.md,
+                      borderBottomWidth: isLast ? 0 : 1,
+                      borderBottomColor: theme.border,
+                    }}
+                  >
+                    <View row justify="space-between" align="center">
+                      <View row align="center" gap="sm" style={{ flex: 1 }}>
+                        <View centered rounded="lg" style={{ width: 36, height: 36, backgroundColor: theme.primaryLight }}>
+                          {customer.imageSignedUrl ? (
+                            <RNImage
+                              source={{ uri: customer.imageSignedUrl }}
+                              style={{ width: 36, height: 36, borderRadius: Radius.lg }}
+                            />
+                          ) : (
+                            <User size={16} color={theme.primary} />
                           )}
                         </View>
-                        <View row align="center" gap="xs">
-                          <Phone size={8} color={theme.textMuted} />
+                        
+                        <View style={{ flex: 1, marginRight: Spacing.sm }}>
+                          <Text variant="bodySm" weight="bold">{customer.name}</Text>
                           <Text variant="caption" color="textSecondary">
                             {formatPhoneNumber(customer.phone)}
                           </Text>
                         </View>
                       </View>
-                      {hasDebt && (
-                        <View bg="warningLight" rounded="full" paddingX="sm" paddingY="xs">
-                          <Text variant="caption" weight="bold" color="warningText" style={{ fontSize: 9 }}>
-                            {formatCurrency(outstandingDebt)}
+                      
+                      <View row align="center" gap="xs">
+                        <View style={{ alignItems: "flex-end", marginRight: Spacing.xs }}>
+                          <Text variant="body" weight="bold" color="primaryText">
+                            {loyaltyBalance === 0 
+                              ? "0" 
+                              : orgDetails?.loyaltyType === "cashback" 
+                                ? formatCurrency(loyaltyBalance) 
+                                : `${loyaltyBalance} ${orgDetails?.loyaltyType === "stamps" ? "stamps" : "pts"}`
+                            }
                           </Text>
                         </View>
-                      )}
-                      <ChevronRight size={14} color={theme.textMuted} />
+                        <ChevronRight size={16} color={theme.textMuted} />
+                      </View>
                     </View>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
+                  </TouchableOpacity>
+                );
+              })}
+            </Card>
           </View>
         )}
       </ScrollView>
@@ -1121,7 +1164,7 @@ export default function CustomersScreen() {
 
           {/* Credit Popup */}
           <Modal visible={creditPopupOpen} animationType="fade" transparent={true} onRequestClose={() => setCreditPopupOpen(false)}>
-            <View flex centered style={{ backgroundColor: "rgba(0,0,0,0.5)", padding: Spacing.lg }}>
+            <View flex style={{ backgroundColor: "rgba(0,0,0,0.5)", padding: Spacing.lg, justifyContent: "flex-start", alignItems: "center", paddingTop: Platform.OS === "ios" ? 120 : 80 }}>
               <Card border style={{ width: "100%", maxWidth: 380, padding: Spacing.lg, borderColor: theme.border, backgroundColor: theme.background, gap: Spacing.md }}>
                 <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
                   <Text variant="body" weight="bold">
@@ -1151,7 +1194,7 @@ export default function CustomersScreen() {
 
           {/* Vehicle Popup */}
           <Modal visible={vehiclePopupOpen} animationType="fade" transparent={true} onRequestClose={() => setVehiclePopupOpen(false)}>
-            <View flex centered style={{ backgroundColor: "rgba(0,0,0,0.5)", padding: Spacing.lg }}>
+            <View flex style={{ backgroundColor: "rgba(0,0,0,0.5)", padding: Spacing.lg, justifyContent: "flex-start", alignItems: "center", paddingTop: Platform.OS === "ios" ? 120 : 80 }}>
               <Card border style={{ width: "100%", maxWidth: 380, padding: Spacing.lg, borderColor: theme.border, backgroundColor: theme.background, gap: Spacing.md }}>
                 <View row align="center" justify="space-between" style={{ borderBottomWidth: 1, borderBottomColor: theme.border, paddingBottom: Spacing.xs }}>
                   <Text variant="body" weight="bold">Register Vehicle</Text>

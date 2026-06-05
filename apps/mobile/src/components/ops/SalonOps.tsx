@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Avatar } from "@/components/ui/Avatar";
 import { Tabs } from "@/components/ui/Tabs";
+import { StepProgress } from "@/components/ui/StepProgress";
 import { formatCurrency } from "@/lib/formatters";
 import { formatPhoneNumber } from "@/lib/formatters";
 import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
@@ -438,19 +439,11 @@ export function SalonOps({ onCheckout }: SalonOpsProps) {
           <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
             <View flex style={{ minHeight: 400 }}>
               {/* Progress Bar at the top alone inside a grey div with top roundness */}
-              <View style={{ backgroundColor: theme.panel, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: Spacing.md, paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: theme.border }}>
-                <View row align="center" gap="sm" style={{ paddingHorizontal: Spacing.xs }}>
-                  {([0, 1, 2, 3] as const).map((s) => {
-                    const isActive = bookingStep >= s;
-                    const label = s === 0 ? "Customer" : s === 1 ? "Service" : s === 2 ? "Details" : "Summary";
-                    return (
-                      <View key={s} flex style={{ gap: 4 }}>
-                        <View style={{ height: 3, borderRadius: Radius.full, backgroundColor: isActive ? theme.primary : theme.border }} />
-                        <Text variant="caption" weight="bold" color={isActive ? "primaryText" : "textMuted"} style={{ fontSize: 9, textAlign: "center" }}>{label}</Text>
-                      </View>
-                    );
-                  })}
-                </View>
+              <View style={{ backgroundColor: theme.panel, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md, borderBottomWidth: 1, borderBottomColor: theme.border }}>
+                <StepProgress
+                  steps={["Customer", "Service", "Details", "Summary"]}
+                  currentStep={bookingStep}
+                />
               </View>
 
               {/* Modal content body padded */}

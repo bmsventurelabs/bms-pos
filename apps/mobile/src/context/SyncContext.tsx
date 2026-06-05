@@ -43,6 +43,42 @@ const updateLocalCacheId = async (cacheKey: string, tempId: string, serverId: st
   }
 };
 
+const isFatalSyncError = (error: any): boolean => {
+  if (!error || !error.message) {
+    return false;
+  }
+  const msg = error.message;
+
+  // Fatal validation or schema mismatch errors
+  if (msg.includes("ArgumentValidationError")) {
+    return true;
+  }
+
+  // Business logic rejection patterns that will never succeed on replay
+  const fatalPatterns = [
+    "exceeds credit limit",
+    "insufficient credit",
+    "already paid",
+    "already booked",
+    "double booking",
+    "not found in this organisation",
+    "not found",
+    "already exists",
+    "unauthorized",
+    "insufficient permissions",
+    "cannot remove the organisation owner",
+    "pin must be",
+    "invalid status",
+    "transition not allowed",
+    "cannot transition",
+    "incorrect code",
+    "expired",
+    "unauthenticated",
+  ];
+
+  return fatalPatterns.some(pattern => msg.toLowerCase().includes(pattern.toLowerCase()));
+};
+
 export interface OfflineOrder {
   id: string;
   status: "pending_sync";
@@ -69,7 +105,13 @@ export interface OfflineOp {
     | "product_update"
     | "product_delete"
     | "expense_create"
-    | "category_create";
+    | "expense_delete"
+    | "online_order_create"
+    | "order_fulfillment_update"
+    | "category_create"
+    | "category_update"
+    | "category_archive"
+    | "order_pay";
   mutationName: string;
   payload: any;
   localCreatedAt: number;
@@ -97,6 +139,7 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Convex mutations
   const createOrder = useMutation(api.orders.create);
+  const payOrder = useMutation(api.orders.pay);
   const addQueueItem = useMutation(api.carWash.addQueueItem);
   const assignWasherAndBay = useMutation(api.carWash.assignWasherAndBay);
   const updateStatus = useMutation(api.carWash.updateStatus);
@@ -123,6 +166,11 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Expense/Category mutations
   const createExpense = useMutation(api.expenses.createExpense);
   const createCategory = useMutation(api.expenses.createCategory);
+  const archiveCategory = useMutation(api.expenses.archiveCategory);
+  const updateCategory = useMutation(api.expenses.updateCategory);
+  const removeExpense = useMutation(api.expenses.removeExpense);
+  const createOnlineOrder = useMutation(api.orders.createOnlineOrder);
+  const updateFulfillmentStatus = useMutation(api.orders.updateFulfillmentStatus);
 
   const cacheKey = activeOrgId ? `offline_orders:${activeOrgId}` : "";
   const opsCacheKey = activeOrgId ? `offline_ops:${activeOrgId}` : "";
@@ -223,10 +271,22 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
         case "expense_create":
           return createExpense(convexPayload);
+        case "expense_delete":
+          return removeExpense(convexPayload);
+        case "online_order_create":
+          return createOnlineOrder(convexPayload);
+        case "order_fulfillment_update":
+          return updateFulfillmentStatus(convexPayload);
         case "category_create": {
           const { tempId: unusedTempId, ...categoryPayload } = convexPayload;
           return createCategory(categoryPayload);
         }
+        case "category_update":
+          return updateCategory(convexPayload);
+        case "category_archive":
+          return archiveCategory(convexPayload);
+        case "order_pay":
+          return payOrder(convexPayload);
         default:
           throw new Error(`Unsupported mutation type: ${type}`);
       }
@@ -333,11 +393,35 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
             if (activeOrgId) {
               await updateLocalCacheId(`cache:expense_categories:${activeOrgId}`, tempId, resultId);
             }
+          } else if (op.type === "expense_create" && op.payload.tempId && resultId) {
+            const tempId = op.payload.tempId;
+            console.log(`[Sync Engine] Translating expense tempId ${tempId} -> ${resultId}`);
+
+            for (let j = i + 1; j < opsToSync.length; j++) {
+              opsToSync[j].payload = deepReplaceValue(opsToSync[j].payload, tempId, resultId);
+            }
+            currentOrders = deepReplaceValue(currentOrders, tempId, resultId);
+
+            if (activeOrgId) {
+              await updateLocalCacheId(`cache:expenses:${activeOrgId}`, tempId, resultId);
+            }
+          } else if (op.type === "online_order_create" && op.payload.tempId && resultId) {
+            const tempId = op.payload.tempId;
+            console.log(`[Sync Engine] Translating online order tempId ${tempId} -> ${resultId}`);
+
+            for (let j = i + 1; j < opsToSync.length; j++) {
+              opsToSync[j].payload = deepReplaceValue(opsToSync[j].payload, tempId, resultId);
+            }
+            currentOrders = deepReplaceValue(currentOrders, tempId, resultId);
+
+            if (activeOrgId) {
+              await updateLocalCacheId(`cache:orders:${activeOrgId}`, tempId, resultId);
+            }
           }
         } catch (error: any) {
           console.error(`[Sync Engine] Failed to sync operation ${op.id} (${op.type}):`, error);
-          if (error?.message?.includes("ArgumentValidationError")) {
-            console.warn(`[Sync Engine] Discarding corrupt operation ${op.id} due to fatal validation error.`);
+          if (isFatalSyncError(error)) {
+            console.warn(`[Sync Engine] Discarding corrupt operation ${op.id} due to fatal validation or business logic error: ${error.message}`);
             syncedOpIds.add(op.id);
           }
         }
@@ -373,8 +457,8 @@ export const SyncProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ordersSyncedCount++;
         } catch (error: any) {
           console.error(`[Sync Engine] Failed to sync order ${order.id}:`, error);
-          if (error?.message?.includes("ArgumentValidationError")) {
-            console.warn(`[Sync Engine] Discarding corrupt order ${order.id} due to fatal validation error.`);
+          if (isFatalSyncError(error)) {
+            console.warn(`[Sync Engine] Discarding corrupt order ${order.id} due to fatal validation or business logic error: ${error.message}`);
             syncedOrderIds.add(order.id);
           }
         }

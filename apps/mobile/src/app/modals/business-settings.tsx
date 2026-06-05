@@ -364,11 +364,6 @@ export default function BusinessSettingsModal() {
                   }}
                   keyboardType="numeric"
                   error={errors.commissionRate}
-                  iconLeft={
-                    <Text variant="body" weight="bold" color="textSecondary" style={{ marginRight: 4 }}>
-                      R
-                    </Text>
-                  }
                   iconRight={
                     <Text variant="body" weight="bold" color="textSecondary" style={{ marginLeft: 4 }}>
                       %

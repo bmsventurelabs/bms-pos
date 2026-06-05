@@ -137,7 +137,7 @@ export const myMemberships = query({
     const memberships = await ctx.db
       .query("members")
       .withIndex("by_user_id", (q) => q.eq("userId", userId))
-      .collect();
+      .take(200);
 
     const results = [];
     for (const membership of memberships) {
@@ -158,6 +158,7 @@ export const myMemberships = query({
           logoUrl,
           role: membership.role,
           businessType: org.businessType,
+          orderChannels: org.orderChannels,
         });
       }
     }
@@ -189,7 +190,7 @@ export const checkAndAcceptInvitations = mutation({
     const pendingInvitations = await ctx.db
       .query("invitations")
       .withIndex("by_phone", (q) => q.eq("phone", normalizedUserPhone))
-      .collect();
+      .take(200);
 
     let acceptedCount = 0;
 
@@ -296,7 +297,7 @@ export const listMembers = query({
     const members = await ctx.db
       .query("members")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
-      .collect();
+      .take(200);
 
     const results = [];
     for (const member of members) {
@@ -342,7 +343,7 @@ export const listInvitations = query({
       .withIndex("by_organisation_id_and_phone", (q) =>
         q.eq("organisationId", args.organisationId)
       )
-      .collect();
+      .take(200);
 
     return invitations.filter((invite) => invite.status === "pending");
   },
@@ -579,7 +580,16 @@ export const removeMember = mutation({
 export const updateOrderChannels = mutation({
   args: {
     organisationId: v.id("organisations"),
-    channels: v.array(v.string()),
+    channels: v.array(
+      v.union(
+        v.string(),
+        v.object({
+          name: v.string(),
+          color: v.string(),
+          icon: v.string(),
+        })
+      )
+    ),
   },
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);

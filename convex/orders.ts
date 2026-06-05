@@ -40,7 +40,7 @@ export const list = query({
       .query("orders")
       .withIndex("by_organisation_id", (q) => q.eq("organisationId", args.organisationId))
       .order("desc")
-      .collect();
+      .take(200);
 
     return orders;
   },
@@ -97,9 +97,34 @@ export const create = mutation({
     const globalCommissionEnabled = org?.commissionEnabled || false;
     const globalRate = org?.globalCommissionRate || 0;
 
+    // Calculate discount ratio for post-discount commission computation
+    // This proportionally distributes loyalty discounts, cashback, etc. across items
+    const discountRatio = args.subtotal > 0 ? (args.total / args.subtotal) : 1;
+
     const processedItems = [];
     for (const item of args.items) {
       let commissionEarned = 0;
+
+      // Resolve true unit cost (summing base product cost + selected addons' costs)
+      let itemCost = item.cost;
+      if (item.productId) {
+        const prod = await ctx.db.get(item.productId);
+        if (prod) {
+          let addonsCost = 0;
+          if (item.selectedAddons && item.selectedAddons.length > 0 && prod.addons) {
+            for (const addonName of item.selectedAddons) {
+              const matchedAddon = prod.addons.find((a: any) => {
+                if (typeof a === "string") return false;
+                return a.name === addonName;
+              });
+              if (matchedAddon && typeof matchedAddon === "object" && matchedAddon.cost !== undefined) {
+                addonsCost += matchedAddon.cost;
+              }
+            }
+          }
+          itemCost = (prod.cost !== undefined ? prod.cost : 0) + addonsCost;
+        }
+      }
 
       if (globalCommissionEnabled) {
         if (item.staffId) {
@@ -115,16 +140,19 @@ export const create = mutation({
 
           if (earnsCommission) {
             const rate = member?.commissionRate !== undefined ? member.commissionRate : globalRate;
-            commissionEarned = item.price * item.qty * (rate / 100);
+            const netItemPrice = item.price * discountRatio;
+            commissionEarned = netItemPrice * item.qty * (rate / 100);
           }
         } else {
           // No staff assigned, calculate under global default bucket
-          commissionEarned = item.price * item.qty * (globalRate / 100);
+          const netItemPrice = item.price * discountRatio;
+          commissionEarned = netItemPrice * item.qty * (globalRate / 100);
         }
       }
 
       processedItems.push({
         ...item,
+        cost: itemCost,
         commissionEarned: commissionEarned > 0 ? parseFloat(commissionEarned.toFixed(2)) : undefined,
       });
     }
@@ -151,6 +179,22 @@ export const create = mutation({
           await ctx.db.patch(args.customerId, {
             creditBalance: newDebt,
             lastModified: Date.now(),
+          });
+
+          // Insert credit audit transaction log
+          const cashierUser = await ctx.db.get(userId);
+          const cashierName = cashierUser ? (cashierUser.name || `${cashierUser.firstName || ""} ${cashierUser.lastName || ""}`.trim() || "Cashier") : "System";
+
+          await ctx.db.insert("customerCreditTransactions", {
+            organisationId: args.organisationId,
+            customerId: args.customerId,
+            type: "charge",
+            amount: creditWalletPayment.amount,
+            previousBalance: currentDebt,
+            newBalance: newDebt,
+            cashierId: userId,
+            cashierName,
+            timestamp: Date.now(),
           });
         }
       }
@@ -298,7 +342,7 @@ export const createOnlineOrder = mutation({
     amountPaid: v.number(),
     changeGiven: v.number(),
     status: v.union(v.literal("paid"), v.literal("refunded"), v.literal("open")),
-    orderSource: v.union(v.literal("whatsapp"), v.literal("ecommerce"), v.literal("marketplace"), v.literal("pos")),
+    orderSource: v.string(),
     orderType: v.optional(v.union(v.literal("online"), v.literal("takeaway"), v.literal("dinein"))),
     fulfillmentStatus: v.union(
       v.literal("pending"),
@@ -320,12 +364,40 @@ export const createOnlineOrder = mutation({
     // Verify membership
     await checkMembership(ctx, userId, args.organisationId);
 
+    // Resolve true unit cost for online orders (summing base product cost + selected addons' costs)
+    const processedItems = [];
+    for (const item of args.items) {
+      let itemCost = item.cost;
+      if (item.productId) {
+        const prod = await ctx.db.get(item.productId);
+        if (prod) {
+          let addonsCost = 0;
+          if (item.selectedAddons && item.selectedAddons.length > 0 && prod.addons) {
+            for (const addonName of item.selectedAddons) {
+              const matchedAddon = prod.addons.find((a: any) => {
+                if (typeof a === "string") return false;
+                return a.name === addonName;
+              });
+              if (matchedAddon && typeof matchedAddon === "object" && matchedAddon.cost !== undefined) {
+                addonsCost += matchedAddon.cost;
+              }
+            }
+          }
+          itemCost = (prod.cost !== undefined ? prod.cost : 0) + addonsCost;
+        }
+      }
+      processedItems.push({
+        ...item,
+        cost: itemCost,
+      });
+    }
+
     // Insert order record
     const orderId = await ctx.db.insert("orders", {
       organisationId: args.organisationId,
       customerId: args.customerId,
       cashierId: userId,
-      items: args.items,
+      items: processedItems,
       subtotal: args.subtotal,
       discount: args.discount,
       total: args.total,
@@ -511,6 +583,22 @@ export const pay = mutation({
           await ctx.db.patch(order.customerId, {
             creditBalance: newDebt,
             lastModified: Date.now(),
+          });
+
+          // Insert credit audit transaction log
+          const cashierUser = await ctx.db.get(userId);
+          const cashierName = cashierUser ? (cashierUser.name || `${cashierUser.firstName || ""} ${cashierUser.lastName || ""}`.trim() || "Cashier") : "System";
+
+          await ctx.db.insert("customerCreditTransactions", {
+            organisationId: args.organisationId,
+            customerId: order.customerId,
+            type: "charge",
+            amount: creditWalletPayment.amount,
+            previousBalance: currentDebt,
+            newBalance: newDebt,
+            cashierId: userId,
+            cashierName,
+            timestamp: Date.now(),
           });
         }
       }

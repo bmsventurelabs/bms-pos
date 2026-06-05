@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/Input";
 import { Textarea } from "@/components/ui/Textarea";
 import { BottomSheet } from "@/components/ui/BottomSheet";
 import { Avatar } from "@/components/ui/Avatar";
+import { StepProgress } from "@/components/ui/StepProgress";
 import { formatCurrency, formatPhoneNumber } from "@/lib/formatters";
 import { useTheme, useThemeColors } from "@/components/ui/theme-provider";
 import { Spacing, Radius } from "@/components/ui/theme";
@@ -24,6 +25,7 @@ import { ProductCatalogSelector } from "@/components/ProductCatalogSelector";
 import { CheckoutWizard } from "@/components/CheckoutWizard";
 import { RegisterCustomerModal } from "@/components/RegisterCustomerModal";
 import { getChannelConfig, getOrderAge, isSameDay } from "./opsHelpers";
+import { getCachedData, setCachedData } from "@/lib/storage";
 
 const normalizeDigits = (s: string) => s.replace(/\D/g, "");
 
@@ -56,8 +58,57 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
   const { data: productsList } = useOfflineQuery<any[]>(api.products.list, activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any, `cache:products:${activeOrgId}`);
   const { data: customers } = useOfflineQuery<any[]>(api.customers.list, activeOrgId ? { organisationId: activeOrgId as any } : "skip" as any, `cache:customers:${activeOrgId}`);
 
-  const { mutate: createOnlineOrder } = useOfflineMutation(api.orders.createOnlineOrder);
-  const { mutate: updateFulfillmentStatus } = useOfflineMutation(api.orders.updateFulfillmentStatus);
+  const { mutate: createOnlineOrder } = useOfflineMutation(api.orders.createOnlineOrder, {
+    offlineOp: { type: "online_order_create", mutationName: "api.orders.createOnlineOrder" },
+    onOfflineQueue: async (args) => {
+      const tempId = args.tempId || `offline_order_${Date.now()}`;
+      args.tempId = tempId;
+
+      const currentOrders = ordersList || [];
+      const localOrder = {
+        _id: tempId,
+        organisationId: activeOrgId as string,
+        customerId: args.customerId,
+        items: args.items,
+        subtotal: args.subtotal,
+        discount: args.discount,
+        total: args.total,
+        paymentMethod: args.paymentMethod,
+        amountPaid: args.amountPaid,
+        changeGiven: args.changeGiven,
+        status: args.status,
+        orderSource: args.orderSource,
+        orderType: args.orderType,
+        fulfillmentStatus: args.fulfillmentStatus,
+        deliveryAddress: args.deliveryAddress,
+        notes: args.notes,
+        localCreatedAt: Date.now(),
+        isPendingSync: true
+      };
+      await setCachedData(`cache:orders:${activeOrgId}`, [localOrder, ...currentOrders]);
+    }
+  });
+
+  const { mutate: updateFulfillmentStatus } = useOfflineMutation(api.orders.updateFulfillmentStatus, {
+    offlineOp: { type: "order_fulfillment_update", mutationName: "api.orders.updateFulfillmentStatus" },
+    onOfflineQueue: async (args) => {
+      const currentOrders = ordersList || [];
+      const updated = currentOrders.map((o: any) => {
+        if (o._id === args.orderId) {
+          const isCompleted = args.fulfillmentStatus === "completed" && args.markAsPaid !== false;
+          return {
+            ...o,
+            fulfillmentStatus: args.fulfillmentStatus,
+            status: isCompleted ? "paid" : o.status,
+            amountPaid: isCompleted ? o.total : o.amountPaid,
+            changeGiven: isCompleted ? 0 : o.changeGiven
+          };
+        }
+        return o;
+      });
+      await setCachedData(`cache:orders:${activeOrgId}`, updated);
+    }
+  });
   const { mutate: createCustomer } = useOfflineMutation(api.customers.create, {
     offlineOp: { type: "customer_create", mutationName: "api.customers.create" },
     onOfflineQueue: async (args) => {
@@ -74,10 +125,19 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
         creditLimit: 0,
         creditBalance: 0,
       };
-      const { setCachedData } = require("@/lib/storage");
       await setCachedData(`cache:customers:${activeOrgId}`, [...currentCustomers, localCustomer]);
     }
   });
+
+  // Resolve default channel based on configured channels
+  const defaultChannel = useMemo(() => {
+    const channels = (activeOrg as any)?.orderChannels;
+    if (channels && channels.length > 0) {
+      const firstCh = channels[0];
+      return typeof firstCh === "object" && firstCh !== null && firstCh.name ? firstCh.name : String(firstCh);
+    }
+    return "whatsapp";
+  }, [activeOrg]);
 
   const [retailFilter, setRetailFilter] = useState<string>("all");
   const [isExternalOrderModalOpen, setIsExternalOrderModalOpen] = useState(false);
@@ -87,7 +147,7 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
 
   // External order form multi-step states
   const [orderStep, setOrderStep] = useState<1 | 2 | 3 | 4>(1);
-  const [orderSource, setOrderSource] = useState<string>("whatsapp");
+  const [orderSource, setOrderSource] = useState<string>(defaultChannel);
   const [orderCustomerId, setOrderCustomerId] = useState<string | null>(null);
   const [orderGuestName, setOrderGuestName] = useState("");
   const [retailOrderItems, setRetailOrderItems] = useState<any[]>([]);
@@ -108,7 +168,7 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
 
   const resetOrderForm = () => {
     setOrderStep(1);
-    setOrderSource("whatsapp");
+    setOrderSource(defaultChannel);
     setOrderCustomerId(null);
     setOrderGuestName("");
     setRetailOrderItems([]);
@@ -158,6 +218,7 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
     try {
       const subtotal = itemsList.reduce((sum, item) => sum + item.price * item.qty, 0);
       const resolvedCustomerId = orderCustomerId === "anonymous" ? undefined : (orderCustomerId as any || undefined);
+      const tempId = `offline_order_${Date.now()}`;
       await createOnlineOrder({
         organisationId: activeOrgId as any,
         customerId: resolvedCustomerId,
@@ -173,7 +234,8 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
         orderType: "online",
         fulfillmentStatus: "pending",
         deliveryAddress: orderAddress.trim() || undefined,
-        notes: orderNotes.trim() || undefined
+        notes: orderNotes.trim() || undefined,
+        tempId: tempId as any
       });
       showToast("External order logged successfully!", "success");
       setIsExternalOrderModalOpen(false);
@@ -310,14 +372,35 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
             <ShoppingBag size={14} color={retailFilter === "all" ? theme.primary : theme.textSecondary} />
             <Text variant="caption" weight="bold" color={retailFilter === "all" ? "primaryText" : "textSecondary"}>All</Text>
           </TouchableOpacity>
-          {((activeOrg as any)?.orderChannels || ["whatsapp", "ecommerce", "marketplace"]).map((src: string) => {
-            const config = getChannelConfig(src, isDark, (activeOrg as any)?.orderChannels);
+          {((activeOrg as any)?.orderChannels || ["whatsapp", "ecommerce", "marketplace"]).map((chItem: any) => {
+            const src = typeof chItem === "object" && chItem !== null && chItem.name ? chItem.name : String(chItem);
+            const config = getChannelConfig(src, isDark, (activeOrg as any)?.orderChannels, 14);
             const isSelected = retailFilter === src;
-            return (<TouchableOpacity key={src} activeOpacity={0.8} onPress={() => setRetailFilter(src)}
-              style={{ flexDirection: "row", alignItems: "center", paddingHorizontal: Spacing.lg, paddingVertical: Spacing.sm, borderRadius: Radius.full, borderWidth: isSelected ? 1.5 : 0, borderColor: theme.primary, backgroundColor: isSelected ? config.bgColor : theme.panel, gap: Spacing.xs }}>
-              {(() => { const ic = isSelected ? config.textColor : theme.textSecondary; if (src === "whatsapp") return <MessageSquare size={14} color={ic} />; if (src === "ecommerce") return <ShoppingCart size={14} color={ic} />; if (src === "marketplace") return <Package size={14} color={ic} />; return <Hash size={14} color={ic} />; })()}
-              <Text variant="caption" weight="bold" style={{ color: isSelected ? config.textColor : theme.textSecondary }}>{config.label}</Text>
-            </TouchableOpacity>);
+            return (
+              <TouchableOpacity 
+                key={src} 
+                activeOpacity={0.8} 
+                onPress={() => setRetailFilter(src)}
+                style={{ 
+                  flexDirection: "row", 
+                  alignItems: "center", 
+                  paddingHorizontal: Spacing.lg, 
+                  paddingVertical: Spacing.sm, 
+                  borderRadius: Radius.full, 
+                  borderWidth: isSelected ? 1.5 : 0, 
+                  borderColor: theme.primary, 
+                  backgroundColor: isSelected ? config.bgColor : theme.panel, 
+                  gap: Spacing.xs 
+                }}
+              >
+                {React.cloneElement(config.icon, {
+                  color: isSelected ? config.textColor : theme.textSecondary
+                })}
+                <Text variant="caption" weight="bold" style={{ color: isSelected ? config.textColor : theme.textSecondary }}>
+                  {config.label}
+                </Text>
+              </TouchableOpacity>
+            );
           })}
         </ScrollView>
       </View>
@@ -342,19 +425,11 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
           <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={{ flex: 1 }}>
             <View flex style={{ minHeight: 400 }}>
               {/* Progress Bar at the top alone inside a grey div with top roundness */}
-              <View style={{ backgroundColor: theme.panel, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: Spacing.md, paddingVertical: Spacing.sm, borderBottomWidth: 1, borderBottomColor: theme.border }}>
-                <View row align="center" gap="sm" style={{ paddingHorizontal: Spacing.xs }}>
-                  {([1, 2, 3, 4] as const).map((s) => {
-                    const isActive = orderStep >= s;
-                    const label = s === 1 ? "Channel" : s === 2 ? "Customer" : s === 3 ? "Products" : "Delivery";
-                    return (
-                      <View key={s} flex style={{ gap: 4 }}>
-                        <View style={{ height: 3, borderRadius: Radius.full, backgroundColor: isActive ? theme.primary : theme.border }} />
-                        <Text variant="caption" weight="bold" color={isActive ? "primaryText" : "textMuted"} style={{ fontSize: 9, textAlign: "center" }}>{label}</Text>
-                      </View>
-                    );
-                  })}
-                </View>
+              <View style={{ backgroundColor: theme.panel, borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md, borderBottomWidth: 1, borderBottomColor: theme.border }}>
+                <StepProgress
+                  steps={["Channel", "Customer", "Products", "Delivery"]}
+                  currentStep={orderStep - 1}
+                />
               </View>
 
               {/* Modal content body padded */}
@@ -364,19 +439,32 @@ const RetailOps = forwardRef<RetailOpsHandle, {}>((props, ref) => {
                     <View gap="md">
                       <Text variant="bodySm" weight="bold">Order Channel</Text>
                       <View row gap="sm" style={{ flexWrap: "wrap" }}>
-                        {((activeOrg as any)?.orderChannels || ["whatsapp", "ecommerce", "marketplace"]).map((src: string) => {
-                          const config = getChannelConfig(src, isDark, (activeOrg as any)?.orderChannels);
+                        {((activeOrg as any)?.orderChannels || ["whatsapp", "ecommerce", "marketplace"]).map((chItem: any) => {
+                          const src = typeof chItem === "object" && chItem !== null && chItem.name ? chItem.name : String(chItem);
+                          const config = getChannelConfig(src, isDark, (activeOrg as any)?.orderChannels, 20);
                           const isSelected = orderSource === src;
                           return (
-                            <TouchableOpacity key={src} activeOpacity={0.8} onPress={() => setOrderSource(src)}
-                              style={{ flex: 1, minWidth: 80, paddingVertical: Spacing.md, borderRadius: Radius.xl, borderWidth: isSelected ? 2 : 1, borderColor: isSelected ? config.color : theme.border, backgroundColor: isSelected ? config.bgColor : theme.panel, alignItems: "center", justifyContent: "center" }}>
-                              {(() => {
-                                const ic = isSelected ? config.textColor : theme.textSecondary;
-                                if (src === "whatsapp") return <MessageSquare size={20} color={ic} style={{ marginBottom: 4 }} />;
-                                if (src === "ecommerce") return <ShoppingCart size={20} color={ic} style={{ marginBottom: 4 }} />;
-                                if (src === "marketplace") return <Package size={20} color={ic} style={{ marginBottom: 4 }} />;
-                                return <Hash size={20} color={ic} style={{ marginBottom: 4 }} />;
-                              })()}
+                            <TouchableOpacity 
+                              key={src} 
+                              activeOpacity={0.8} 
+                              onPress={() => setOrderSource(src)}
+                              style={{ 
+                                flex: 1, 
+                                minWidth: 80, 
+                                paddingVertical: Spacing.md, 
+                                borderRadius: Radius.xl, 
+                                borderWidth: isSelected ? 2 : 1, 
+                                borderColor: isSelected ? config.color : theme.border, 
+                                backgroundColor: isSelected ? config.bgColor : theme.panel, 
+                                alignItems: "center", 
+                                justifyContent: "center" 
+                              }}
+                            >
+                              <View style={{ marginBottom: 4 }}>
+                                {React.cloneElement(config.icon, {
+                                  color: isSelected ? config.textColor : theme.textSecondary
+                                })}
+                              </View>
                               <Text variant="caption" weight="bold" style={{ color: isSelected ? config.textColor : theme.textSecondary }}>{config.label}</Text>
                             </TouchableOpacity>
                           );

@@ -18,6 +18,7 @@ export default defineSchema({
     currentPhoneCode: v.optional(v.string()),
     newPhoneCode: v.optional(v.string()),
     phoneVerificationExpires: v.optional(v.number()),
+    lastActiveOrganisationId: v.optional(v.string()),
   })
     .index("phone", ["phone"])
     .index("email", ["email"]),
@@ -43,7 +44,18 @@ export default defineSchema({
     loyaltyPointsRatio: v.optional(v.number()),
     loyaltyStampsGoal: v.optional(v.number()),
     loyaltyCashbackRate: v.optional(v.number()),
-    orderChannels: v.optional(v.array(v.string())),
+    orderChannels: v.optional(
+      v.array(
+        v.union(
+          v.string(),
+          v.object({
+            name: v.string(),
+            color: v.string(),
+            icon: v.string(),
+          })
+        )
+      )
+    ),
   }),
   expenseCategories: defineTable({
     organisationId: v.id("organisations"),
@@ -73,7 +85,18 @@ export default defineSchema({
     cost: v.optional(v.number()),
     qtyAvailable: v.optional(v.number()),
     type: v.optional(v.union(v.literal("product"), v.literal("service"))),
-    addons: v.optional(v.array(v.object({ name: v.string(), price: v.number() }))),
+    addons: v.optional(
+      v.array(
+        v.union(
+          v.string(),
+          v.object({
+            name: v.string(),
+            price: v.number(),
+            cost: v.optional(v.number()),
+          })
+        )
+      )
+    ),
     lastModified: v.optional(v.number()),
     archived: v.optional(v.boolean()),
     stockHistory: v.optional(
@@ -182,9 +205,7 @@ export default defineSchema({
     loyaltyDiscount: v.optional(v.number()),
     loyaltyPointsRedeemed: v.optional(v.number()),
     cashbackRedeemed: v.optional(v.number()),
-    orderSource: v.optional(
-      v.union(v.literal("whatsapp"), v.literal("ecommerce"), v.literal("marketplace"), v.literal("pos"))
-    ),
+    orderSource: v.optional(v.string()),
     fulfillmentStatus: v.optional(
       v.union(v.literal("pending"), v.literal("preparing"), v.literal("ready"), v.literal("shipped"), v.literal("completed"), v.literal("cancelled"))
     ),
