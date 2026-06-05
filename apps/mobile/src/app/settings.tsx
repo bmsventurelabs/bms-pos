@@ -396,7 +396,7 @@ export default function SettingsScreen() {
                     onPress={() => {
                       setActiveOrgId(m.organisationId);
                       setOrgSheetOpen(false);
-                      showToast(`Switched active context to ${m.name}`, "success");
+                      router.replace("/operations" as any);
                     }}
                     style={{
                       flexDirection: "row",

@@ -74,7 +74,7 @@ export const RegisterCustomerModal: React.FC<RegisterCustomerModalProps> = ({
       transparent={true}
       onRequestClose={onClose}
     >
-      <View flex style={{ flex: 1, backgroundColor: "rgba(0, 0, 0, 0.6)", justifyContent: "center", alignItems: "center", padding: Spacing.lg }}>
+      <View flex style={{ flex: 1, backgroundColor: "rgba(0, 0, 0, 0.6)", justifyContent: "flex-start", alignItems: "center", padding: Spacing.lg, paddingTop: Platform.OS === "ios" ? 120 : 80 }}>
         <KeyboardAvoidingView
           behavior={Platform.OS === "ios" ? "padding" : undefined}
           style={{ width: "100%", maxWidth: 420 }}
